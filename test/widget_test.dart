@@ -6,11 +6,14 @@ import 'package:aust_iums/core/security/biometric_auth_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/design/components/state_views.dart';
+import 'package:aust_iums/design/components/student_avatar.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/features/more/presentation/more_screen.dart';
+import 'package:aust_iums/features/profile/presentation/profile_screen.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -24,6 +27,7 @@ Future<ProviderScope> _buildApp({
   bool biometricSucceeds = true,
 }) async {
   SharedPreferences.setMockInitialValues(const <String, Object>{});
+  FlutterSecureStorage.setMockInitialValues(const <String, String>{});
   final sp = await SharedPreferences.getInstance();
   final prefs = AppPreferences(sp);
   final rawCatalog = File('assets/data/aust_routines.json').readAsStringSync();
@@ -202,6 +206,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.ensureVisible(find.text('About App'));
     await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Sign Out'), findsNothing);
 
     await tester.tap(find.text('About App'));
     await tester.pump();
@@ -285,6 +290,101 @@ void main() {
     expect(find.text('Shab-e-Meraj'), findsAtLeastNWidgets(1));
     expect(find.text('Eid-ul-Fitr'), findsOneWidget);
 
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Home student identity header renders cleanly on phone and tablet and navigates to Notices and Profile',
+      (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    // Standard phone viewport (isWideTablet == false)
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    final phoneApp = await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+    );
+    await tester.pumpWidget(
+      KeyedSubtree(
+        key: const ValueKey<Size>(Size(390, 844)),
+        child: phoneApp,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Tanvir Ahmed Chowdhury'), findsOneWidget);
+    expect(
+      find.text('Computer Science & Engineering (CSE)'),
+      findsOneWidget,
+    );
+    expect(find.text('3rd Year · 2nd Semester'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Tapping Notices bell opens Notice Board
+    await tester.tap(find.byTooltip('Notices'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Notice Board'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Navigate back and tap student name to open Student Profile
+    await tester.tap(find.byType(BackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Tanvir Ahmed Chowdhury'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Student Profile'), findsOneWidget);
+    expect(find.textContaining('B.Sc. in Computer Science'), findsNothing);
+    expect(find.textContaining('51st Batch'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(StudentAvatar),
+        matching: find.byType(ClipOval),
+      ),
+      findsAtLeastNWidgets(1),
+    );
+    expect(tester.takeException(), isNull);
+
+    // Scroll ProfileScreen to Account -> Sign Out and confirm sign out returns to LoginScreen
+    final profileScrollable = find
+        .descendant(
+          of: find.byType(ProfileScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.drag(profileScrollable, const Offset(0, -500));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.text('Sign Out'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Sign Out'), findsOneWidget);
+    await tester.tap(find.text('Sign Out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in with IUMS'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Wide tablet viewport (isWideTablet == true)
+    await tester.binding.setSurfaceSize(const Size(1024, 768));
+    final tabletApp = await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+    );
+    await tester.pumpWidget(
+      KeyedSubtree(
+        key: const ValueKey<Size>(Size(1024, 768)),
+        child: tabletApp,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Tanvir Ahmed Chowdhury'), findsOneWidget);
+    expect(
+      find.text('Computer Science & Engineering (CSE)'),
+      findsOneWidget,
+    );
+    expect(find.text('3rd Year · 2nd Semester'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

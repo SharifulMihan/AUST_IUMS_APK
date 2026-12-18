@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -15,6 +17,7 @@ import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/tokens/app_tokens.dart';
 import '../../exams/domain/exam_models.dart';
 import '../../exams/presentation/exam_countdown_card.dart';
+import '../../shared/domain/models/student_profile.dart';
 import 'cgpa_pin_dialog.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -246,59 +249,14 @@ class HomeScreen extends ConsumerWidget {
                     AppSpacing.xxl,
                   ),
                   children: [
-                    // Clean top header with full student name, read-aware bell & studio avatar
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                profile.name,
-                                style: context.textTheme.titleMedium?.copyWith(
-                                  fontSize: isWideTablet ? 20 : 17.5,
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.2,
-                                  letterSpacing: -0.2,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                '${profile.department} · ${profile.yearSemester}',
-                                style: context.textTheme.bodySmall,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.xs),
-                        IconButton(
-                          tooltip: 'Notices',
-                          onPressed: () => context.push('/notices'),
-                          icon: Badge(
-                            isLabelVisible: unreadCount > 0,
-                            label: Text('$unreadCount'),
-                            child: const Icon(Icons.notifications_none_rounded),
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.xxs),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                          onTap: () => context.push('/profile'),
-                          child: StudentAvatar(
-                            initials: profile.initials,
-                            seed: profile.id,
-                            photoBytes: photoBytes,
-                            radius: isWideTablet ? 25 : 22,
-                            borderColor:
-                                context.colors.primary.withValues(alpha: 0.25),
-                          ),
-                        ),
-                      ],
+                    // Executive Slate-Emerald student identity header
+                    _HomeStudentHeader(
+                      profile: profile,
+                      photoBytes: photoBytes,
+                      unreadCount: unreadCount,
+                      isWideTablet: isWideTablet,
+                      onNoticesTap: () => context.push('/notices'),
+                      onProfileTap: () => context.push('/profile'),
                     ),
                     const SizedBox(height: AppSpacing.md),
 
@@ -323,6 +281,273 @@ class HomeScreen extends ConsumerWidget {
           ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeStudentHeader extends StatelessWidget {
+  const _HomeStudentHeader({
+    required this.profile,
+    required this.photoBytes,
+    required this.unreadCount,
+    required this.isWideTablet,
+    required this.onNoticesTap,
+    required this.onProfileTap,
+  });
+
+  final StudentProfile profile;
+  final Uint8List? photoBytes;
+  final int unreadCount;
+  final bool isWideTablet;
+  final VoidCallback onNoticesTap;
+  final VoidCallback onProfileTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hasSemester = profile.yearSemester.trim().isNotEmpty;
+    final hasDepartment = profile.department.trim().isNotEmpty;
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: const <double>[0.0, 0.52, 1.0],
+          colors: isDark
+              ? AppPalette.headerGradientDark
+              : AppPalette.headerGradientLight,
+        ),
+        border: Border.all(
+          color: isDark
+              ? AppPalette.primaryDark.withValues(alpha: 0.24)
+              : Colors.white.withValues(alpha: 0.14),
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: AppPalette.headerShadow.withValues(
+              alpha: isDark ? 0.34 : 0.20,
+            ),
+            blurRadius: 18,
+            offset: const Offset(0, 7),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          children: [
+            Positioned(
+              top: -34,
+              right: -24,
+              child: IgnorePointer(
+                child: Container(
+                  width: 132,
+                  height: 132,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: <Color>[
+                        AppPalette.headerEmeraldGlow.withValues(alpha: 0.22),
+                        AppPalette.headerEmeraldGlow.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: -40,
+              left: -24,
+              child: IgnorePointer(
+                child: Container(
+                  width: 120,
+                  height: 120,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: <Color>[
+                        AppPalette.headerSkyGlow.withValues(alpha: 0.14),
+                        AppPalette.headerSkyGlow.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            InkWell(
+              onTap: onProfileTap,
+              splashColor: Colors.white.withValues(alpha: 0.10),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  isWideTablet ? AppSpacing.lg : AppSpacing.md,
+                  isWideTablet ? 16 : 14,
+                  isWideTablet ? AppSpacing.lg : AppSpacing.md,
+                  isWideTablet ? 14 : 12,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                profile.name,
+                                style: context.textTheme.titleMedium?.copyWith(
+                                  color: Colors.white,
+                                  fontSize: isWideTablet ? 21 : 17.5,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.2,
+                                  letterSpacing: -0.25,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (hasSemester) ...[
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 3.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppPalette.headerEmeraldGlow
+                                        .withValues(alpha: 0.16),
+                                    borderRadius:
+                                        BorderRadius.circular(AppRadius.pill),
+                                    border: Border.all(
+                                      color: AppPalette.headerAccentMint
+                                          .withValues(alpha: 0.28),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 6,
+                                        height: 6,
+                                        decoration: const BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: AppPalette.headerEmeraldGlow,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          profile.yearSemester,
+                                          style: context.textTheme.labelSmall
+                                              ?.copyWith(
+                                            color: AppPalette.headerAccentMint,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            letterSpacing: 0.15,
+                                            height: 1.15,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Tooltip(
+                          message: 'Notices',
+                          child: Badge(
+                            isLabelVisible: unreadCount > 0,
+                            label: Text('$unreadCount'),
+                            offset: const Offset(-2, 2),
+                            child: Material(
+                              color: Colors.white.withValues(alpha: 0.12),
+                              shape: CircleBorder(
+                                side: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.20),
+                                ),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: onNoticesTap,
+                                splashColor:
+                                    Colors.white.withValues(alpha: 0.16),
+                                child: const SizedBox(
+                                  width: 40,
+                                  height: 40,
+                                  child: Icon(
+                                    Icons.notifications_none_rounded,
+                                    color: Colors.white,
+                                    size: 21,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        StudentAvatar(
+                          initials: profile.initials,
+                          seed: profile.id,
+                          photoBytes: photoBytes,
+                          radius: isWideTablet ? 25 : 22,
+                          borderColor: Colors.white.withValues(alpha: 0.55),
+                        ),
+                      ],
+                    ),
+                    if (hasDepartment) ...[
+                      const SizedBox(height: 11),
+                      Container(
+                        height: 1,
+                        color: Colors.white.withValues(alpha: 0.12),
+                      ),
+                      const SizedBox(height: 9),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.account_balance_outlined,
+                            size: 14,
+                            color: AppPalette.headerAccentMint
+                                .withValues(alpha: 0.90),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              profile.department,
+                              style: context.textTheme.bodySmall?.copyWith(
+                                color: Colors.white.withValues(alpha: 0.88),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                height: 1.25,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: Colors.white.withValues(alpha: 0.55),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

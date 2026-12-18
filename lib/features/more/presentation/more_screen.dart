@@ -291,7 +291,7 @@ class MoreScreen extends ConsumerWidget {
             ),
             const SizedBox(height: AppSpacing.lg),
 
-            const SectionHeader(title: 'Support & Account'),
+            const SectionHeader(title: 'Support'),
             const SizedBox(height: AppSpacing.xs),
             AppCard(
               padding: EdgeInsets.zero,
@@ -312,23 +312,6 @@ class MoreScreen extends ConsumerWidget {
                     title: const Text('About App'),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => _showAboutDialog(context),
-                  ),
-                  const Divider(),
-                  ListTile(
-                    leading: Icon(Icons.logout_rounded, color: semantic.danger),
-                    title: Text(
-                      'Sign Out',
-                      style: TextStyle(
-                        color: semantic.danger,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    onTap: () async {
-                      await ref.read(appSessionProvider.notifier).signOut();
-                      if (context.mounted) {
-                        context.go('/login');
-                      }
-                    },
                   ),
                 ],
               ),

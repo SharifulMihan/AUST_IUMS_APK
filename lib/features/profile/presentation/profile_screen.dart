@@ -51,59 +51,37 @@ class ProfileScreen extends ConsumerWidget {
                 ),
                 borderRadius: BorderRadius.circular(AppRadius.lg),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      StudentAvatar(
-                        initials: profile.initials,
-                        seed: profile.id,
-                        photoBytes: photoBytes,
-                        radius: 30,
-                        borderColor: Colors.white.withValues(alpha: 0.55),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              profile.name,
-                              style: context.textTheme.titleMedium?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'ID: ${profile.id}',
-                              style: AppTheme.tabularNumbersStyle(
-                                context.textTheme.bodyMedium!.copyWith(
-                                  color: Colors.white.withValues(alpha: 0.9),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  StudentAvatar(
+                    initials: profile.initials,
+                    seed: profile.id,
+                    photoBytes: photoBytes,
+                    radius: 30,
+                    borderColor: Colors.white.withValues(alpha: 0.55),
                   ),
-                  const SizedBox(height: AppSpacing.md),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(AppRadius.sm),
-                    ),
-                    child: Text(
-                      '${profile.program} · ${profile.batch}',
-                      style: context.textTheme.bodySmall?.copyWith(
-                        color: Colors.white,
-                      ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          profile.name,
+                          style: context.textTheme.titleMedium?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'ID: ${profile.id}',
+                          style: AppTheme.tabularNumbersStyle(
+                            context.textTheme.bodyMedium!.copyWith(
+                              color: Colors.white.withValues(alpha: 0.9),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -175,6 +153,37 @@ class ProfileScreen extends ConsumerWidget {
                     value: profile.bloodGroup,
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+
+            const SectionHeader(title: 'Account'),
+            const SizedBox(height: AppSpacing.xs),
+            AppCard(
+              padding: EdgeInsets.zero,
+              borderColor: context.semantic.danger.withValues(alpha: 0.25),
+              child: ListTile(
+                leading: Icon(
+                  Icons.logout_rounded,
+                  color: context.semantic.danger,
+                ),
+                title: Text(
+                  'Sign Out',
+                  style: TextStyle(
+                    color: context.semantic.danger,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                trailing: Icon(
+                  Icons.chevron_right_rounded,
+                  color: context.semantic.danger.withValues(alpha: 0.7),
+                ),
+                onTap: () async {
+                  await ref.read(appSessionProvider.notifier).signOut();
+                  if (context.mounted) {
+                    context.go('/login');
+                  }
+                },
               ),
             ),
           ],

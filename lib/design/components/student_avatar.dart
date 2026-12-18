@@ -33,17 +33,18 @@ class StudentAvatar extends StatelessWidget {
         ? seed!.trim()
         : initials;
 
+    final border = borderColor != null
+        ? Border.all(color: borderColor!, width: 2)
+        : Border.all(
+            color: Colors.white.withValues(alpha: 0.75),
+            width: 1.5,
+          );
+
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        border: borderColor != null
-            ? Border.all(color: borderColor!, width: 2)
-            : Border.all(
-                color: Colors.white.withValues(alpha: 0.75),
-                width: 1.5,
-              ),
         boxShadow: <BoxShadow>[
           BoxShadow(
             color: const Color(0xFF064E3B).withValues(alpha: 0.22),
@@ -52,25 +53,30 @@ class StudentAvatar extends StatelessWidget {
           ),
         ],
       ),
-      clipBehavior: Clip.antiAlias,
-      child: photoBytes != null && photoBytes!.isNotEmpty
-          ? Image.memory(
-              photoBytes!,
-              width: size,
-              height: size,
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) => _CreativeMonogramAvatar(
+      foregroundDecoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: border,
+      ),
+      child: ClipOval(
+        child: photoBytes != null && photoBytes!.isNotEmpty
+            ? Image.memory(
+                photoBytes!,
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => _CreativeMonogramAvatar(
+                  seed: avatarSeed,
+                  initials: initials,
+                  size: size,
+                ),
+              )
+            : _CreativeMonogramAvatar(
                 seed: avatarSeed,
                 initials: initials,
                 size: size,
               ),
-            )
-          : _CreativeMonogramAvatar(
-              seed: avatarSeed,
-              initials: initials,
-              size: size,
-            ),
+      ),
     );
   }
 }
@@ -268,29 +274,16 @@ class _GenerativeStudioAvatarPainter extends CustomPainter {
       Paint()..color = theme.spark.withValues(alpha: 0.92),
     );
 
-    // 5. Center frosted-glass diamond/hex medallion behind monogram
+    // 5. Center frosted-glass circular medallion behind monogram
     final medallionRadius = w * 0.30;
-    final hexPath = Path();
-    for (var i = 0; i < 6; i++) {
-      final a = (math.pi / 3) * i - math.pi / 6;
-      final pt = Offset(
-        center.dx + medallionRadius * math.cos(a),
-        center.dy + medallionRadius * math.sin(a),
-      );
-      if (i == 0) {
-        hexPath.moveTo(pt.dx, pt.dy);
-      } else {
-        hexPath.lineTo(pt.dx, pt.dy);
-      }
-    }
-    hexPath.close();
-
-    canvas.drawPath(
-      hexPath,
+    canvas.drawCircle(
+      center,
+      medallionRadius,
       Paint()..color = Colors.white.withValues(alpha: 0.14),
     );
-    canvas.drawPath(
-      hexPath,
+    canvas.drawCircle(
+      center,
+      medallionRadius,
       Paint()
         ..color = Colors.white.withValues(alpha: 0.30)
         ..style = PaintingStyle.stroke

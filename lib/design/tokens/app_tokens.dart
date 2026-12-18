@@ -28,6 +28,24 @@ abstract final class AppPalette {
   static const Color inkDark = Color(0xFFF1F5F3);
   static const Color mutedInkDark = Color(0xFF94A89E);
 
+  // Executive Slate-Emerald palette for the Home student identity header.
+  static const List<Color> headerGradientLight = <Color>[
+    Color(0xFF0F1E2E), // Deep Academic Slate-Navy
+    Color(0xFF10313A), // Midnight Pine-Teal
+    Color(0xFF0A4F3C), // AUST Heritage Deep Emerald
+  ];
+
+  static const List<Color> headerGradientDark = <Color>[
+    Color(0xFF132436), // Elevated Slate-Navy
+    Color(0xFF143840), // Elevated Pine-Teal
+    Color(0xFF0E533F), // Elevated Deep Emerald
+  ];
+
+  static const Color headerAccentMint = Color(0xFFA7F3D0);
+  static const Color headerEmeraldGlow = Color(0xFF34D399);
+  static const Color headerSkyGlow = Color(0xFF38BDF8);
+  static const Color headerShadow = Color(0xFF0F1E2E);
+
   // Six harmonious course accent colors for Routine & Attendance cards.
   static const List<Color> courseAccentsLight = <Color>[
     Color(0xFF0A6836), // AUST Emerald
