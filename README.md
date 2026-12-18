@@ -8,11 +8,11 @@ Click your device architecture below to start downloading the release APK immedi
 
 | Device Type | Architecture | Size | Instant Download |
 |---|---|---:|---|
-| **Most Modern Phones & Tablets** *(Recommended)* | `arm64-v8a` | 21.7 MB | [Download app-arm64-v8a-release.apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/app-arm64-v8a-release.apk) |
-| **Older 32-bit Android Phones** | `armeabi-v7a` | 19.7 MB | [Download app-armeabi-v7a-release.apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/app-armeabi-v7a-release.apk) |
-| **Emulators / x86_64 Tablets & Chromebooks** | `x86_64` | 23.0 MB | [Download app-x86_64-release.apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/app-x86_64-release.apk) |
+| **Most Modern Phones & Tablets** *(Recommended)* | `arm64-v8a` | 21.7 MB | [Download AUST IUMS (arm64-v8a).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(arm64-v8a).apk) |
+| **Older 32-bit Android Phones** | `armeabi-v7a` | 19.7 MB | [Download AUST IUMS (armeabi-v7a).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(armeabi-v7a).apk) |
+| **Emulators / x86_64 Tablets & Chromebooks** | `x86_64` | 23.0 MB | [Download AUST IUMS (x86_64).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(x86_64).apk) |
 
-> **Not sure which one to pick?** Choose **`app-arm64-v8a-release.apk`** — it works on virtually all Android phones and tablets made since 2017.
+> **Not sure which one to pick?** Choose **`AUST IUMS (arm64-v8a).apk`** — it works on virtually all Android phones and tablets made since 2017.
 
 ## Key Features
 
