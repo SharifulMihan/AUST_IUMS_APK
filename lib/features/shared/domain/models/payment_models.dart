@@ -1,0 +1,264 @@
+import '../../../../core/utils/json_parse.dart';
+
+enum PaymentStatus { paid, due, overdue }
+
+class PaymentRecord {
+  const PaymentRecord({
+    required this.id,
+    required this.title,
+    required this.semester,
+    required this.amountBdt,
+    required this.dueDateLabel,
+    required this.status,
+    this.receiptNo,
+    this.paidDateLabel,
+    this.semesterSortKey = 0,
+  });
+
+  final String id;
+  final String title;
+  final String semester;
+  final double amountBdt;
+  final String dueDateLabel;
+  final PaymentStatus status;
+  final String? receiptNo;
+  final String? paidDateLabel;
+
+  /// Higher values sort newer semesters first (e.g. Spring 2026 = 20261, Fall 2025 = 20252).
+  final int semesterSortKey;
+
+  /// Resolves a readable AUST semester label from explicit JSON fields, numeric
+  /// AUST `semesterId`, or the transaction date when AUST omits `semesterName`.
+  static (String, int) resolveSemester(
+    Map<String, dynamic> json,
+    String dateHint,
+  ) {
+    final explicit = JsonParse.asString(
+      json['semesterName'] ?? json['semester'],
+    );
+    if (explicit.isNotEmpty &&
+        !explicit.toLowerCase().contains('tuition') &&
+        !explicit.toLowerCase().contains('fee')) {
+      return (explicit, _sortKeyFromLabel(explicit));
+    }
+
+    // Check AUST numeric semesterId (e.g., 11012026 -> Spring 2026, 11022025 -> Fall 2025,
+    // or 202601 -> Spring 2026).
+    final semId = JsonParse.asString(json['semesterId']);
+    if (semId.length >= 6) {
+      final tail4 = int.tryParse(semId.substring(semId.length - 4));
+      if (tail4 != null && tail4 >= 2015 && tail4 <= 2040) {
+        final codeDigit = semId.length >= 5 ? semId[semId.length - 5] : '1';
+        final term = codeDigit == '2' ? 'Fall' : 'Spring';
+        final label = '$term, $tail4';
+        return (label, tail4 * 10 + (term == 'Fall' ? 2 : 1));
+      }
+      final head4 = int.tryParse(semId.substring(0, 4));
+      if (head4 != null && head4 >= 2015 && head4 <= 2040) {
+        final suffix = semId.substring(4);
+        final term = suffix.endsWith('2') ? 'Fall' : 'Spring';
+        final label = '$term, $head4';
+        return (label, head4 * 10 + (term == 'Fall' ? 2 : 1));
+      }
+    }
+
+    // Infer semester from transaction date (Dec..May -> Spring, Jun..Nov -> Fall).
+    final parsed = _tryParseDate(dateHint);
+    if (parsed != null) {
+      final isSpring = parsed.month == 12 || parsed.month <= 5;
+      final semYear = parsed.month == 12 ? parsed.year : parsed.year;
+      final term = isSpring ? 'Spring' : 'Fall';
+      final label = '$term, $semYear';
+      return (label, semYear * 10 + (isSpring ? 1 : 2));
+    }
+
+    final fallback = JsonParse.asString(
+      json['feeGroup'],
+      fallback: 'Other Transactions',
+    );
+    return (fallback, 0);
+  }
+
+  static int _sortKeyFromLabel(String label) {
+    final yearMatch = RegExp(r'(20\d{2})').firstMatch(label);
+    if (yearMatch == null) return 0;
+    final year = int.tryParse(yearMatch.group(1)!) ?? 0;
+    final lower = label.toLowerCase();
+    final termWeight = lower.contains('fall') ? 2 : 1;
+    return year * 10 + termWeight;
+  }
+
+  static DateTime? _tryParseDate(String raw) {
+    if (raw.isEmpty) return null;
+    final iso = DateTime.tryParse(raw);
+    if (iso != null) return iso;
+
+    // Match formats like "18 Dec 2026", "05 Nov 2025", "18-12-2026", "18/12/2026"
+    final months = <String, int>{
+      'jan': 1,
+      'feb': 2,
+      'mar': 3,
+      'apr': 4,
+      'may': 5,
+      'jun': 6,
+      'jul': 7,
+      'aug': 8,
+      'sep': 9,
+      'oct': 10,
+      'nov': 11,
+      'dec': 12,
+    };
+    final textMatch = RegExp(
+      r'(\d{1,2})[\s/-]+([A-Za-z]{3,9})[\s,/-]+(20\d{2})',
+    ).firstMatch(raw);
+    if (textMatch != null) {
+      final d = int.tryParse(textMatch.group(1)!);
+      final m = months[textMatch.group(2)!.substring(0, 3).toLowerCase()];
+      final y = int.tryParse(textMatch.group(3)!);
+      if (d != null && m != null && y != null) {
+        return DateTime(y, m, d);
+      }
+    }
+
+    final numMatch =
+        RegExp(r'(\d{1,2})[\s/-]+(\d{1,2})[\s/-]+(20\d{2})').firstMatch(raw);
+    if (numMatch != null) {
+      final d = int.tryParse(numMatch.group(1)!);
+      final m = int.tryParse(numMatch.group(2)!);
+      final y = int.tryParse(numMatch.group(3)!);
+      if (d != null && m != null && y != null && m >= 1 && m <= 12) {
+        return DateTime(y, m, d);
+      }
+    }
+    return null;
+  }
+
+  factory PaymentRecord.fromJson(
+    Map<String, dynamic> json, {
+    PaymentStatus? defaultStatus,
+  }) {
+    final rawStatus = JsonParse.asString(
+      json['status'] ?? json['transactionStatus'],
+    ).toLowerCase();
+    final verifiedOn = JsonParse.asString(json['verifiedOn']);
+
+    final PaymentStatus status;
+    if (verifiedOn.isNotEmpty ||
+        rawStatus.contains('paid') ||
+        rawStatus.contains('verif') ||
+        rawStatus.contains('complet')) {
+      status = PaymentStatus.paid;
+    } else if (rawStatus.contains('overdue') || rawStatus.contains('expired')) {
+      status = PaymentStatus.overdue;
+    } else if (rawStatus.contains('due') || rawStatus.contains('pending')) {
+      status = PaymentStatus.due;
+    } else {
+      status = defaultStatus ?? PaymentStatus.due;
+    }
+
+    final payBefore = JsonParse.asString(
+      json['payBefore'] ?? json['dueDateLabel'] ?? json['appliedOn'],
+      fallback: 'See portal',
+    );
+
+    final receipt = JsonParse.asString(
+      json['receiptNo'] ?? json['transactionId'],
+    );
+    final paidDate = JsonParse.asString(
+      json['paidDateLabel'] ?? json['verifiedOn'] ?? json['appliedOn'],
+    );
+
+    final (semesterLabel, sortKey) = resolveSemester(
+      json,
+      paidDate.isNotEmpty ? paidDate : payBefore,
+    );
+
+    return PaymentRecord(
+      id: JsonParse.asString(
+        json['id'] ?? json['transactionId'],
+        fallback: 'PAY',
+      ),
+      title: JsonParse.asString(
+        json['title'] ?? json['feeCategoryName'] ?? json['feeGroup'],
+        fallback: 'University Fee',
+      ),
+      semester: semesterLabel,
+      semesterSortKey: sortKey,
+      amountBdt: JsonParse.asDouble(json['amountBdt'] ?? json['amount']),
+      dueDateLabel: status == PaymentStatus.due &&
+              !payBefore.toLowerCase().startsWith('due')
+          ? 'Due $payBefore'
+          : payBefore,
+      status: status,
+      receiptNo: receipt.isNotEmpty ? receipt : null,
+      paidDateLabel: paidDate.isNotEmpty ? paidDate : null,
+    );
+  }
+}
+
+class SemesterPaymentGroup {
+  const SemesterPaymentGroup({
+    required this.semester,
+    required this.sortKey,
+    required this.records,
+  });
+
+  final String semester;
+  final int sortKey;
+  final List<PaymentRecord> records;
+
+  double get totalAmountBdt =>
+      records.fold<double>(0.0, (sum, r) => sum + r.amountBdt);
+
+  double get dueAmountBdt => records
+      .where(
+        (r) => r.status == PaymentStatus.due || r.status == PaymentStatus.overdue,
+      )
+      .fold<double>(0.0, (sum, r) => sum + r.amountBdt);
+}
+
+class PaymentSummary {
+  const PaymentSummary({
+    required this.totalDueBdt,
+    required this.totalPaidThisYearBdt,
+    required this.nextDeadlineLabel,
+    required this.records,
+  });
+
+  final double totalDueBdt;
+  final double totalPaidThisYearBdt;
+  final String? nextDeadlineLabel;
+  final List<PaymentRecord> records;
+
+  bool get hasDues => totalDueBdt > 0;
+
+  static List<SemesterPaymentGroup> groupBySemester(
+    List<PaymentRecord> records,
+  ) {
+    final map = <String, List<PaymentRecord>>{};
+    final sortKeys = <String, int>{};
+    for (final r in records) {
+      final key = r.semester.trim().isEmpty ? 'Other Transactions' : r.semester;
+      map.putIfAbsent(key, () => <PaymentRecord>[]).add(r);
+      final existingKey = sortKeys[key] ?? 0;
+      if (r.semesterSortKey > existingKey) {
+        sortKeys[key] = r.semesterSortKey;
+      }
+    }
+    final groups = map.entries
+        .map(
+          (e) => SemesterPaymentGroup(
+            semester: e.key,
+            sortKey: sortKeys[e.key] ?? 0,
+            records: e.value,
+          ),
+        )
+        .toList(growable: false)
+      ..sort((a, b) {
+        final cmp = b.sortKey.compareTo(a.sortKey);
+        if (cmp != 0) return cmp;
+        return b.semester.compareTo(a.semester);
+      });
+    return groups;
+  }
+}

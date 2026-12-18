@@ -1,0 +1,341 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../design/components/app_card.dart';
+import '../../../design/components/section_header.dart';
+import '../../../design/components/student_avatar.dart';
+import '../../../design/layout/responsive_layout.dart';
+import '../../../design/theme/app_semantic_colors.dart';
+import '../../../design/tokens/app_tokens.dart';
+import '../../holidays/domain/holiday_models.dart';
+
+class MoreScreen extends ConsumerWidget {
+  const MoreScreen({super.key});
+
+  void _showAboutDialog(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('About AUST IUMS'),
+        content: const Text(
+          'Student mobile experience for Ahsanullah University of Science & Technology (AUST).\n\n'
+          '• Connects directly to iums.aust.edu and aust.edu over HTTPS.\n'
+          '• Session tokens and scheduled quizzes stay safely in local device storage.\n\n'
+          'Developed by Terminal_55',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(appSessionProvider);
+    final profile = ref.watch(profileProvider).valueOrNull;
+    final photoBytes = ref.watch(profilePhotoProvider).valueOrNull;
+    final unreadNotices = ref.watch(unreadNoticeCountProvider);
+    final payments = ref.watch(paymentsProvider).valueOrNull;
+
+    final now = DateTime.now();
+    final nextHoliday = AustHolidayCalendar.nextHoliday(now);
+    final currencyFmt = NumberFormat('#,##0', 'en_US');
+    final semantic = context.semantic;
+    final primary = context.colors.primary;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('More & Services'),
+      ),
+      body: AdaptiveContent(
+        maxWidth: 780,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            AppSpacing.xs,
+            AppSpacing.md,
+            AppSpacing.xxl,
+          ),
+          children: [
+            // Student identity header
+            AppCard(
+              onTap: () => context.push('/profile'),
+              child: Row(
+                children: [
+                  StudentAvatar(
+                    initials: profile?.initials ?? 'ST',
+                    seed: profile?.id ?? session.studentId,
+                    photoBytes: photoBytes,
+                    radius: 26,
+                    borderColor: primary.withValues(alpha: 0.25),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          profile?.name ?? 'AUST Student',
+                          style: context.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'ID: ${profile?.id ?? session.studentId ?? 'Portal'} · ${profile?.yearSemester ?? 'View Profile'}',
+                          style: context.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right_rounded),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+
+            // Slightly highlighted Upcoming Holidays section
+            Container(
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: <Color>[
+                    Color(0xFFECFDF5),
+                    Color(0xFFD1FAE5),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(AppRadius.lg),
+                border: Border.all(
+                  color: primary.withValues(alpha: 0.32),
+                  width: 1.2,
+                ),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: primary.withValues(alpha: 0.08),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(AppRadius.lg),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: primary,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(
+                      Icons.celebration_outlined,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                  title: Text(
+                    'Upcoming Holidays',
+                    style: context.textTheme.titleSmall?.copyWith(
+                      color: const Color(0xFF064E3B),
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (nextHoliday != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.90),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                            border: Border.all(
+                              color: primary.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Text(
+                            '${nextHoliday.dayBadge} ${nextHoliday.monthShort}',
+                            style: context.textTheme.labelSmall?.copyWith(
+                              color: primary,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(width: 4),
+                      Icon(Icons.chevron_right_rounded, color: primary),
+                    ],
+                  ),
+                  onTap: () => context.push('/holidays'),
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+
+            const SectionHeader(title: 'Academics & Finance'),
+            const SizedBox(height: AppSpacing.xs),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: Icon(
+                      Icons.calendar_view_week_outlined,
+                      color: primary,
+                    ),
+                    title: const Text('All Department Routines'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/all-routines'),
+                  ),
+                  const Divider(),
+                  ListTile(
+                    leading: Icon(
+                      Icons.timer_outlined,
+                      color: primary,
+                    ),
+                    title: const Text('Exam & Quiz Countdown'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/exams'),
+                  ),
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.account_balance_wallet_outlined),
+                    title: const Text('Tuition & Payments'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (payments != null && payments.hasDues)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: semantic.dangerContainer,
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.pill),
+                            ),
+                            child: Text(
+                              '৳${currencyFmt.format(payments.totalDueBdt)}',
+                              style: context.textTheme.labelSmall?.copyWith(
+                                color: semantic.danger,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                    onTap: () => context.push('/payments'),
+                  ),
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.campaign_outlined),
+                    title: const Text('Notice Board'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (unreadNotices > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: semantic.infoContainer,
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.pill),
+                            ),
+                            child: Text(
+                              '$unreadNotices new',
+                              style: context.textTheme.labelSmall?.copyWith(
+                                color: semantic.info,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                    onTap: () => context.push('/notices'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+
+            const SectionHeader(title: 'Official IUMS Portal'),
+            const SizedBox(height: AppSpacing.xs),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: ListTile(
+                leading: Icon(Icons.public_rounded, color: primary),
+                title: const Text('Open Live IUMS Website'),
+                trailing: const Icon(Icons.open_in_new_rounded, size: 20),
+                onTap: () => context.push('/portal'),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+
+            const SectionHeader(title: 'Support & Account'),
+            const SizedBox(height: AppSpacing.xs),
+            AppCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: Icon(
+                      Icons.feedback_outlined,
+                      color: primary,
+                    ),
+                    title: const Text('Send Feedback'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/feedback'),
+                  ),
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text('About App'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _showAboutDialog(context),
+                  ),
+                  const Divider(),
+                  ListTile(
+                    leading: Icon(Icons.logout_rounded, color: semantic.danger),
+                    title: Text(
+                      'Sign Out',
+                      style: TextStyle(
+                        color: semantic.danger,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    onTap: () async {
+                      await ref.read(appSessionProvider.notifier).signOut();
+                      if (context.mounted) {
+                        context.go('/login');
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

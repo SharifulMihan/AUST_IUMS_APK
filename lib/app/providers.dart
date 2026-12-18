@@ -1,0 +1,314 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/network/feedback_service.dart';
+import '../core/network/iums_api_client.dart';
+import '../core/notifications/exam_notification_service.dart';
+import '../core/security/biometric_auth_service.dart';
+import '../core/storage/app_preferences.dart';
+import '../core/storage/cgpa_pin_store.dart';
+import '../core/storage/secure_credential_store.dart';
+import '../features/exams/domain/exam_models.dart';
+import '../features/shared/data/demo_iums_repository.dart';
+import '../features/shared/data/iums_repository.dart';
+import '../features/shared/data/live_iums_repository.dart';
+import '../features/shared/data/routine_catalog_service.dart';
+import '../features/shared/domain/models/attendance_models.dart';
+import '../features/shared/domain/models/notice_models.dart';
+import '../features/shared/domain/models/payment_models.dart';
+import '../features/shared/domain/models/result_models.dart';
+import '../features/shared/domain/models/routine_models.dart';
+import '../features/shared/domain/models/student_profile.dart';
+
+enum AuthMode { unauthenticated, livePortalSession, demoMode }
+
+@immutable
+class AppSessionState {
+  const AppSessionState({
+    required this.authMode,
+    this.studentId,
+  });
+
+  final AuthMode authMode;
+  final String? studentId;
+
+  bool get isAuthenticated => authMode != AuthMode.unauthenticated;
+  bool get isDemo => authMode == AuthMode.demoMode;
+
+  AppSessionState copyWith({
+    AuthMode? authMode,
+    String? studentId,
+  }) {
+    return AppSessionState(
+      authMode: authMode ?? this.authMode,
+      studentId: studentId ?? this.studentId,
+    );
+  }
+}
+
+final appPreferencesProvider = Provider<AppPreferences?>((ref) => null);
+
+final initialAccessTokenProvider = Provider<String?>((ref) => null);
+
+final skipSplashProvider = Provider<bool>((ref) => false);
+
+final secureCredentialStoreProvider = Provider<SecureCredentialStore>(
+  (ref) => SecureCredentialStore(),
+);
+
+final feedbackServiceProvider = Provider<FeedbackService>(
+  (ref) => FeedbackService(),
+);
+
+final examNotificationServiceProvider = Provider<ExamNotificationService>(
+  (ref) => ExamNotificationService(),
+);
+
+final cgpaPinStoreProvider = Provider<CgpaPinStore>(
+  (ref) => CgpaPinStore(),
+);
+
+final biometricAuthServiceProvider = Provider<BiometricAuthService>(
+  (ref) => BiometricAuthService(),
+);
+
+/// In-memory session flag controlling CGPA visibility on Home.
+/// Always starts `false` on every fresh app launch so CGPA stays hidden until
+/// unlocked with the student's 4-digit PIN.
+final cgpaUnlockedProvider = StateProvider<bool>((ref) => false);
+
+final iumsApiClientProvider = Provider<IumsApiClient>((ref) {
+  final store = ref.watch(secureCredentialStoreProvider);
+  final initialToken = ref.watch(initialAccessTokenProvider);
+  return IumsApiClient(
+    initialAccessToken: initialToken,
+    onTokenRefreshed: (token, rawJson) async {
+      try {
+        await store.saveSessionToken(
+          accessToken: token,
+          rawTokenJson: rawJson,
+        );
+      } catch (_) {}
+    },
+  );
+});
+
+class AppSessionNotifier extends Notifier<AppSessionState> {
+  @override
+  AppSessionState build() {
+    final prefs = ref.watch(appPreferencesProvider);
+    final initialToken = ref.watch(initialAccessTokenProvider);
+
+    final hasLiveToken =
+        initialToken != null && initialToken.trim().isNotEmpty;
+    final initialMode = hasLiveToken
+        ? AuthMode.livePortalSession
+        : ((prefs?.isSignedIn ?? false) && (prefs?.isDemoMode ?? false))
+            ? AuthMode.demoMode
+            : AuthMode.unauthenticated;
+
+    return AppSessionState(authMode: initialMode);
+  }
+
+  Future<void> enterLiveSession({
+    required String accessToken,
+    String? rawTokenJson,
+    String? studentId,
+  }) async {
+    final cleanToken = accessToken.trim();
+    ref.read(iumsApiClientProvider).setAccessToken(cleanToken);
+
+    try {
+      await ref.read(secureCredentialStoreProvider).saveSessionToken(
+            accessToken: cleanToken,
+            rawTokenJson: rawTokenJson,
+          );
+    } catch (_) {}
+
+    final prefs = ref.read(appPreferencesProvider);
+    await prefs?.setIsSignedIn(true);
+    await prefs?.setIsDemoMode(false);
+
+    state = state.copyWith(
+      authMode: AuthMode.livePortalSession,
+      studentId: studentId,
+    );
+
+    ref.invalidate(profileProvider);
+    ref.invalidate(profilePhotoProvider);
+    ref.invalidate(resultsProvider);
+    ref.invalidate(routineProvider);
+    ref.invalidate(paymentsProvider);
+    ref.invalidate(attendanceProvider);
+    ref.invalidate(noticesProvider);
+  }
+
+  Future<void> signOut() async {
+    final prefs = ref.read(appPreferencesProvider);
+    await prefs?.clearSession();
+    try {
+      await ref.read(secureCredentialStoreProvider).clearAll();
+    } catch (_) {}
+    await ref.read(iumsApiClientProvider).clearCookies();
+    await ref.read(examNotificationServiceProvider).clearAll();
+    ref.read(cgpaUnlockedProvider.notifier).state = false;
+
+    state = const AppSessionState(authMode: AuthMode.unauthenticated);
+  }
+}
+
+final appSessionProvider =
+    NotifierProvider<AppSessionNotifier, AppSessionState>(
+  AppSessionNotifier.new,
+);
+
+final iumsRepositoryProvider = Provider<IumsRepository>((ref) {
+  final session = ref.watch(appSessionProvider);
+  if (session.authMode == AuthMode.demoMode) {
+    return const DemoIumsRepository();
+  }
+  return LiveIumsRepository(ref.watch(iumsApiClientProvider));
+});
+
+final profileProvider = FutureProvider<StudentProfile>((ref) {
+  return ref.watch(iumsRepositoryProvider).fetchProfile();
+});
+
+final profilePhotoProvider = FutureProvider<Uint8List?>((ref) async {
+  final profile = await ref.watch(profileProvider.future);
+  return ref.watch(iumsRepositoryProvider).fetchProfilePhoto(profile.id);
+});
+
+final resultsProvider = FutureProvider<AcademicResults>((ref) {
+  return ref.watch(iumsRepositoryProvider).fetchResults();
+});
+
+final routineProvider = FutureProvider<List<RoutineClass>>((ref) {
+  return ref.watch(iumsRepositoryProvider).fetchRoutine();
+});
+
+final paymentsProvider = FutureProvider<PaymentSummary>((ref) {
+  return ref.watch(iumsRepositoryProvider).fetchPayments();
+});
+
+final attendanceProvider = FutureProvider<List<CourseAttendance>>((ref) {
+  return ref.watch(iumsRepositoryProvider).fetchAttendance();
+});
+
+final noticesProvider = FutureProvider<List<NoticeItem>>((ref) {
+  return ref.watch(iumsRepositoryProvider).fetchNotices();
+});
+
+class SeenNoticeIdsNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() {
+    final prefs = ref.watch(appPreferencesProvider);
+    return prefs?.seenNoticeIds ?? const <String>{};
+  }
+
+  Future<void> markSeen(Iterable<String> ids) async {
+    final cleanIds = ids.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    if (cleanIds.isEmpty) return;
+    if (cleanIds.every(state.contains)) return;
+
+    final next = <String>{...state, ...cleanIds};
+    state = next;
+
+    final prefs = ref.read(appPreferencesProvider);
+    if (prefs != null) {
+      await prefs.markNoticesSeen(cleanIds);
+    }
+  }
+}
+
+final seenNoticeIdsProvider =
+    NotifierProvider<SeenNoticeIdsNotifier, Set<String>>(
+  SeenNoticeIdsNotifier.new,
+);
+
+final unreadNoticeCountProvider = Provider<int>((ref) {
+  final notices = ref.watch(noticesProvider).valueOrNull ?? const <NoticeItem>[];
+  final seenIds = ref.watch(seenNoticeIdsProvider);
+  return notices
+      .where((n) => n.isUnread && !seenIds.contains(n.id.trim()))
+      .length;
+});
+
+final routineCatalogServiceProvider = Provider<RoutineCatalogService>(
+  (ref) => RoutineCatalogService(),
+);
+
+final routineCatalogProvider = FutureProvider<RoutineCatalog>((ref) {
+  return ref.watch(routineCatalogServiceProvider).loadCatalog();
+});
+
+/// Per-student-account local quiz countdown store.
+/// Keyed by the authenticated student ID so different student accounts on the
+/// same phone never share or overwrite each other's scheduled quizzes.
+class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
+  String _accountKey = 'guest';
+
+  @override
+  List<ScheduledQuiz> build() {
+    final prefs = ref.watch(appPreferencesProvider);
+    final session = ref.watch(appSessionProvider);
+    final profile = ref.watch(profileProvider).valueOrNull;
+
+    final resolvedId = (profile?.id != null &&
+            profile!.id.isNotEmpty &&
+            profile.id != 'N/A')
+        ? profile.id
+        : (session.studentId ?? 'guest');
+    _accountKey = resolvedId;
+
+    final raw = prefs?.getScheduledQuizzesJson(_accountKey);
+    final list = ScheduledQuiz.decodeList(raw).toList()
+      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+
+    // Automatically schedule 24-hour-before push reminders for all major exams
+    // and this student account's upcoming quizzes.
+    unawaited(
+      ref.read(examNotificationServiceProvider).syncReminders(quizzes: list),
+    );
+    return list;
+  }
+
+  Future<void> _persist(List<ScheduledQuiz> next) async {
+    final sorted = List<ScheduledQuiz>.from(next)
+      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    state = sorted;
+    final prefs = ref.read(appPreferencesProvider);
+    if (prefs != null) {
+      await prefs.saveScheduledQuizzesJson(
+        _accountKey,
+        ScheduledQuiz.encodeList(sorted),
+      );
+    }
+    await ref
+        .read(examNotificationServiceProvider)
+        .syncReminders(quizzes: sorted);
+  }
+
+  Future<void> addQuiz(ScheduledQuiz quiz) async {
+    await ref.read(examNotificationServiceProvider).requestPermission();
+    await _persist(<ScheduledQuiz>[...state, quiz]);
+  }
+
+  Future<void> removeQuiz(String id) async {
+    await _persist(state.where((q) => q.id != id).toList(growable: false));
+  }
+
+  Future<void> clearExpired(DateTime now) async {
+    await _persist(
+      state.where((q) => q.isUpcomingAt(now)).toList(growable: false),
+    );
+  }
+}
+
+final scheduledQuizzesProvider =
+    NotifierProvider<ScheduledQuizzesNotifier, List<ScheduledQuiz>>(
+  ScheduledQuizzesNotifier.new,
+);

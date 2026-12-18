@@ -1,0 +1,330 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/providers.dart';
+import '../../../core/errors/app_failure.dart';
+import '../../../design/components/hero_metric_card.dart';
+import '../../../design/components/section_header.dart';
+import '../../../design/components/state_views.dart';
+import '../../../design/components/status_banner.dart';
+import '../../../design/components/student_avatar.dart';
+import '../../../design/layout/responsive_layout.dart';
+import '../../../design/theme/app_semantic_colors.dart';
+import '../../../design/tokens/app_tokens.dart';
+import '../../exams/domain/exam_models.dart';
+import '../../exams/presentation/exam_countdown_card.dart';
+import 'cgpa_pin_dialog.dart';
+
+class HomeScreen extends ConsumerWidget {
+  const HomeScreen({super.key});
+
+  Future<void> _refreshAll(WidgetRef ref) async {
+    ref.invalidate(profileProvider);
+    ref.invalidate(profilePhotoProvider);
+    ref.invalidate(resultsProvider);
+    ref.invalidate(routineProvider);
+    ref.invalidate(paymentsProvider);
+    ref.invalidate(noticesProvider);
+    await Future.wait([
+      ref.read(profileProvider.future),
+      ref.read(paymentsProvider.future),
+      ref.read(noticesProvider.future),
+    ]);
+  }
+
+  Future<void> _onCgpaCardTap(
+    BuildContext context,
+    WidgetRef ref,
+    String studentId,
+  ) async {
+    final isUnlocked = ref.read(cgpaUnlockedProvider);
+    if (isUnlocked) {
+      context.go('/results');
+      return;
+    }
+
+    final store = ref.read(cgpaPinStoreProvider);
+    final biometrics = ref.read(biometricAuthServiceProvider);
+    final unlocked = await showCgpaPinModal(
+      context: context,
+      store: store,
+      biometrics: biometrics,
+      studentId: studentId,
+    );
+    if (unlocked) {
+      ref.read(cgpaUnlockedProvider.notifier).state = true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final profileAsync = ref.watch(profileProvider);
+    final photoBytes = ref.watch(profilePhotoProvider).valueOrNull;
+    final paymentsAsync = ref.watch(paymentsProvider);
+    final unreadCount = ref.watch(unreadNoticeCountProvider);
+    final scheduledQuizzes = ref.watch(scheduledQuizzesProvider);
+    final isCgpaUnlocked = ref.watch(cgpaUnlockedProvider);
+
+    final now = DateTime.now();
+    final currencyFmt = NumberFormat('#,##0', 'en_US');
+
+    return Scaffold(
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isWideTablet = constraints.maxWidth >= 840;
+            return RefreshIndicator(
+              onRefresh: () => _refreshAll(ref),
+              child: profileAsync.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (err, _) {
+              final expired = err is SessionExpiredFailure;
+              return ListView(
+                children: [
+                  const SizedBox(height: 80),
+                  ErrorStateView(
+                    title: expired
+                        ? 'Session Expired'
+                        : 'Could not load dashboard',
+                    message: err.toString(),
+                    onRetry: () async {
+                      if (expired) {
+                        await ref.read(appSessionProvider.notifier).signOut();
+                        if (context.mounted) context.go('/signin');
+                      } else {
+                        await _refreshAll(ref);
+                      }
+                    },
+                    onOpenPortal: () => context.push('/portal'),
+                  ),
+                ],
+              );
+            },
+            data: (profile) {
+              final payments = paymentsAsync.valueOrNull;
+              final countdownTimeline = AustAcademicCalendar.buildHomeTimeline(
+                now: now,
+                quizzes: scheduledQuizzes,
+              );
+
+              final kpiSection = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (payments != null && payments.hasDues) ...[
+                    StatusBanner(
+                      tone: BannerTone.warning,
+                      icon: Icons.account_balance_wallet_outlined,
+                      title:
+                          '৳${currencyFmt.format(payments.totalDueBdt)} Tuition Due',
+                      subtitle: payments.nextDeadlineLabel != null
+                          ? 'Deadline: ${payments.nextDeadlineLabel} · Tap to view ledger'
+                          : 'Tap to inspect tuition details',
+                      onTap: () => context.push('/payments'),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                  ],
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: HeroMetricCard(
+                            label: 'CGPA',
+                            value: !isCgpaUnlocked
+                                ? '• • • •'
+                                : (profile.cgpa > 0
+                                    ? profile.cgpa.toStringAsFixed(2)
+                                    : '—'),
+                            deltaLabel: isCgpaUnlocked && profile.cgpaDelta != 0
+                                ? '${profile.cgpaDelta > 0 ? '+' : ''}${profile.cgpaDelta.toStringAsFixed(2)}'
+                                : null,
+                            deltaPositive: profile.cgpaDelta >= 0,
+                            subtitle: !isCgpaUnlocked
+                                ? 'Tap to unlock'
+                                : (profile.cgpaDelta > 0
+                                    ? 'Up from last sem.'
+                                    : profile.standing),
+                            progress: isCgpaUnlocked && profile.cgpa > 0
+                                ? (profile.cgpa / 4.0).clamp(0.0, 1.0)
+                                : 0.0,
+                            icon: Icons.insights_rounded,
+                            highlighted: true,
+                            headerTrailing: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                if (isCgpaUnlocked) {
+                                  ref.read(cgpaUnlockedProvider.notifier).state =
+                                      false;
+                                } else {
+                                  _onCgpaCardTap(context, ref, profile.id);
+                                }
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Tooltip(
+                                  message: isCgpaUnlocked
+                                      ? 'Hide CGPA'
+                                      : 'Locked CGPA',
+                                  child: Icon(
+                                    isCgpaUnlocked
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.lock_outline_rounded,
+                                    size: 16,
+                                    color: Colors.white.withValues(alpha: 0.85),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            onTap: () =>
+                                _onCgpaCardTap(context, ref, profile.id),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: HeroMetricCard(
+                            label: 'Credits Done',
+                            value: profile.completedCredits.toStringAsFixed(1),
+                            subtitle:
+                                'of ${profile.totalCredits.toStringAsFixed(0)} required',
+                            progress: profile.creditCompletionRatio,
+                            icon: Icons.school_outlined,
+                            accentColor: context.colors.primary,
+                            onTap: () => context.go('/results'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+
+              final countdownSection = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SectionHeader(
+                    title: 'Exam & Quiz Countdown',
+                    countLabel: '${countdownTimeline.length}',
+                    actionLabel: 'All Exams',
+                    onActionTap: () => context.push('/exams'),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  if (countdownTimeline.isEmpty)
+                    const EmptyStateView(
+                      icon: Icons.event_available_outlined,
+                      title: 'No upcoming exams',
+                      message:
+                          'Tap "All Exams" to schedule a custom quiz countdown.',
+                    )
+                  else
+                    for (var i = 0; i < countdownTimeline.length; i++) ...[
+                      switch (countdownTimeline[i]) {
+                        MajorExamCountdownItem(:final exam) =>
+                          MajorExamCountdownCard(
+                            exam: exam,
+                            onTap: () => context.push('/exams'),
+                          ),
+                        QuizCountdownItem(:final quiz) => QuizCountdownCard(
+                            quiz: quiz,
+                            onTap: () => context.push('/exams'),
+                          ),
+                      },
+                      if (i < countdownTimeline.length - 1)
+                        const SizedBox(height: AppSpacing.sm),
+                    ],
+                ],
+              );
+
+              return AdaptiveContent(
+                maxWidth: 1080,
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    isWideTablet ? AppSpacing.lg : AppSpacing.md,
+                    AppSpacing.md,
+                    isWideTablet ? AppSpacing.lg : AppSpacing.md,
+                    AppSpacing.xxl,
+                  ),
+                  children: [
+                    // Clean top header with full student name, read-aware bell & studio avatar
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                profile.name,
+                                style: context.textTheme.titleMedium?.copyWith(
+                                  fontSize: isWideTablet ? 20 : 17.5,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.2,
+                                  letterSpacing: -0.2,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '${profile.department} · ${profile.yearSemester}',
+                                style: context.textTheme.bodySmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        IconButton(
+                          tooltip: 'Notices',
+                          onPressed: () => context.push('/notices'),
+                          icon: Badge(
+                            isLabelVisible: unreadCount > 0,
+                            label: Text('$unreadCount'),
+                            child: const Icon(Icons.notifications_none_rounded),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xxs),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                          onTap: () => context.push('/profile'),
+                          child: StudentAvatar(
+                            initials: profile.initials,
+                            seed: profile.id,
+                            photoBytes: photoBytes,
+                            radius: isWideTablet ? 25 : 22,
+                            borderColor:
+                                context.colors.primary.withValues(alpha: 0.25),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    if (isWideTablet)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(flex: 5, child: kpiSection),
+                          const SizedBox(width: AppSpacing.lg),
+                          Expanded(flex: 6, child: countdownSection),
+                        ],
+                      )
+                    else ...[
+                      kpiSection,
+                      const SizedBox(height: AppSpacing.lg),
+                      countdownSection,
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

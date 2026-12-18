@@ -1,0 +1,317 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+
+import '../domain/models/routine_models.dart';
+import '../domain/models/student_profile.dart';
+
+/// Structured offline-first database of AUST department-wise class routines
+/// loaded from `assets/data/aust_routines.json`.
+///
+/// To update routines in a future semester, regenerate `assets/data/aust_routines.json`
+/// with `dart run tool/convert_routines.dart <new_markdown_file>`.
+class RoutineCatalogService {
+  RoutineCatalogService({AssetBundle? bundle}) : _bundle = bundle ?? rootBundle;
+
+  static const String assetPath = 'assets/data/aust_routines.json';
+
+  final AssetBundle _bundle;
+  RoutineCatalog? _cache;
+
+  Future<RoutineCatalog> loadCatalog() async {
+    if (_cache != null) return _cache!;
+    final raw = await _bundle.loadString(assetPath);
+    _cache = RoutineCatalog.fromJsonString(raw);
+    return _cache!;
+  }
+}
+
+class RoutineCatalog {
+  const RoutineCatalog({
+    required this.updatedAt,
+    required this.departments,
+  });
+
+  final String updatedAt;
+  final List<DepartmentRoutine> departments;
+
+  factory RoutineCatalog.fromJsonString(String raw) {
+    final map = jsonDecode(raw) as Map<String, dynamic>;
+    final depts = (map['departments'] as List<dynamic>? ?? const <dynamic>[])
+        .whereType<Map<String, dynamic>>()
+        .map(DepartmentRoutine.fromJson)
+        .toList(growable: false);
+    return RoutineCatalog(
+      updatedAt: (map['updatedAt'] as String?) ?? 'Spring 2026',
+      departments: depts,
+    );
+  }
+
+  DepartmentRoutine? findDepartment(String code) {
+    final upper = code.trim().toUpperCase();
+    for (final d in departments) {
+      if (d.code.toUpperCase() == upper) return d;
+    }
+    return null;
+  }
+
+  /// Detects a student's department code (`BBA`, `CE`, `CSE`, `EEE`, `IPE`)
+  /// from their IUMS profile department/program text.
+  static String? detectDepartmentCode(StudentProfile profile) {
+    final text = '${profile.department} ${profile.program}'.toUpperCase();
+    if (text.contains('COMPUTER SCIENCE') || RegExp(r'\bCSE\b').hasMatch(text)) {
+      return 'CSE';
+    }
+    if (text.contains('ELECTRICAL') || RegExp(r'\bEEE\b').hasMatch(text)) {
+      return 'EEE';
+    }
+    if (text.contains('CIVIL') || RegExp(r'\bCE\b').hasMatch(text)) {
+      return 'CE';
+    }
+    if (text.contains('INDUSTRIAL') ||
+        text.contains('PRODUCTION') ||
+        RegExp(r'\bIPE\b').hasMatch(text)) {
+      return 'IPE';
+    }
+    if (text.contains('BUSINESS') || RegExp(r'\bBBA\b').hasMatch(text)) {
+      return 'BBA';
+    }
+    return null;
+  }
+
+  static String? detectTheorySection(StudentProfile profile) {
+    final raw =
+        (profile.theorySection.isNotEmpty ? profile.theorySection : profile.section)
+            .trim()
+            .toUpperCase();
+    if (raw.isEmpty || raw == '—' || raw == 'N/A') return null;
+    final match = RegExp(r'^([A-Z])').firstMatch(raw);
+    return match?.group(1);
+  }
+
+  static String? detectLabGroup(StudentProfile profile) {
+    final combined = '${profile.section} ${profile.theorySection}'.toUpperCase();
+    final matches = RegExp(r'\b([A-Z][12])\b')
+        .allMatches(combined)
+        .map((m) => m.group(1)!)
+        .toSet();
+    if (matches.length == 1) return matches.first;
+    return null;
+  }
+
+  /// Looks up the exact department + year/semester + section schedule for a
+  /// logged-in student profile, automatically filtering lab groups (e.g. B1/B2).
+  List<RoutineClass>? findRoutineForProfile(StudentProfile profile) {
+    final deptCode = detectDepartmentCode(profile);
+    if (deptCode == null) return null;
+    if (profile.year <= 0 || profile.academicSemester <= 0) return null;
+
+    final section = detectTheorySection(profile);
+    if (section == null) return null;
+
+    final dept = findDepartment(deptCode);
+    if (dept == null) return null;
+
+    final sem = dept.findSemester(profile.year, profile.academicSemester);
+    if (sem == null) return null;
+
+    final labGroup = detectLabGroup(profile);
+    final slots = sem.slotsForSection(section, labGroup: labGroup);
+    return slots.isEmpty ? null : slots;
+  }
+
+  /// Checks whether a live server routine already matches the student's current
+  /// `(year, semester)` course numbering (e.g., `21xx` for 2.1, `32xx` for 3.2).
+  static bool matchesYearSemesterCourses(
+    List<RoutineClass> slots, {
+    required int year,
+    required int semester,
+  }) {
+    if (slots.isEmpty || year <= 0 || semester <= 0) return false;
+    final prefix = '$year$semester';
+    final pattern = RegExp('(?:^|\\D)$prefix\\d{2}(?:\\D|\$)');
+    return slots.any((s) => pattern.hasMatch(s.courseCode));
+  }
+}
+
+class DepartmentRoutine {
+  const DepartmentRoutine({
+    required this.code,
+    required this.program,
+    required this.term,
+    required this.semesters,
+  });
+
+  final String code;
+  final String program;
+  final String term;
+  final List<SemesterSchedule> semesters;
+
+  factory DepartmentRoutine.fromJson(Map<String, dynamic> json) {
+    final sems = (json['semesters'] as List<dynamic>? ?? const <dynamic>[])
+        .whereType<Map<String, dynamic>>()
+        .map(SemesterSchedule.fromJson)
+        .toList(growable: false)
+      ..sort((a, b) {
+        final y = a.year.compareTo(b.year);
+        return y != 0 ? y : a.semester.compareTo(b.semester);
+      });
+    return DepartmentRoutine(
+      code: (json['code'] as String?) ?? '',
+      program: (json['program'] as String?) ?? '',
+      term: (json['term'] as String?) ?? '',
+      semesters: sems,
+    );
+  }
+
+  SemesterSchedule? findSemester(int year, int semester) {
+    for (final s in semesters) {
+      if (s.year == year && s.semester == semester) return s;
+    }
+    return null;
+  }
+}
+
+class SemesterSchedule {
+  const SemesterSchedule({
+    required this.id,
+    required this.year,
+    required this.semester,
+    required this.sections,
+  });
+
+  final String id;
+  final int year;
+  final int semester;
+  final Map<String, List<CatalogSlot>> sections;
+
+  String get shortLabel => '$year.$semester';
+
+  String get fullLabel => StudentProfile.formatYearSemester(year, semester);
+
+  List<String> get sectionNames {
+    final names = sections.keys.toList()..sort();
+    return names;
+  }
+
+  factory SemesterSchedule.fromJson(Map<String, dynamic> json) {
+    final rawSections =
+        json['sections'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    final mapped = <String, List<CatalogSlot>>{};
+    rawSections.forEach((secName, value) {
+      final list = (value as List<dynamic>? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .map(CatalogSlot.fromJson)
+          .toList(growable: false);
+      mapped[secName] = list;
+    });
+    return SemesterSchedule(
+      id: (json['id'] as String?) ?? '',
+      year: (json['year'] as num?)?.toInt() ?? 0,
+      semester: (json['semester'] as num?)?.toInt() ?? 0,
+      sections: mapped,
+    );
+  }
+
+  List<RoutineClass> slotsForSection(String section, {String? labGroup}) {
+    final upperSec = section.trim().toUpperCase();
+    final rawSlots = sections[upperSec] ??
+        sections[section] ??
+        const <CatalogSlot>[];
+    if (rawSlots.isEmpty) return const <RoutineClass>[];
+
+    final normalizedGroup = labGroup?.trim().toUpperCase();
+    final subGroupRe = RegExp(r'^[A-Z][12]$');
+
+    bool includeSlot(CatalogSlot s) {
+      if (normalizedGroup == null || normalizedGroup.isEmpty) return true;
+      final tag = s.groupTag.trim().toUpperCase();
+      if (tag.isEmpty) return true;
+      // Shared group like "B1/B2" or section-wide tag like "B" -> include
+      if (tag.contains('/')) {
+        return tag
+            .split('/')
+            .map((p) => p.trim())
+            .contains(normalizedGroup);
+      }
+      if (subGroupRe.hasMatch(tag)) {
+        return tag == normalizedGroup;
+      }
+      return true;
+    }
+
+    final list = rawSlots
+        .where(includeSlot)
+        .map((s) => s.toRoutineClass())
+        .toList(growable: false)
+      ..sort((a, b) {
+        final dayCmp = a.dayIndex.compareTo(b.dayIndex);
+        if (dayCmp != 0) return dayCmp;
+        return a.startMinutes.compareTo(b.startMinutes);
+      });
+    return list;
+  }
+}
+
+class CatalogSlot {
+  const CatalogSlot({
+    required this.dayIndex,
+    required this.startMinutes,
+    required this.endMinutes,
+    required this.displayCode,
+    required this.baseCode,
+    required this.groupTag,
+    required this.title,
+    required this.room,
+    required this.instructor,
+    required this.isLab,
+  });
+
+  final int dayIndex;
+  final int startMinutes;
+  final int endMinutes;
+  final String displayCode;
+  final String baseCode;
+  final String groupTag;
+  final String title;
+  final String room;
+  final String instructor;
+  final bool isLab;
+
+  factory CatalogSlot.fromJson(Map<String, dynamic> json) {
+    return CatalogSlot(
+      dayIndex: (json['d'] as num?)?.toInt() ?? 0,
+      startMinutes: (json['s'] as num?)?.toInt() ?? 0,
+      endMinutes: (json['e'] as num?)?.toInt() ?? 0,
+      displayCode: (json['c'] as String?) ?? '',
+      baseCode: (json['b'] as String?) ?? '',
+      groupTag: (json['g'] as String?) ?? '',
+      title: (json['t'] as String?) ?? '',
+      room: (json['r'] as String?) ?? 'TBA',
+      instructor: (json['i'] as String?) ?? 'TBA',
+      isLab: (json['l'] as bool?) ?? false,
+    );
+  }
+
+  RoutineClass toRoutineClass() {
+    final roomLabel = room.isEmpty || room.toUpperCase() == 'TBA'
+        ? 'Room TBA'
+        : (room.toLowerCase().startsWith('room') ||
+                room.toLowerCase().contains('lab') ||
+                room.toLowerCase().contains('basement')
+            ? room
+            : 'Room $room');
+
+    return RoutineClass(
+      dayIndex: dayIndex,
+      startMinutes: startMinutes,
+      endMinutes: endMinutes,
+      courseCode: displayCode,
+      courseTitle: title,
+      room: roomLabel,
+      instructor: instructor,
+      classType: isLab ? 'Lab' : 'Theory',
+      colorIndex: baseCode.hashCode.abs() % 6,
+    );
+  }
+}

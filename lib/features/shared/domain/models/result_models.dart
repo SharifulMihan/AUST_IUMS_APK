@@ -1,0 +1,350 @@
+import '../../../../core/utils/json_parse.dart';
+
+class CourseGrade {
+  const CourseGrade({
+    required this.courseCode,
+    required this.courseTitle,
+    required this.credits,
+    required this.gradeLetter,
+    required this.gradePoint,
+  });
+
+  final String courseCode;
+  final String courseTitle;
+  final double credits;
+  final String gradeLetter;
+  final double gradePoint;
+
+  bool get hasPublishedGrade =>
+      CgpaCalculator.isPublishedGrade(gradeLetter) && credits > 0;
+
+  factory CourseGrade.fromJson(Map<String, dynamic> json) {
+    final clearance = JsonParse.asMap(json['clearance']);
+    final clearanceLetter = JsonParse.asString(clearance['letterGrade']);
+
+    final rawLetter = clearanceLetter.isNotEmpty
+        ? clearanceLetter
+        : JsonParse.asString(
+            json['letterGrade'] ?? json['gradeLetter'] ?? json['grade'],
+            fallback: 'N/A',
+          );
+
+    final rawGp = clearanceLetter.isNotEmpty && clearance['gradePoint'] != null
+        ? clearance['gradePoint']
+        : (json['gradePoint'] ?? json['gp']);
+
+    return CourseGrade(
+      courseCode: JsonParse.asString(
+        json['no'] ?? json['courseCode'] ?? json['courseNo'],
+        fallback: 'COURSE',
+      ),
+      courseTitle: JsonParse.asString(
+        json['title'] ?? json['courseTitle'] ?? json['courseName'],
+        fallback: 'Untitled Course',
+      ),
+      credits: JsonParse.asDouble(
+        json['crhr'] ?? json['credits'] ?? json['credit'],
+        fallback: 3.0,
+      ),
+      gradeLetter: rawLetter,
+      gradePoint: JsonParse.asDouble(
+        rawGp,
+        fallback: CgpaCalculator.gradePointForLetter(rawLetter),
+      ),
+    );
+  }
+}
+
+class SemesterResult {
+  const SemesterResult({
+    required this.semesterName,
+    required this.shortLabel,
+    required this.gpa,
+    required this.cumulativeCgpa,
+    required this.credits,
+    required this.courses,
+    this.semesterIdNumber = 0,
+    this.cumulativeCredits = 0,
+    this.year = 0,
+    this.semester = 0,
+    this.allCoursesGraded = false,
+    this.isCalculatedLocally = false,
+  });
+
+  final String semesterName;
+  final String shortLabel;
+  final double gpa;
+  final double cumulativeCgpa;
+  final double credits;
+  final List<CourseGrade> courses;
+  final int semesterIdNumber;
+  final double cumulativeCredits;
+  final int year;
+  final int semester;
+  final bool allCoursesGraded;
+  final bool isCalculatedLocally;
+
+  SemesterResult copyWith({
+    double? gpa,
+    double? cumulativeCgpa,
+    double? credits,
+    double? cumulativeCredits,
+    bool? allCoursesGraded,
+    bool? isCalculatedLocally,
+  }) {
+    return SemesterResult(
+      semesterName: semesterName,
+      shortLabel: shortLabel,
+      gpa: gpa ?? this.gpa,
+      cumulativeCgpa: cumulativeCgpa ?? this.cumulativeCgpa,
+      credits: credits ?? this.credits,
+      courses: courses,
+      semesterIdNumber: semesterIdNumber,
+      cumulativeCredits: cumulativeCredits ?? this.cumulativeCredits,
+      year: year,
+      semester: semester,
+      allCoursesGraded: allCoursesGraded ?? this.allCoursesGraded,
+      isCalculatedLocally: isCalculatedLocally ?? this.isCalculatedLocally,
+    );
+  }
+
+  static String _buildShortLabel(Map<String, dynamic> json, String semName) {
+    final explicit = JsonParse.asString(json['shortLabel']);
+    if (explicit.isNotEmpty) return explicit;
+
+    final year = JsonParse.asInt(json['year']);
+    final sem = JsonParse.asInt(json['semester']);
+    if (year > 0 && sem > 0) return '$year-$sem';
+
+    final parts = semName
+        .replaceAll(',', ' ')
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.length >= 2) {
+      final term = parts.first.length >= 2
+          ? parts.first.substring(0, 2)
+          : parts.first;
+      final yr = parts.last.length >= 2
+          ? parts.last.substring(parts.last.length - 2)
+          : parts.last;
+      return "$term'$yr";
+    }
+    return semName.length > 6 ? semName.substring(0, 6) : semName;
+  }
+
+  factory SemesterResult.fromJson(Map<String, dynamic> json) {
+    final regular = JsonParse.asMapList(json['regular']);
+    final carry = JsonParse.asMapList(json['carry']);
+    final genericCourses = JsonParse.asMapList(json['courses']);
+    final combinedRaw = <Map<String, dynamic>>[
+      ...genericCourses,
+      ...regular,
+      ...carry,
+    ];
+    final courseList =
+        combinedRaw.map(CourseGrade.fromJson).toList(growable: false);
+
+    final semName = JsonParse.asString(
+      json['semesterName'],
+      fallback: 'Semester',
+    );
+    final year = JsonParse.asInt(json['year']);
+    final sem = JsonParse.asInt(json['semester']);
+    final displaySemName = (year > 0 && sem > 0 && !semName.contains('Year'))
+        ? '$year.$sem · $semName'
+        : semName;
+
+    final allGraded = courseList.isNotEmpty &&
+        courseList.every((c) => c.hasPublishedGrade);
+
+    return SemesterResult(
+      semesterName: displaySemName,
+      shortLabel: _buildShortLabel(json, semName),
+      gpa: JsonParse.asDouble(json['gpa']),
+      cumulativeCgpa: JsonParse.asDouble(
+        json['cgpa'] ?? json['cumulativeCgpa'],
+      ),
+      credits: JsonParse.asDouble(json['semesterCrHr'] ?? json['credits']),
+      cumulativeCredits: JsonParse.asDouble(json['cumulativeCrHr']),
+      semesterIdNumber: JsonParse.asInt(
+        json['semesterIdNumber'] ?? json['semesterId'],
+      ),
+      year: year,
+      semester: sem,
+      allCoursesGraded: allGraded,
+      courses: courseList,
+    );
+  }
+}
+
+class AcademicResults {
+  const AcademicResults({
+    required this.cgpa,
+    required this.completedCredits,
+    required this.totalCredits,
+    required this.standing,
+    required this.semesters,
+  });
+
+  final double cgpa;
+  final double completedCredits;
+  final double totalCredits;
+  final String standing;
+  final List<SemesterResult> semesters;
+}
+
+class PlannedCourse {
+  const PlannedCourse({
+    required this.title,
+    required this.credits,
+    required this.targetGradePoint,
+  });
+
+  final String title;
+  final double credits;
+  final double targetGradePoint;
+}
+
+/// Pure AUST grading scale, GPA/CGPA fallback calculator, and What-If simulator.
+abstract final class CgpaCalculator {
+  static const Map<String, double> austScale = <String, double>{
+    'A+': 4.00,
+    'A': 3.75,
+    'A-': 3.50,
+    'B+': 3.25,
+    'B': 3.00,
+    'B-': 2.75,
+    'C+': 2.50,
+    'C': 2.25,
+    'D': 2.00,
+    'F': 0.00,
+  };
+
+  static bool isPublishedGrade(String letter) {
+    return austScale.containsKey(letter.trim().toUpperCase());
+  }
+
+  static double gradePointForLetter(String letter) {
+    return austScale[letter.trim().toUpperCase()] ?? 0.0;
+  }
+
+  /// Calculates missing semester GPA, cumulative CGPA, and earned credits when
+  /// course grades are published on IUMS before official semester finalization.
+  ///
+  /// Returns semesters sorted newest-first.
+  static List<SemesterResult> enrichSemesters(List<SemesterResult> input) {
+    if (input.isEmpty) return const <SemesterResult>[];
+
+    // Sort oldest -> newest chronologically.
+    final chronological = List<SemesterResult>.from(input)
+      ..sort((a, b) {
+        if (a.semesterIdNumber != 0 &&
+            b.semesterIdNumber != 0 &&
+            a.semesterIdNumber != b.semesterIdNumber) {
+          return a.semesterIdNumber.compareTo(b.semesterIdNumber);
+        }
+        if (a.year != b.year) return a.year.compareTo(b.year);
+        return a.semester.compareTo(b.semester);
+      });
+
+    var runningGradedCredits = 0.0;
+    var runningQualityPoints = 0.0;
+    var runningEarnedCredits = 0.0;
+
+    final enriched = <SemesterResult>[];
+
+    for (final sem in chronological) {
+      final gradedCourses =
+          sem.courses.where((c) => c.hasPublishedGrade).toList(growable: false);
+      final allGraded = sem.courses.isNotEmpty &&
+          gradedCourses.length == sem.courses.length;
+
+      final courseGradedCredits = gradedCourses.fold<double>(
+        0.0,
+        (sum, c) => sum + c.credits,
+      );
+      final courseEarnedCredits = gradedCourses.fold<double>(
+        0.0,
+        (sum, c) => sum + (c.gradePoint > 0 ? c.credits : 0.0),
+      );
+      final courseQualityPoints = gradedCourses.fold<double>(
+        0.0,
+        (sum, c) => sum + (c.credits * c.gradePoint),
+      );
+
+      final computedGpa = courseGradedCredits > 0
+          ? (courseQualityPoints / courseGradedCredits)
+          : 0.0;
+
+      final effectiveCredits = sem.credits > 0
+          ? sem.credits
+          : (courseEarnedCredits > 0
+              ? courseEarnedCredits
+              : courseGradedCredits);
+      final effectiveGpa = sem.gpa > 0 ? sem.gpa : computedGpa;
+
+      if (sem.cumulativeCgpa > 0 && sem.cumulativeCredits > 0) {
+        runningGradedCredits = sem.cumulativeCredits;
+        runningQualityPoints = sem.cumulativeCredits * sem.cumulativeCgpa;
+        runningEarnedCredits = sem.cumulativeCredits;
+      } else if (courseGradedCredits > 0) {
+        runningGradedCredits += courseGradedCredits;
+        runningQualityPoints += courseQualityPoints;
+        runningEarnedCredits += courseEarnedCredits;
+      } else if (effectiveCredits > 0 && effectiveGpa > 0) {
+        runningGradedCredits += effectiveCredits;
+        runningQualityPoints += effectiveCredits * effectiveGpa;
+        runningEarnedCredits += effectiveCredits;
+      }
+
+      final computedCgpa = runningGradedCredits > 0
+          ? (runningQualityPoints / runningGradedCredits)
+          : 0.0;
+
+      final effectiveCumCgpa =
+          sem.cumulativeCgpa > 0 ? sem.cumulativeCgpa : computedCgpa;
+      final effectiveCumCredits = sem.cumulativeCredits > 0
+          ? sem.cumulativeCredits
+          : runningEarnedCredits;
+
+      final calculatedLocally =
+          (sem.gpa <= 0 || sem.cumulativeCgpa <= 0 || sem.credits <= 0) &&
+              gradedCourses.isNotEmpty;
+
+      enriched.add(
+        sem.copyWith(
+          gpa: effectiveGpa,
+          cumulativeCgpa: effectiveCumCgpa,
+          credits: effectiveCredits,
+          cumulativeCredits: effectiveCumCredits,
+          allCoursesGraded: allGraded,
+          isCalculatedLocally: calculatedLocally,
+        ),
+      );
+    }
+
+    return enriched.reversed.toList(growable: false);
+  }
+
+  static double projectCgpa({
+    required double currentCgpa,
+    required double completedCredits,
+    required List<PlannedCourse> plannedCourses,
+  }) {
+    final safeCompleted = completedCredits < 0 ? 0.0 : completedCredits;
+    final currentPoints = currentCgpa.clamp(0.0, 4.0) * safeCompleted;
+
+    var addedCredits = 0.0;
+    var addedPoints = 0.0;
+    for (final course in plannedCourses) {
+      if (course.credits <= 0) continue;
+      addedCredits += course.credits;
+      addedPoints += course.credits * course.targetGradePoint.clamp(0.0, 4.0);
+    }
+
+    final totalCredits = safeCompleted + addedCredits;
+    if (totalCredits <= 0) return 0.0;
+    return (currentPoints + addedPoints) / totalCredits;
+  }
+}

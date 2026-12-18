@@ -1,0 +1,400 @@
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../design/layout/responsive_layout.dart';
+import '../design/theme/app_semantic_colors.dart';
+import '../design/tokens/app_tokens.dart';
+
+/// Adaptive navigation shell:
+/// - Phones (`< 600dp`): Bottom NavigationBar with spring-animated kinetic
+///   emerald top indicator ribbon.
+/// - Tablets (`>= 600dp`): Sleek left NavigationRail (extended on `>= 900dp`)
+///   with AUST shield crest for comfortable large-screen ergonomics.
+class AppShell extends StatelessWidget {
+  const AppShell({
+    required this.navigationShell,
+    super.key,
+  });
+
+  final StatefulNavigationShell navigationShell;
+
+  static const int _tabCount = 4;
+
+  void _onDestinationSelected(int index) {
+    navigationShell.goBranch(
+      index,
+      initialLocation: index == navigationShell.currentIndex,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isTablet = context.isTablet;
+    final isLargeTablet = context.isLargeTablet;
+    final currentIndex = navigationShell.currentIndex;
+    final semantic = context.semantic;
+    final primary = context.colors.primary;
+
+    if (isTablet) {
+      return Scaffold(
+        body: Row(
+          children: [
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border(
+                  right: BorderSide(color: semantic.cardBorder),
+                ),
+              ),
+              child: SafeArea(
+                child: NavigationRail(
+                  selectedIndex: currentIndex,
+                  onDestinationSelected: _onDestinationSelected,
+                  extended: isLargeTablet,
+                  labelType: isLargeTablet
+                      ? NavigationRailLabelType.none
+                      : NavigationRailLabelType.all,
+                  minWidth: 80,
+                  minExtendedWidth: 204,
+                  backgroundColor: Colors.white,
+                  indicatorColor: semantic.successContainer,
+                  leading: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      isLargeTablet ? 16 : 0,
+                      14,
+                      isLargeTablet ? 16 : 0,
+                      20,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: primary.withValues(alpha: 0.2),
+                            ),
+                          ),
+                          child: Image.asset(
+                            'assets/images/app_logo.png',
+                            fit: BoxFit.contain,
+                          ),
+                        ),
+                        if (isLargeTablet) ...[
+                          const SizedBox(width: 10),
+                          Text(
+                            'AUST IUMS',
+                            style: context.textTheme.titleSmall?.copyWith(
+                              color: primary,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  destinations: const <NavigationRailDestination>[
+                    NavigationRailDestination(
+                      icon: Icon(Icons.home_outlined),
+                      selectedIcon: Icon(Icons.home_rounded),
+                      label: Text('Home'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.calendar_month_outlined),
+                      selectedIcon: Icon(Icons.calendar_month_rounded),
+                      label: Text('Routine'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.school_outlined),
+                      selectedIcon: Icon(Icons.school_rounded),
+                      label: Text('Results'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.grid_view_outlined),
+                      selectedIcon: Icon(Icons.grid_view_rounded),
+                      label: Text('More'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(child: navigationShell),
+          ],
+        ),
+      );
+    }
+
+    // Phone bottom bar with spring-sliding emerald motion indicator ribbon
+    final alignmentX = -1.0 + (2.0 * currentIndex / (_tabCount - 1));
+
+    return Scaffold(
+      body: navigationShell,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border(
+            top: BorderSide(color: semantic.cardBorder),
+          ),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: const Color(0xFF064E3B).withValues(alpha: 0.06),
+              blurRadius: 14,
+              offset: const Offset(0, -4),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Kinetic spring-sliding top emerald indicator ribbon
+            SizedBox(
+              height: 3.5,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final tabWidth = constraints.maxWidth / _tabCount;
+                  return AnimatedAlign(
+                    duration: const Duration(milliseconds: 380),
+                    curve: Curves.easeOutBack,
+                    alignment: Alignment(alignmentX, 0),
+                    child: SizedBox(
+                      width: tabWidth,
+                      child: Center(
+                        child: Container(
+                          width: 44,
+                          height: 3.5,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                            gradient: const LinearGradient(
+                              colors: <Color>[
+                                Color(0xFF065F46),
+                                Color(0xFF10B981),
+                              ],
+                            ),
+                            boxShadow: <BoxShadow>[
+                              BoxShadow(
+                                color: const Color(0xFF10B981)
+                                    .withValues(alpha: 0.45),
+                                blurRadius: 6,
+                                offset: const Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            NavigationBar(
+              animationDuration: const Duration(milliseconds: 360),
+              selectedIndex: currentIndex,
+              onDestinationSelected: _onDestinationSelected,
+              destinations: const <NavigationDestination>[
+                NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home_rounded),
+                  label: 'Home',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.calendar_month_outlined),
+                  selectedIcon: Icon(Icons.calendar_month_rounded),
+                  label: 'Routine',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.school_outlined),
+                  selectedIcon: Icon(Icons.school_rounded),
+                  label: 'Results',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.grid_view_outlined),
+                  selectedIcon: Icon(Icons.grid_view_rounded),
+                  label: 'More',
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Eye-catching 3D perspective kinetic tab transition container.
+///
+/// Preserves every tab's scroll & widget state while choreographing a 3D
+/// perspective sweep, depth zoom, directional glide, and a brief top luminous
+/// emerald motion accent when changing tabs.
+class AnimatedTabBranchContainer extends StatefulWidget {
+  const AnimatedTabBranchContainer({
+    required this.currentIndex,
+    required this.children,
+    super.key,
+  });
+
+  final int currentIndex;
+  final List<Widget> children;
+
+  @override
+  State<AnimatedTabBranchContainer> createState() =>
+      _AnimatedTabBranchContainerState();
+}
+
+class _AnimatedTabBranchContainerState extends State<AnimatedTabBranchContainer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  int _previousIndex = 0;
+  int _direction = 1; // +1 = moving right, -1 = moving left
+
+  @override
+  void initState() {
+    super.initState();
+    _previousIndex = widget.currentIndex;
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant AnimatedTabBranchContainer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.currentIndex != oldWidget.currentIndex) {
+      _previousIndex = oldWidget.currentIndex;
+      _direction = widget.currentIndex > oldWidget.currentIndex ? 1 : -1;
+      _controller
+        ..reset()
+        ..forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final motionCurve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutExpo,
+    );
+    final fadeCurve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+    );
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = motionCurve.value;
+        final fadeT = fadeCurve.value;
+        final isAnimating = _controller.isAnimating;
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ...List<Widget>.generate(widget.children.length, (index) {
+              final isCurrent = index == widget.currentIndex;
+              final isOutgoing =
+                  isAnimating && index == _previousIndex && !isCurrent;
+
+              if (!isCurrent && !isOutgoing) {
+                return Offstage(
+                  offstage: true,
+                  child: TickerMode(
+                    enabled: false,
+                    child: widget.children[index],
+                  ),
+                );
+              }
+
+              final double opacity;
+              final double dx;
+              final double scale;
+              final double rotY;
+
+              if (isCurrent) {
+                opacity = fadeT.clamp(0.0, 1.0);
+                dx = (1.0 - t) * 0.16 * _direction;
+                scale = 0.935 + (0.065 * t);
+                rotY = (1.0 - t) * -0.075 * _direction;
+              } else {
+                opacity = (1.0 - fadeT).clamp(0.0, 1.0);
+                dx = -t * 0.11 * _direction;
+                scale = 1.0 - (0.065 * t);
+                rotY = t * 0.065 * _direction;
+              }
+
+              final perspective = Matrix4.identity()
+                ..setEntry(3, 2, 0.0012)
+                ..rotateY(rotY);
+
+              return IgnorePointer(
+                ignoring: !isCurrent,
+                child: TickerMode(
+                  enabled: isCurrent,
+                  child: Opacity(
+                    opacity: opacity,
+                    child: FractionalTranslation(
+                      translation: Offset(dx, 0),
+                      child: Transform(
+                        alignment: Alignment.center,
+                        transform: perspective,
+                        child: Transform.scale(
+                          scale: scale,
+                          child: widget.children[index],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
+
+            // Kinetic emerald sweep shimmer bar across top during tab transition
+            if (isAnimating)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: SafeArea(
+                    bottom: false,
+                    child: Opacity(
+                      opacity: (1.0 - fadeT).clamp(0.0, 0.85),
+                      child: FractionalTranslation(
+                        translation: Offset(
+                          (_direction == 1 ? -1.0 + 2.0 * t : 1.0 - 2.0 * t),
+                          0,
+                        ),
+                        child: Container(
+                          height: 2.5,
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: <Color>[
+                                Color(0x0010B981),
+                                Color(0xFF10B981),
+                                Color(0x0010B981),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}

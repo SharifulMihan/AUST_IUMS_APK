@@ -1,0 +1,643 @@
+import 'dart:io';
+
+import 'package:aust_iums/core/network/aust_notice_service.dart';
+import 'package:aust_iums/core/notifications/exam_notification_service.dart';
+import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
+import 'package:aust_iums/features/exams/domain/exam_models.dart';
+import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
+import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
+import 'package:aust_iums/features/shared/data/spring26_cse_routine.dart';
+import 'package:aust_iums/features/shared/domain/models/attendance_models.dart';
+import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
+import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
+import 'package:aust_iums/features/shared/domain/models/result_models.dart';
+import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
+import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  group('AUST live JSON parsing', () {
+    test('StudentProfile parses AUST academic/student/profile schema', () {
+      final profile = StudentProfile.fromJson(<String, dynamic>{
+        'id': '20230104088',
+        'fullName': '  Farhan Sadik  ',
+        'departmentName': 'Computer Science and Engineering',
+        'programName': 'B.Sc. in CSE',
+        'programId': '110500',
+        'year': 3,
+        'academicSemester': 2,
+        'theorySection': 'B',
+        'sessionalSection': 'B1',
+        'adviserName': 'Dr. Kamrul Hasan',
+        'email': '20230104088@aust.edu',
+        'mobileNo': '+8801711000088',
+        'bloodGroup': 'O+',
+        'cgpa': '3.82',
+      });
+
+      expect(profile.id, '20230104088');
+      expect(profile.name, 'Farhan Sadik');
+      expect(profile.shortName, 'Farhan');
+      expect(profile.initials, 'FS');
+      expect(profile.programId, '110500');
+      expect(profile.year, 3);
+      expect(profile.academicSemester, 2);
+      expect(profile.theorySection, 'B');
+      expect(profile.yearSemester, '3rd Year · 2nd Semester');
+      expect(profile.section, 'B (Lab B1)');
+      expect(profile.advisor, 'Dr. Kamrul Hasan');
+      expect(profile.cgpa, closeTo(3.82, 0.001));
+    });
+
+    test('StudentProfile.formatYearSemester formats 2.1 properly', () {
+      expect(
+        StudentProfile.formatYearSemester(2, 1),
+        '2nd Year · 1st Semester',
+      );
+      expect(
+        StudentProfile.formatYearSemester(1, 2),
+        '1st Year · 2nd Semester',
+      );
+    });
+
+    test('StudentProfile handles empty payload without throwing', () {
+      final profile = StudentProfile.fromJson(const <String, dynamic>{});
+
+      expect(profile.id, 'N/A');
+      expect(profile.name, 'AUST Student');
+      expect(profile.cgpa, 0.0);
+      expect(profile.totalCredits, 160.0);
+    });
+
+    test('RoutineClass parses AUST 1-based day and 12h time strings', () {
+      final slot = RoutineClass.fromJson(<String, dynamic>{
+        'day': 1, // Saturday in AUST
+        'startTime': '08:30 AM',
+        'endTime': '09:20 AM',
+        'section': 'B',
+        'course': <String, dynamic>{
+          'no': 'CSE3201',
+          'title': 'Software Engineering',
+          'courseType': '1',
+        },
+        'room': <String, dynamic>{'roomNo': '7A04'},
+      });
+
+      expect(slot.dayIndex, 0);
+      expect(slot.startMinutes, 8 * 60 + 30);
+      expect(slot.endMinutes, 9 * 60 + 20);
+      expect(slot.startTimeLabel, '8:30 AM');
+      expect(slot.courseCode, 'CSE3201');
+      expect(slot.room, 'Room 7A04');
+      expect(slot.classType, 'Theory');
+    });
+
+    test('SemesterResult parses AUST gradesheet regular & clearance override',
+        () {
+      final sem = SemesterResult.fromJson(<String, dynamic>{
+        'semesterId': 202601,
+        'semesterName': 'Spring, 2026',
+        'year': 3,
+        'semester': 1,
+        'gpa': 3.84,
+        'cgpa': 3.74,
+        'semesterCrHr': 21.0,
+        'cumulativeCrHr': 103.5,
+        'regular': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'no': 'CSE3101',
+            'title': 'DBMS',
+            'crhr': '3.0',
+            'letterGrade': 'F',
+            'gradePoint': 0.0,
+            'clearance': <String, dynamic>{
+              'letterGrade': 'B',
+              'gradePoint': 3.0,
+            },
+          },
+        ],
+      });
+
+      expect(sem.shortLabel, '3-1');
+      expect(sem.year, 3);
+      expect(sem.semester, 1);
+      expect(sem.allCoursesGraded, isTrue);
+      expect(sem.gpa, closeTo(3.84, 0.001));
+      expect(sem.cumulativeCgpa, closeTo(3.74, 0.001));
+      expect(sem.cumulativeCredits, closeTo(103.5, 0.001));
+      expect(sem.courses.length, 1);
+      expect(sem.courses.first.gradeLetter, 'B');
+      expect(sem.courses.first.gradePoint, 3.0);
+    });
+
+    test('PaymentRecord parses AUST student-dues entry', () {
+      final due = PaymentRecord.fromJson(
+        <String, dynamic>{
+          'id': '991',
+          'feeCategoryName': 'Semester Tuition Fee',
+          'payBefore': '28 Dec 2026',
+          'amount': '38500',
+          'transactionStatus': 'Pending',
+        },
+        defaultStatus: PaymentStatus.due,
+      );
+
+      expect(due.status, PaymentStatus.due);
+      expect(due.amountBdt, 38500);
+      expect(due.title, 'Semester Tuition Fee');
+      expect(due.dueDateLabel, 'Due 28 Dec 2026');
+    });
+
+    test('NoticeItem parses AUST notification/10/ entry', () {
+      final item = NoticeItem.fromJson(<String, dynamic>{
+        'id': '42',
+        'payload': 'Final exam routine published for Spring 2026',
+        'producedOnJs': '2 hours ago',
+        'consumedOn': null,
+      });
+
+      expect(item.title, contains('Final exam routine'));
+      expect(item.category, NoticeCategory.exam);
+      expect(item.isUnread, isTrue);
+    });
+  });
+
+  group('CgpaCalculator.enrichSemesters', () {
+    test(
+        'computes missing Fall 25 GPA, cumulative CGPA, and credits when all 9 courses are published',
+        () {
+      final sem11 = SemesterResult.fromJson(<String, dynamic>{
+        'semesterId': 11012025,
+        'semesterName': 'Spring, 2025',
+        'year': 1,
+        'semester': 1,
+        'gpa': 3.43,
+        'cgpa': 3.43,
+        'semesterCrHr': 20.25,
+        'cumulativeCrHr': 20.25,
+        'regular': List<Map<String, dynamic>>.generate(
+          9,
+          (i) => <String, dynamic>{
+            'no': 'CSE110$i',
+            'title': 'Course $i',
+            'crhr': 2.25,
+            'letterGrade': 'A-',
+            'gradePoint': 3.5,
+          },
+        ),
+      });
+
+      // Fall 25: server has not finalized GPA/CGPA/credits yet (all 0),
+      // but all 9 courses have published grades totaling 20.25 credits.
+      final sem12 = SemesterResult.fromJson(<String, dynamic>{
+        'semesterId': 11022025,
+        'semesterName': 'Fall, 2025',
+        'year': 1,
+        'semester': 2,
+        'gpa': 0.0,
+        'cgpa': 0.0,
+        'semesterCrHr': 0.0,
+        'cumulativeCrHr': 0.0,
+        'regular': <Map<String, dynamic>>[
+          for (var i = 0; i < 6; i++)
+            <String, dynamic>{
+              'no': 'CSE120$i',
+              'title': 'Theory $i',
+              'crhr': 3.0,
+              'letterGrade': 'A',
+              'gradePoint': 3.75,
+            },
+          for (var i = 0; i < 3; i++)
+            <String, dynamic>{
+              'no': 'CSE121$i',
+              'title': 'Lab $i',
+              'crhr': 0.75,
+              'letterGrade': 'A+',
+              'gradePoint': 4.00,
+            },
+        ],
+      });
+
+      final enriched = CgpaCalculator.enrichSemesters([sem12, sem11]);
+      expect(enriched.length, 2);
+
+      // Newest first (1.2 · Fall, 2025)
+      final latest = enriched.first;
+      expect(latest.shortLabel, '1-2');
+      expect(latest.allCoursesGraded, isTrue);
+      expect(latest.isCalculatedLocally, isTrue);
+      expect(latest.credits, closeTo(20.25, 0.01));
+      // 18 cr * 3.75 + 2.25 cr * 4.0 = 67.5 + 9.0 = 76.5 / 20.25 = 3.7778
+      expect(latest.gpa, closeTo(3.7778, 0.001));
+      // Cumulative: (20.25 * 3.43 + 76.5) / 40.5 = (69.4575 + 76.5) / 40.5 = 3.6039
+      expect(latest.cumulativeCgpa, closeTo(3.6039, 0.001));
+      expect(latest.cumulativeCredits, closeTo(40.5, 0.01));
+    });
+  });
+
+  group('AustNoticeService.parseNoticeListHtml', () {
+    test('extracts official AUST notice cards with date, title, summary, and URL',
+        () {
+      const sampleHtml = '''
+      <div class="single_notice_wrapper">
+        <a href="https://aust.edu/notice/3536">
+          <div class="notice_date">
+            <span class="month">Dec</span>
+            <span class="day">17</span>
+            <span class="year">2026</span>
+          </div>
+          <h4 class="news_title_homepage">Revised Final Examination Schedule (Spring 2026)</h4>
+          <p class="news_excerpt">Updated schedule for all undergraduate departments. Read More</p>
+        </a>
+      </div>
+      <div class="single_notice_wrapper">
+        <a href="/notice/3535">
+          <div class="notice_date">
+            <span class="month">Dec</span>
+            <span class="day">15</span>
+            <span class="year">2026</span>
+          </div>
+          <h4 class="news_title_homepage">Tuition Fee Payment Deadline Notice</h4>
+          <p class="news_excerpt">Students are requested to clear dues before 25 Dec. Read More</p>
+        </a>
+      </div>
+      ''';
+
+      final notices = AustNoticeService.parseNoticeListHtml(sampleHtml);
+      expect(notices.length, 2);
+
+      expect(notices[0].id, '3536');
+      expect(notices[0].publishedAtLabel, '17 Dec 2026');
+      expect(notices[0].title, contains('Final Examination Schedule'));
+      expect(notices[0].summary, isNot(endsWith('Read More')));
+      expect(notices[0].url, 'https://aust.edu/notice/3536');
+      expect(notices[0].category, NoticeCategory.exam);
+
+      expect(notices[1].id, '3535');
+      expect(notices[1].url, 'https://aust.edu/notice/3535');
+      expect(notices[1].category, NoticeCategory.admin);
+    });
+  });
+
+  group('CgpaCalculator.projectCgpa', () {
+    test('returns 0 when completed and planned credits are 0', () {
+      final projected = CgpaCalculator.projectCgpa(
+        currentCgpa: 0,
+        completedCredits: 0,
+        plannedCourses: const <PlannedCourse>[],
+      );
+      expect(projected, 0.0);
+    });
+
+    test('increases CGPA when adding A+ (4.00) courses', () {
+      final projected = CgpaCalculator.projectCgpa(
+        currentCgpa: 3.50,
+        completedCredits: 100,
+        plannedCourses: const <PlannedCourse>[
+          PlannedCourse(title: 'Course A', credits: 10, targetGradePoint: 4.00),
+        ],
+      );
+      expect(projected, closeTo(3.5454, 0.001));
+    });
+
+    test('lowers CGPA when adding F (0.00) course', () {
+      final projected = CgpaCalculator.projectCgpa(
+        currentCgpa: 3.60,
+        completedCredits: 90,
+        plannedCourses: const <PlannedCourse>[
+          PlannedCourse(title: 'Course F', credits: 10, targetGradePoint: 0.00),
+        ],
+      );
+      expect(projected, closeTo(3.24, 0.001));
+    });
+  });
+
+  group('CourseAttendance.classesNeededFor75Percent', () {
+    test('returns 0 when already >= 75%', () {
+      const att = CourseAttendance(
+        courseCode: 'CSE3201',
+        courseTitle: 'SE',
+        attended: 15,
+        total: 20,
+        colorIndex: 0,
+      );
+      expect(att.percentage, 75.0);
+      expect(att.isEligible, isTrue);
+      expect(att.classesNeededFor75Percent, 0);
+    });
+
+    test('calculates exact consecutive classes for 68% (17/25)', () {
+      const att = CourseAttendance(
+        courseCode: 'HUM3201',
+        courseTitle: 'Management',
+        attended: 17,
+        total: 25,
+        colorIndex: 4,
+      );
+      expect(att.classesNeededFor75Percent, 7);
+    });
+  });
+
+  group('Spring26CseRoutine', () {
+    test('matches CSE 2nd Year 1st Sem Section B and filters B1/B2 labs accurately',
+        () {
+      final profileB1 = StudentProfile.fromJson(<String, dynamic>{
+        'id': '00725105101069',
+        'fullName': 'Shariful Islam Mihan',
+        'departmentName': 'Department of Computer Science and Engineering',
+        'programName': 'B.Sc. in CSE',
+        'year': 2,
+        'academicSemester': 1,
+        'theorySection': 'B',
+        'sessionalSection': 'B1',
+      });
+
+      expect(Spring26CseRoutine.matches(profileB1), isTrue);
+
+      final b1Slots = Spring26CseRoutine.forProfile(profileB1);
+      expect(Spring26CseRoutine.hasYear2Sem1Courses(b1Slots), isTrue);
+      // Sat & Fri are off days
+      expect(b1Slots.where((s) => s.dayIndex == 0), isEmpty);
+      expect(b1Slots.where((s) => s.dayIndex == 6), isEmpty);
+      // B1 gets B1 + B1/B2 labs and never B2-only labs
+      expect(b1Slots.any((s) => s.courseCode == 'CSE 2104 (B1)'), isTrue);
+      expect(b1Slots.any((s) => s.courseCode == 'CSE 2106 (B1)'), isTrue);
+      expect(b1Slots.any((s) => s.courseCode == 'EEE 2142 (B1)'), isTrue);
+      expect(b1Slots.any((s) => s.courseCode == 'CSE 2100 (B1/B2)'), isTrue);
+      expect(b1Slots.any((s) => s.courseCode.contains('(B2)')), isFalse);
+
+      // B2 gets B2 + B1/B2 labs and never B1-only labs
+      final b2Slots = Spring26CseRoutine.forLabGroup('B2');
+      expect(b2Slots.any((s) => s.courseCode == 'CSE 2104 (B2)'), isTrue);
+      expect(b2Slots.any((s) => s.courseCode == 'CSE 2106 (B2)'), isTrue);
+      expect(b2Slots.any((s) => s.courseCode == 'EEE 2142 (B2)'), isTrue);
+      expect(b2Slots.any((s) => s.courseCode == 'CSE 2100 (B1/B2)'), isTrue);
+      expect(b2Slots.any((s) => s.courseCode.contains('(B1)')), isFalse);
+    });
+  });
+
+  group('RoutineCatalog (5-Department Database)', () {
+    test('loads all 5 departments and resolves profiles by dept, semester & section',
+        () {
+      final raw = File('assets/data/aust_routines.json').readAsStringSync();
+      final catalog = RoutineCatalog.fromJsonString(raw);
+
+      expect(
+        catalog.departments.map((d) => d.code).toList(),
+        containsAll(<String>['BBA', 'CE', 'CSE', 'EEE', 'IPE']),
+      );
+
+      final cseProfile = StudentProfile.fromJson(<String, dynamic>{
+        'id': '00725105101069',
+        'fullName': 'Shariful Islam Mihan',
+        'departmentName': 'Computer Science and Engineering',
+        'year': 2,
+        'academicSemester': 1,
+        'theorySection': 'B',
+        'sessionalSection': 'B1',
+      });
+      final cseSlots = catalog.findRoutineForProfile(cseProfile);
+      expect(cseSlots, isNotNull);
+      expect(cseSlots!.any((s) => s.courseCode.contains('CSE 2103')), isTrue);
+      expect(cseSlots.any((s) => s.courseCode.contains('(B2)')), isFalse);
+
+      final eeeProfile = StudentProfile.fromJson(<String, dynamic>{
+        'id': '20240105001',
+        'fullName': 'EEE Student',
+        'departmentName': 'Electrical and Electronic Engineering',
+        'year': 1,
+        'academicSemester': 1,
+        'theorySection': 'A',
+      });
+      final eeeSlots = catalog.findRoutineForProfile(eeeProfile);
+      expect(eeeSlots, isNotNull);
+      expect(eeeSlots, isNotEmpty);
+    });
+  });
+
+  group('PaymentSummary.groupBySemester', () {
+    test('separates transactions by semester ordered newest first', () {
+      final r1 = PaymentRecord.fromJson(<String, dynamic>{
+        'id': '1',
+        'feeCategoryName': 'Spring Tuition',
+        'semesterName': 'Spring, 2026',
+        'amount': 40000,
+        'status': 'Due',
+      });
+      final r2 = PaymentRecord.fromJson(<String, dynamic>{
+        'id': '2',
+        'feeCategoryName': 'Fall Tuition',
+        'semesterName': 'Fall, 2025',
+        'amount': 38000,
+        'status': 'Paid',
+      });
+      final r3 = PaymentRecord.fromJson(<String, dynamic>{
+        'id': '3',
+        'feeCategoryName': 'Lab Fee',
+        'semesterName': 'Spring, 2026',
+        'amount': 3500,
+        'status': 'Paid',
+      });
+
+      final groups = PaymentSummary.groupBySemester([r2, r1, r3]);
+      expect(groups.length, 2);
+      expect(groups.first.semester, 'Spring, 2026');
+      expect(groups.first.records.length, 2);
+      expect(groups.first.totalAmountBdt, 43500);
+      expect(groups.last.semester, 'Fall, 2025');
+      expect(groups.last.records.length, 1);
+    });
+  });
+
+  group('AustAcademicCalendar & Quiz Timeline Sorting', () {
+    test('tracks Midterm -> Ongoing -> Final transition accurately', () {
+      final beforeMid = DateTime(2026, 12, 18, 22, 0);
+      final next1 = AustAcademicCalendar.nextMajorExam(beforeMid)!;
+      expect(next1.id, 'spring26_midterm');
+      expect(next1.statusAt(beforeMid), ExamStatus.upcoming);
+
+      final duringMid = DateTime(2027, 2, 2, 11, 0);
+      final next2 = AustAcademicCalendar.nextMajorExam(duringMid)!;
+      expect(next2.id, 'spring26_midterm');
+      expect(next2.statusAt(duringMid), ExamStatus.ongoing);
+
+      final afterMid = DateTime(2027, 2, 8, 9, 0);
+      final next3 = AustAcademicCalendar.nextMajorExam(afterMid)!;
+      expect(next3.id, 'spring26_final');
+      expect(next3.statusAt(afterMid), ExamStatus.upcoming);
+    });
+
+    test('places quizzes before Midterm above it and quizzes after Midterm below it',
+        () {
+      final now = DateTime(2026, 12, 18, 22, 0);
+      final quizBefore = ScheduledQuiz(
+        id: 'q1',
+        subjectName: 'CSE 2103 Quiz 1',
+        dateTime: DateTime(2027, 1, 10, 10, 0),
+      );
+      final quizAfter = ScheduledQuiz(
+        id: 'q2',
+        subjectName: 'CSE 2105 Quiz 2',
+        dateTime: DateTime(2027, 3, 5, 11, 0),
+      );
+      final pastQuiz = ScheduledQuiz(
+        id: 'q_old',
+        subjectName: 'Old Quiz',
+        dateTime: DateTime(2026, 12, 10, 10, 0),
+      );
+
+      final timeline = AustAcademicCalendar.buildHomeTimeline(
+        now: now,
+        quizzes: [quizAfter, pastQuiz, quizBefore],
+      );
+
+      expect(timeline.length, 3);
+      expect((timeline[0] as QuizCountdownItem).quiz.id, 'q1');
+      expect((timeline[1] as MajorExamCountdownItem).exam.id, 'spring26_midterm');
+      expect((timeline[2] as QuizCountdownItem).quiz.id, 'q2');
+    });
+  });
+
+  group('Per-account local storage isolation', () {
+    test('separates scheduled quizzes per student ID and persists seen notices',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final prefs = AppPreferences(sp);
+
+      final qA = ScheduledQuiz(
+        id: 'a1',
+        subjectName: 'CSE 2103 Quiz',
+        dateTime: DateTime(2027, 1, 12, 10, 0),
+      );
+      final qB = ScheduledQuiz(
+        id: 'b1',
+        subjectName: 'EEE 2141 Quiz',
+        dateTime: DateTime(2027, 1, 15, 10, 0),
+      );
+
+      await prefs.saveScheduledQuizzesJson(
+        '00725105101069',
+        ScheduledQuiz.encodeList([qA]),
+      );
+      await prefs.saveScheduledQuizzesJson(
+        '20230104088',
+        ScheduledQuiz.encodeList([qB]),
+      );
+
+      final loadedA = ScheduledQuiz.decodeList(
+        prefs.getScheduledQuizzesJson('00725105101069'),
+      );
+      final loadedB = ScheduledQuiz.decodeList(
+        prefs.getScheduledQuizzesJson('20230104088'),
+      );
+
+      expect(loadedA.length, 1);
+      expect(loadedA.first.subjectName, 'CSE 2103 Quiz');
+      expect(loadedB.length, 1);
+      expect(loadedB.first.subjectName, 'EEE 2141 Quiz');
+
+      // Seen notice IDs persist cleanly
+      await prefs.markNoticesSeen(['3536', '3535']);
+      expect(prefs.seenNoticeIds, containsAll(<String>['3536', '3535']));
+    });
+  });
+
+  group('ExamNotificationPlanner (24h auto reminders)', () {
+    test('schedules reminders 24 hours before Midterm, Final, and Quizzes', () {
+      final now = DateTime(2026, 12, 18, 22, 0);
+      final quizFar = ScheduledQuiz(
+        id: 'quiz_far',
+        subjectName: 'CSE 2103 Quiz 1',
+        dateTime: DateTime(2027, 1, 10, 10, 30),
+        topic: 'Linked Lists',
+      );
+      final quizSoon = ScheduledQuiz(
+        id: 'quiz_soon',
+        subjectName: 'EEE 2141 Surprise Quiz',
+        dateTime: DateTime(2026, 12, 19, 10, 0), // 12 hours away -> 1h fallback
+      );
+
+      final reminders = ExamNotificationPlanner.buildReminders(
+        now: now,
+        quizzes: [quizFar, quizSoon],
+      );
+
+      // Expect 4 reminders: quizSoon (1h before), quizFar (24h before), Midterm (24h before), Final (24h before)
+      expect(reminders.length, 4);
+      expect(reminders[0].scheduledAt, DateTime(2026, 12, 19, 9, 0));
+      expect(reminders[0].title, contains('Quiz in 1 Hour'));
+
+      expect(reminders[1].scheduledAt, DateTime(2027, 1, 9, 10, 30));
+      expect(reminders[1].title, 'Quiz Tomorrow: CSE 2103 Quiz 1');
+      expect(reminders[1].body, contains('Linked Lists'));
+
+      expect(reminders[2].scheduledAt, DateTime(2027, 1, 30, 9, 0));
+      expect(reminders[2].title, 'Midterm Examinations Tomorrow');
+
+      expect(reminders[3].scheduledAt, DateTime(2027, 4, 17, 9, 0));
+      expect(reminders[3].title, 'Semester Final Examinations Tomorrow');
+    });
+  });
+
+  group('CgpaPinStore (Per-Account 4-Digit PIN)', () {
+    test('validates 4-digit PINs and isolates PINs per student ID', () async {
+      final store = CgpaPinStore(useMemoryFallbackForTest: true);
+
+      expect(await store.hasPin('00725105101069'), isFalse);
+      expect(CgpaPinStore.isValidPin('1234'), isTrue);
+      expect(CgpaPinStore.isValidPin('123'), isFalse);
+      expect(CgpaPinStore.isValidPin('12ab'), isFalse);
+
+      await store.savePin('00725105101069', '2580');
+      expect(await store.hasPin('00725105101069'), isTrue);
+      expect(await store.verifyPin('00725105101069', '2580'), isTrue);
+      expect(await store.verifyPin('00725105101069', '0000'), isFalse);
+
+      // Separate student account has no PIN yet
+      expect(await store.hasPin('20230104088'), isFalse);
+      await store.savePin('20230104088', '9999');
+      expect(await store.verifyPin('20230104088', '9999'), isTrue);
+      expect(await store.verifyPin('00725105101069', '9999'), isFalse);
+
+      // Biometric preference is isolated per student ID
+      expect(await store.isBiometricEnabled('00725105101069'), isFalse);
+      await store.setBiometricEnabled('00725105101069', true);
+      expect(await store.isBiometricEnabled('00725105101069'), isTrue);
+      expect(await store.isBiometricEnabled('20230104088'), isFalse);
+
+      // Next academic term promotion
+      expect(
+        StudentProfile.nextAcademicTerm('1.2 · Fall, 2025'),
+        'Spring, 2026',
+      );
+      expect(
+        StudentProfile.nextAcademicTerm('Spring, 2026'),
+        'Fall, 2026',
+      );
+    });
+  });
+
+  group('AustHolidayCalendar (Official 2027 Holidays)', () {
+    test('contains all 20 official holidays and computes next holiday cleanly',
+        () {
+      expect(AustHolidayCalendar.holidays2027.length, 20);
+
+      final dec2026 = DateTime(2026, 12, 19);
+      final next = AustHolidayCalendar.nextHoliday(dec2026)!;
+      expect(next.name, 'Shab-e-Meraj');
+      expect(next.dateLabel, '06 January 2027');
+      expect(next.daysUntil(dec2026), 18);
+
+      final eidFitr = AustHolidayCalendar.holidays2027
+          .firstWhere((h) => h.name == 'Eid-ul-Fitr');
+      expect(eidFitr.durationDays, 7);
+
+      final eidAzha = AustHolidayCalendar.holidays2027
+          .firstWhere((h) => h.name.contains('Eid-ul-Azha'));
+      expect(eidAzha.durationDays, 5);
+    });
+  });
+}

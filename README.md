@@ -1,0 +1,22 @@
+# AUST IUMS
+
+A Flutter Android & Tablet student companion app for **Ahsanullah University of Science & Technology (AUST)** connecting live to [iums.aust.edu](https://iums.aust.edu) and [aust.edu/notice](https://aust.edu/notice).
+
+## Key Features
+
+- **Live IUMS Integration (Option 1 Hybrid Sync):** Signs in through the official IUMS portal in-app, captures the session token encrypted in Android Keystore, and syncs live Student Profile, Gradesheets, Payments, and Notices.
+- **5-Department Class Routine & Explorer:** Structured offline-first routine database (`assets/data/aust_routines.json`) covering **BBA, CE, CSE, EEE & IPE**, with a dedicated **All Department Routines** filter explorer (`tool/convert_routines.dart` to update each semester).
+- **CGPA Privacy Lock:** Hides CGPA on Home and locks the Results tab on every launch, recommending native **Fingerprint** biometrics when enrolled with a **4-digit PIN** fallback stored locally in Android Keystore.
+- **Spring 2026 Exam Countdown & Local Quiz Scheduler:** Live countdowns for Midterm & Semester Final exams plus custom per-account local quiz timers with automatic **24-hour-before** Android push notifications.
+- **Official Notices & 2027 Holidays:** Live official notice scraping from `aust.edu/notice` with persistent read state, plus the official 2027 AUST holiday calendar.
+- **Tablet & Phone Responsive:** Adaptive bottom navigation with 3D kinetic tab transitions on phones and a `NavigationRail` + 2-column grids on tablets.
+
+## Build & Verify
+
+```bash
+flutter analyze
+flutter test
+flutter build apk --release --split-per-abi
+```
+
+Developed by Terminal_55.
