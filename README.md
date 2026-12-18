@@ -14,6 +14,16 @@ Click your device architecture below to start downloading the release APK immedi
 
 > **Not sure which one to pick?** Choose **`AUST IUMS (arm64-v8a).apk`** — it works on virtually all Android phones and tablets made since 2017.
 
+## Screenshots
+
+| Sign In | Home Dashboard | Class Routine |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/01_login.png" width="240" alt="Sign In" /> | <img src="docs/screenshots/02_home_dashboard.png" width="240" alt="Home Dashboard" /> | <img src="docs/screenshots/03_spring26_routine.png" width="240" alt="Spring 2026 Routine" /> |
+
+| Academic Results (Unlocked) | More & Services | Official 2027 Holidays |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/04_results_analytics.png" width="240" alt="Academic Results" /> | <img src="docs/screenshots/05_more_services.png" width="240" alt="More and Services" /> | <img src="docs/screenshots/06_holidays_2027.png" width="240" alt="AUST Holidays 2027" /> |
+
 ## Key Features
 
 - **Live IUMS Integration (Option 1 Hybrid Sync):** Signs in through the official IUMS portal in-app, captures the session token encrypted in Android Keystore, and syncs live Student Profile, Gradesheets, Payments, and Notices.
