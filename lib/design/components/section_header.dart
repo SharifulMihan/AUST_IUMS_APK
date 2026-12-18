@@ -21,58 +21,83 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
-    return Row(
-      children: [
-        Expanded(
-          child: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  title,
-                  style: context.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxActionWidth = constraints.maxWidth.isFinite
+            ? (constraints.maxWidth * 0.42).clamp(64.0, 140.0)
+            : 140.0;
+        return Row(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      title,
+                      style: context.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  if (countLabel != null) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    Flexible(
+                      flex: 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: semantic.subtleSurface,
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                        ),
+                        child: Text(
+                          countLabel!,
+                          style: context.textTheme.labelSmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (actionLabel != null && onActionTap != null)
+              Flexible(
+                flex: 0,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxActionWidth),
+                  child: TextButton(
+                    onPressed: onActionTap,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            actionLabel!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        const Icon(Icons.chevron_right_rounded, size: 18),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              if (countLabel != null) ...[
-                const SizedBox(width: AppSpacing.xs),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: semantic.subtleSurface,
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                  ),
-                  child: Text(
-                    countLabel!,
-                    style: context.textTheme.labelSmall,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        if (actionLabel != null && onActionTap != null)
-          TextButton(
-            onPressed: onActionTap,
-            style: TextButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(actionLabel!),
-                const SizedBox(width: 2),
-                const Icon(Icons.chevron_right_rounded, size: 18),
-              ],
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }

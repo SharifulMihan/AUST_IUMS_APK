@@ -36,12 +36,14 @@ class AppShell extends StatelessWidget {
     final primary = context.colors.primary;
 
     if (isTablet) {
+      final railSurface = Theme.of(context).cardTheme.color ??
+          context.colors.surfaceContainerLowest;
       return Scaffold(
         body: Row(
           children: [
             Container(
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: railSurface,
                 border: Border(
                   right: BorderSide(color: semantic.cardBorder),
                 ),
@@ -56,7 +58,7 @@ class AppShell extends StatelessWidget {
                       : NavigationRailLabelType.all,
                   minWidth: 80,
                   minExtendedWidth: 204,
-                  backgroundColor: Colors.white,
+                  backgroundColor: railSurface,
                   indicatorColor: semantic.successContainer,
                   leading: Padding(
                     padding: EdgeInsets.fromLTRB(
@@ -132,11 +134,13 @@ class AppShell extends StatelessWidget {
     // Phone bottom bar with spring-sliding emerald motion indicator ribbon
     final alignmentX = -1.0 + (2.0 * currentIndex / (_tabCount - 1));
 
+    final barSurface = Theme.of(context).cardTheme.color ??
+        context.colors.surfaceContainerLowest;
     return Scaffold(
       body: navigationShell,
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: barSurface,
           border: Border(
             top: BorderSide(color: semantic.cardBorder),
           ),

@@ -25,6 +25,7 @@ Future<ProviderScope> _buildApp({
   CgpaPinStore? pinStore,
   bool biometricAvailable = false,
   bool biometricSucceeds = true,
+  WebViewSessionCleaner? onWebViewClear,
 }) async {
   SharedPreferences.setMockInitialValues(const <String, Object>{});
   FlutterSecureStorage.setMockInitialValues(const <String, String>{});
@@ -46,6 +47,9 @@ Future<ProviderScope> _buildApp({
           overrideBiometricAvailable: biometricAvailable,
           overrideAuthResult: biometricSucceeds,
         ),
+      ),
+      webViewSessionCleanerProvider.overrideWithValue(
+        onWebViewClear ?? () async {},
       ),
       if (initialToken != null)
         initialAccessTokenProvider.overrideWithValue(initialToken),
@@ -220,6 +224,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Share your thoughts'), findsNothing);
     expect(find.textContaining('no Gmail or email login'), findsNothing);
+    expect(find.text('Your Name'), findsOneWidget);
+    expect(find.text('20230104088@aust.edu'), findsNothing);
     expect(find.text('Feedback Message'), findsOneWidget);
 
     expect(tester.takeException(), isNull);
@@ -299,10 +305,12 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     // Standard phone viewport (isWideTablet == false)
+    var webViewCleared = false;
     await tester.binding.setSurfaceSize(const Size(390, 844));
     final phoneApp = await _buildApp(
       initialToken: 'test_live_access_token',
       overrideRepositoryForTest: true,
+      onWebViewClear: () async => webViewCleared = true,
     );
     await tester.pumpWidget(
       KeyedSubtree(
@@ -361,6 +369,7 @@ void main() {
     expect(find.text('Sign Out'), findsOneWidget);
     await tester.tap(find.text('Sign Out'));
     await tester.pumpAndSettle();
+    expect(webViewCleared, isTrue);
     expect(find.text('Sign in with IUMS'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
@@ -385,6 +394,42 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('3rd Year · 2nd Semester'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'HomeScreen has zero overflow at 320x640 and auto-locks CGPA when backgrounded',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final app = await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+      biometricAvailable: true,
+      biometricSucceeds: true,
+    );
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.takeException(), isNull);
+
+    // Unlock CGPA via fingerprint
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Use Fingerprint'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('3.74'), findsOneWidget);
+
+    // App going to background auto-locks CGPA
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(find.text('• • • •'), findsOneWidget);
+    expect(find.text('3.74'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,11 +1,14 @@
 import 'dart:io';
 
 import 'package:aust_iums/core/network/aust_notice_service.dart';
+import 'package:aust_iums/core/network/feedback_service.dart';
+import 'package:aust_iums/core/network/iums_endpoints.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
+import 'package:aust_iums/features/portal/presentation/iums_portal_screen.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
 import 'package:aust_iums/features/shared/data/spring26_cse_routine.dart';
 import 'package:aust_iums/features/shared/domain/models/attendance_models.dart';
@@ -638,6 +641,166 @@ void main() {
       final eidAzha = AustHolidayCalendar.holidays2027
           .firstWhere((h) => h.name.contains('Eid-ul-Azha'));
       expect(eidAzha.durationDays, 5);
+    });
+  });
+
+  group('Security & Bug Fix Regressions', () {
+    test('FeedbackService.buildPayload includes sender name only and omits PII',
+        () {
+      final payload = FeedbackService.buildPayload(
+        senderName: 'Tanvir Ahmed',
+        category: 'Bug Report',
+        subject: 'Routine filter',
+        message: 'Everything works smoothly now.',
+      );
+
+      expect(payload, contains('Sender: Tanvir Ahmed'));
+      expect(payload, isNot(contains('Contact:')));
+      expect(payload, isNot(contains('Email')));
+      expect(payload, isNot(contains('@')));
+      expect(payload, isNot(contains('20230104088')));
+
+      final blankPayload = FeedbackService.buildPayload(
+        senderName: '   ',
+        category: 'General',
+        subject: 'Hi',
+        message: 'Nice app!',
+      );
+      expect(blankPayload, contains('Sender: AUST Student'));
+    });
+
+    test('IumsPortalScreen validates initialUrl and trusted portal host', () {
+      expect(
+        IumsPortalScreen.isTrustedIumsPortalUrl(
+          'https://iums.aust.edu/ums-web/iums/#/userHome',
+        ),
+        isTrue,
+      );
+      expect(
+        IumsPortalScreen.isTrustedIumsPortalUrl(
+          'https://evil.example/ums-web/iums/#/userHome',
+        ),
+        isFalse,
+      );
+      expect(
+        IumsPortalScreen.isTrustedIumsPortalUrl(
+          'http://iums.aust.edu/ums-web/iums/#/userHome',
+        ),
+        isFalse,
+      );
+
+      final blocked = IumsPortalScreen.resolveInitialUri(
+        captureSessionMode: false,
+        initialUrl: 'https://evil.example/phish',
+      );
+      expect(blocked.toString(), IumsEndpoints.portalUrl);
+
+      final allowed = IumsPortalScreen.resolveInitialUri(
+        captureSessionMode: false,
+        initialUrl: 'https://aust.edu/notice/3536',
+      );
+      expect(allowed.toString(), 'https://aust.edu/notice/3536');
+
+      final httpRejected = IumsPortalScreen.resolveInitialUri(
+        captureSessionMode: false,
+        initialUrl: 'http://aust.edu/notice/3536',
+      );
+      expect(httpRejected.toString(), IumsEndpoints.portalUrl);
+    });
+
+    test('IumsEndpoints encodes special characters in path parameters', () {
+      expect(
+        IumsEndpoints.userImage('id/with space'),
+        'academic/userImage/id%2Fwith%20space',
+      );
+      expect(
+        IumsEndpoints.routineForSemester(
+          semesterId: '11 22',
+          programId: 'a/b',
+          year: 2,
+          semester: 1,
+          section: 'B 1',
+        ),
+        'academic/routine/semester/11%2022/program/a%2Fb/year/2/semester/1/section/B%201',
+      );
+      expect(
+        IumsEndpoints.gradesheetsByStudent('2023/01'),
+        'academic/gradesheet/2023%2F01',
+      );
+      expect(
+        IumsEndpoints.allPaymentsByStudent('2023 01'),
+        'student-payment/allPayments/student-id/2023%2001',
+      );
+    });
+
+    test(
+        'CgpaPinStore hashes PINs, migrates legacy plaintext, enforces lockout, and clears PIN',
+        () async {
+      final store = CgpaPinStore(useMemoryFallbackForTest: true);
+      await store.savePin('20230104088', '4826');
+
+      final raw = await store.debugReadRawPinRecord('20230104088');
+      expect(raw, isNotNull);
+      expect(raw!.startsWith('v2:'), isTrue);
+      expect(raw, isNot(contains('4826')));
+      expect(await store.verifyPin('20230104088', '4826'), isTrue);
+
+      // Transparent legacy plaintext migration
+      await store.debugSeedLegacyPlaintextPin('legacy_user', '1357');
+      expect(await store.hasPin('legacy_user'), isTrue);
+      expect(await store.verifyPin('legacy_user', '1357'), isTrue);
+      final migrated = await store.debugReadRawPinRecord('legacy_user');
+      expect(migrated!.startsWith('v2:'), isTrue);
+      expect(migrated, isNot(contains('1357')));
+
+      // Lockout after 5 failed attempts
+      final t0 = DateTime(2026, 12, 19, 2, 0);
+      for (var i = 0; i < CgpaPinStore.maxAttemptsBeforeLockout; i++) {
+        expect(await store.verifyPin('20230104088', '0000', now: t0), isFalse);
+      }
+      expect(store.remainingLockout('20230104088', now: t0),
+          greaterThan(Duration.zero));
+      // Correct PIN is rejected while locked out
+      expect(await store.verifyPin('20230104088', '4826', now: t0), isFalse);
+      // Succeeds again after cooldown expires
+      final afterCooldown = t0.add(const Duration(seconds: 31));
+      expect(
+        await store.verifyPin('20230104088', '4826', now: afterCooldown),
+        isTrue,
+      );
+      expect(store.failedAttempts('20230104088'), 0);
+
+      // Forgot PIN reset clears stored PIN
+      await store.clearPin('20230104088');
+      expect(await store.hasPin('20230104088'), isFalse);
+    });
+
+    test('PaymentRecord.resolveSemester advances December dates to next Spring',
+        () {
+      final (label, sortKey) = PaymentRecord.resolveSemester(
+        const <String, dynamic>{},
+        '18 Dec 2026',
+      );
+      expect(label, 'Spring, 2027');
+      expect(sortKey, 20271);
+    });
+
+    test('AppPreferences persists lastStudentId and isolates seen notices',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final prefs = AppPreferences(sp);
+
+      await prefs.setLastStudentId('20230104088');
+      expect(prefs.lastStudentId, '20230104088');
+
+      await prefs.markNoticesSeenFor('20230104088', ['101', '102']);
+      await prefs.markNoticesSeenFor('20230104099', ['201']);
+      expect(prefs.seenNoticeIdsFor('20230104088'), {'101', '102'});
+      expect(prefs.seenNoticeIdsFor('20230104099'), {'201'});
+
+      await prefs.clearSession();
+      expect(prefs.lastStudentId, isNull);
     });
   });
 }

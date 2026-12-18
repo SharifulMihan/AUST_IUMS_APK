@@ -215,12 +215,14 @@ class LiveIumsRepository implements IumsRepository {
     _ensureSession();
     final studentId = await _resolveStudentId();
     if (studentId == null || studentId.isEmpty) {
-      return const AcademicResults(
+      return AcademicResults(
         cgpa: 0.0,
         completedCredits: 0.0,
-        totalCredits: 160.0,
+        totalCredits: (_cachedProfile != null && _cachedProfile!.totalCredits > 0)
+            ? _cachedProfile!.totalCredits
+            : 160.0,
         standing: 'Active Student',
-        semesters: <SemesterResult>[],
+        semesters: const <SemesterResult>[],
       );
     }
 
@@ -245,7 +247,7 @@ class LiveIumsRepository implements IumsRepository {
         final semItems = semRes.data is List
             ? JsonParse.asMapList(semRes.data)
             : JsonParse.asMapList(JsonParse.asMap(semRes.data)['entries']);
-        for (final sem in semItems.take(8)) {
+        for (final sem in semItems.take(16)) {
           final semId = JsonParse.asString(sem['semesterId'] ?? sem['id']);
           if (semId.isEmpty) continue;
           try {
@@ -280,10 +282,15 @@ class LiveIumsRepository implements IumsRepository {
             ? 'Good Academic Standing'
             : 'Academic Probation Watch';
 
+    final totalCredits =
+        (_cachedProfile != null && _cachedProfile!.totalCredits > 0)
+            ? _cachedProfile!.totalCredits
+            : 160.0;
+
     return AcademicResults(
       cgpa: cgpa,
       completedCredits: completedCredits,
-      totalCredits: 160.0,
+      totalCredits: totalCredits,
       standing: standing,
       semesters: semesters,
     );
@@ -425,7 +432,10 @@ class LiveIumsRepository implements IumsRepository {
           raw,
           defaultStatus: PaymentStatus.due,
         );
-        final key = '${rec.id}_${rec.title}_${rec.amountBdt}';
+        final normReceipt = rec.receiptNo?.trim();
+        final key = (normReceipt != null && normReceipt.isNotEmpty)
+            ? 'receipt:$normReceipt'
+            : '${rec.id}_${rec.title}_${rec.amountBdt}';
         if (seenKeys.add(key)) {
           records.add(rec);
         }
@@ -447,7 +457,10 @@ class LiveIumsRepository implements IumsRepository {
             raw,
             defaultStatus: PaymentStatus.paid,
           );
-          final key = '${rec.id}_${rec.title}_${rec.amountBdt}';
+          final normReceipt = rec.receiptNo?.trim();
+          final key = (normReceipt != null && normReceipt.isNotEmpty)
+              ? 'receipt:$normReceipt'
+              : '${rec.id}_${rec.title}_${rec.amountBdt}';
           if (seenKeys.add(key)) {
             records.add(rec);
           }

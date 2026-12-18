@@ -30,6 +30,30 @@ class AustNoticeService {
     return parseNoticeListHtml(html);
   }
 
+  static String? _normalizeNoticeUrl(String href) {
+    final trimmed = href.trim();
+    if (trimmed.isEmpty) return null;
+    final base = Uri.parse('https://aust.edu');
+    final Uri parsed;
+    try {
+      parsed = base.resolve(trimmed);
+    } catch (_) {
+      return null;
+    }
+
+    final host = parsed.host.toLowerCase();
+    final isAustHost =
+        host == 'aust.edu' || host == 'www.aust.edu' || host.endsWith('.aust.edu');
+
+    if (parsed.scheme == 'http' && isAustHost) {
+      return parsed.replace(scheme: 'https').toString();
+    }
+    if (parsed.scheme == 'https' && host.isNotEmpty) {
+      return parsed.toString();
+    }
+    return null;
+  }
+
   /// Pure HTML parser for `https://aust.edu/notice` cards.
   static List<NoticeItem> parseNoticeListHtml(String htmlContent) {
     final document = html_parser.parse(htmlContent);
@@ -42,14 +66,8 @@ class AustNoticeService {
           card.querySelector('a[href*="/notice/"]');
       if (anchor == null) continue;
 
-      final href = (anchor.attributes['href'] ?? '').trim();
-      final fullUrl = href.startsWith('http')
-          ? href
-          : href.startsWith('/')
-              ? 'https://aust.edu$href'
-              : 'https://aust.edu/$href';
-
-      if (fullUrl.isEmpty || !seenUrls.add(fullUrl)) continue;
+      final fullUrl = _normalizeNoticeUrl(anchor.attributes['href'] ?? '');
+      if (fullUrl == null || !seenUrls.add(fullUrl)) continue;
 
       final titleEl = card.querySelector('.news_title_homepage') ?? anchor;
       final title = titleEl.text.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -85,7 +103,7 @@ class AustNoticeService {
           body: summary,
           publishedAtLabel: dateLabel.isNotEmpty ? dateLabel : 'AUST Notice',
           category: NoticeItem.inferCategory('', '$title $summary'),
-          isUnread: results.length < 3,
+          isUnread: results.length < 10,
           url: fullUrl,
         ),
       );
@@ -95,11 +113,10 @@ class AustNoticeService {
     if (results.isEmpty) {
       final links = document.querySelectorAll('a[href*="/notice/"]');
       for (final a in links) {
-        final href = (a.attributes['href'] ?? '').trim();
-        if (!RegExp(r'/notice/\d+').hasMatch(href)) continue;
-        final fullUrl =
-            href.startsWith('http') ? href : 'https://aust.edu$href';
-        if (!seenUrls.add(fullUrl)) continue;
+        final rawHref = (a.attributes['href'] ?? '').trim();
+        if (!RegExp(r'/notice/\d+').hasMatch(rawHref)) continue;
+        final fullUrl = _normalizeNoticeUrl(rawHref);
+        if (fullUrl == null || !seenUrls.add(fullUrl)) continue;
         final title = a.text.replaceAll(RegExp(r'\s+'), ' ').trim();
         if (title.length < 6 || title.toLowerCase() == 'read more') continue;
 
@@ -114,7 +131,7 @@ class AustNoticeService {
             body: title,
             publishedAtLabel: 'Official AUST Notice',
             category: NoticeItem.inferCategory('', title),
-            isUnread: results.length < 3,
+            isUnread: results.length < 10,
             url: fullUrl,
           ),
         );

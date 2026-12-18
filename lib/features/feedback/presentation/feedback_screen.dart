@@ -23,36 +23,31 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
   ];
 
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController();
+  final _nameController = TextEditingController();
   final _subjectController = TextEditingController();
   final _messageController = TextEditingController();
 
   String _selectedCategory = _categories.first;
   bool _isSending = false;
   bool _sentSuccess = false;
-  bool _initializedEmail = false;
+  bool _initializedName = false;
 
   @override
   void dispose() {
-    _emailController.dispose();
+    _nameController.dispose();
     _subjectController.dispose();
     _messageController.dispose();
     super.dispose();
   }
 
-  Future<void> _submit({
-    required String studentName,
-    required String studentId,
-  }) async {
+  Future<void> _submit() async {
     if (_isSending) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     setState(() => _isSending = true);
     try {
       await ref.read(feedbackServiceProvider).submitFeedback(
-            senderName: studentName,
-            senderStudentId: studentId,
-            senderEmail: _emailController.text.trim(),
+            senderName: _nameController.text.trim(),
             category: _selectedCategory,
             subject: _subjectController.text.trim(),
             message: _messageController.text.trim(),
@@ -72,12 +67,13 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(profileProvider).valueOrNull;
-    final profileEmail = profile?.email ?? '';
-    final hasValidStudentEmail = profileEmail.contains('@');
+    final profileName = (profile?.name ?? '').trim();
 
-    if (!_initializedEmail && hasValidStudentEmail) {
-      _initializedEmail = true;
-      _emailController.text = profileEmail;
+    if (!_initializedName &&
+        profileName.isNotEmpty &&
+        profileName != 'AUST Student') {
+      _initializedName = true;
+      _nameController.text = profileName;
     }
 
     final semantic = context.semantic;
@@ -167,27 +163,17 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                           ),
                           const SizedBox(height: AppSpacing.md),
                           TextFormField(
-                            controller: _emailController,
-                            readOnly: hasValidStudentEmail,
-                            keyboardType: TextInputType.emailAddress,
-                            decoration: InputDecoration(
-                              labelText: hasValidStudentEmail
-                                  ? 'Student Email'
-                                  : 'Student Email (Optional)',
-                              hintText: 'your.id@aust.edu',
-                              prefixIcon: const Icon(Icons.badge_outlined),
-                              suffixIcon: hasValidStudentEmail
-                                  ? Icon(
-                                      Icons.verified_outlined,
-                                      size: 18,
-                                      color: semantic.success,
-                                    )
-                                  : null,
+                            controller: _nameController,
+                            textInputAction: TextInputAction.next,
+                            textCapitalization: TextCapitalization.words,
+                            decoration: const InputDecoration(
+                              labelText: 'Your Name',
+                              hintText: 'Your display name',
+                              prefixIcon: Icon(Icons.person_outline_rounded),
                             ),
                             validator: (val) {
-                              final text = (val ?? '').trim();
-                              if (text.isNotEmpty && !text.contains('@')) {
-                                return 'Enter a valid email or leave blank.';
+                              if ((val ?? '').trim().length < 2) {
+                                return 'Please enter your name.';
                               }
                               return null;
                             },
@@ -229,13 +215,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                           ),
                           const SizedBox(height: AppSpacing.lg),
                           FilledButton.icon(
-                            onPressed: _isSending
-                                ? null
-                                : () => _submit(
-                                      studentName:
-                                          profile?.name ?? 'AUST Student',
-                                      studentId: profile?.id ?? 'N/A',
-                                    ),
+                            onPressed: _isSending ? null : _submit,
                             icon: _isSending
                                 ? const SizedBox(
                                     width: 18,

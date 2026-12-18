@@ -66,7 +66,7 @@ class PaymentRecord {
     final parsed = _tryParseDate(dateHint);
     if (parsed != null) {
       final isSpring = parsed.month == 12 || parsed.month <= 5;
-      final semYear = parsed.month == 12 ? parsed.year : parsed.year;
+      final semYear = parsed.month == 12 ? parsed.year + 1 : parsed.year;
       final term = isSpring ? 'Spring' : 'Fall';
       final label = '$term, $semYear';
       return (label, semYear * 10 + (isSpring ? 1 : 2));

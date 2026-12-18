@@ -46,29 +46,42 @@ class FeedbackService {
     return cleaned.length > 100 ? cleaned.substring(0, 100) : cleaned;
   }
 
+  /// Builds a privacy-preserving feedback payload containing only the sender's
+  /// display name (never their university email or student ID).
+  static String buildPayload({
+    required String senderName,
+    required String category,
+    required String subject,
+    required String message,
+  }) {
+    final cleanName =
+        senderName.trim().isNotEmpty ? senderName.trim() : 'AUST Student';
+    return (StringBuffer()
+          ..writeln('Sender: $cleanName')
+          ..writeln('Topic: $category')
+          ..writeln('Subject: $subject')
+          ..writeln('---')
+          ..write(message.trim()))
+        .toString();
+  }
+
   Future<void> submitFeedback({
     required String senderName,
-    required String senderStudentId,
-    required String senderEmail,
     required String category,
     required String subject,
     required String message,
   }) async {
-    final contact = senderEmail.trim().isNotEmpty
-        ? senderEmail.trim()
-        : 'Not provided';
-    final payload = StringBuffer()
-      ..writeln('Student: $senderName ($senderStudentId)')
-      ..writeln('Contact: $contact')
-      ..writeln('Topic: $category')
-      ..writeln('Subject: $subject')
-      ..writeln('---')
-      ..write(message.trim());
+    final payload = buildPayload(
+      senderName: senderName,
+      category: category,
+      subject: subject,
+      message: message,
+    );
 
     try {
       final response = await _dio.post<dynamic>(
         _endpoint,
-        data: payload.toString(),
+        data: payload,
         options: Options(
           contentType: 'text/plain; charset=utf-8',
           headers: <String, String>{

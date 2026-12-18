@@ -118,6 +118,13 @@ class ExamNotificationService {
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
   bool _tzInitialized = false;
+  Future<void> _serialQueue = Future<void>.value();
+
+  Future<void> _enqueue(Future<void> Function() task) {
+    final next = _serialQueue.then((_) => task()).catchError((_) {});
+    _serialQueue = next;
+    return next;
+  }
 
   Future<void> initialize() async {
     if (_initialized || kIsWeb) return;
@@ -141,7 +148,6 @@ class ExamNotificationService {
           importance: Importance.high,
         ),
       );
-      await androidImpl?.requestNotificationsPermission();
 
       _initialized = true;
     } catch (_) {
@@ -161,58 +167,60 @@ class ExamNotificationService {
   }
 
   /// Resyncs all scheduled 24-hour exam and quiz notifications cleanly.
+  /// Serialized so overlapping calls can never cancel each other's alarms.
   Future<void> syncReminders({
     required List<ScheduledQuiz> quizzes,
-  }) async {
-    if (kIsWeb) return;
-    try {
-      if (!_initialized) await initialize();
-      if (!_initialized) return;
+  }) =>
+      _enqueue(() async {
+        if (kIsWeb) return;
+        try {
+          if (!_initialized) await initialize();
+          if (!_initialized) return;
 
-      await _plugin.cancelAll();
+          await _plugin.cancelAll();
 
-      final reminders = ExamNotificationPlanner.buildReminders(
-        now: DateTime.now(),
-        quizzes: quizzes,
-      );
+          final reminders = ExamNotificationPlanner.buildReminders(
+            now: DateTime.now(),
+            quizzes: quizzes,
+          );
 
-      const androidDetails = AndroidNotificationDetails(
-        _channelId,
-        _channelName,
-        channelDescription: _channelDescription,
-        importance: Importance.high,
-        priority: Priority.high,
-        color: Color(0xFF047857),
-        icon: '@mipmap/ic_launcher',
-      );
-      const details = NotificationDetails(android: androidDetails);
+          const androidDetails = AndroidNotificationDetails(
+            _channelId,
+            _channelName,
+            channelDescription: _channelDescription,
+            importance: Importance.high,
+            priority: Priority.high,
+            color: Color(0xFF047857),
+            icon: '@mipmap/ic_launcher',
+          );
+          const details = NotificationDetails(android: androidDetails);
 
-      for (final item in reminders) {
-        // Convert local wall-clock DateTime to UTC TZDateTime so it fires at
-        // the exact intended instant regardless of device timezone name.
-        final tzTime = tz.TZDateTime.from(item.scheduledAt.toUtc(), tz.UTC);
-        await _plugin.zonedSchedule(
-          item.id,
-          item.title,
-          item.body,
-          tzTime,
-          details,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-          payload: item.payload,
-        );
-      }
-    } catch (_) {
-      // Never crash app flows if OS notification scheduling is unavailable.
-    }
-  }
+          for (final item in reminders) {
+            // Convert local wall-clock DateTime to UTC TZDateTime so it fires at
+            // the exact intended instant regardless of device timezone name.
+            final tzTime = tz.TZDateTime.from(item.scheduledAt.toUtc(), tz.UTC);
+            await _plugin.zonedSchedule(
+              item.id,
+              item.title,
+              item.body,
+              tzTime,
+              details,
+              androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+              uiLocalNotificationDateInterpretation:
+                  UILocalNotificationDateInterpretation.absoluteTime,
+              payload: item.payload,
+            );
+          }
+        } catch (_) {
+          // Never crash app flows if OS notification scheduling is unavailable.
+        }
+      });
 
-  Future<void> clearAll() async {
-    if (kIsWeb) return;
-    try {
-      if (!_initialized) return;
-      await _plugin.cancelAll();
-    } catch (_) {}
-  }
+  Future<void> clearAll() => _enqueue(() async {
+        if (kIsWeb) return;
+        try {
+          if (!_initialized) return;
+          await _plugin.cancelAll();
+        } catch (_) {}
+      });
 }

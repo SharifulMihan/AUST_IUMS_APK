@@ -43,17 +43,26 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
   Future<void> _unlockResults(BuildContext context) async {
     final profile = ref.read(profileProvider).valueOrNull;
     final session = ref.read(appSessionProvider);
+    final prefs = ref.read(appPreferencesProvider);
     final studentId = (profile?.id != null &&
             profile!.id.isNotEmpty &&
             profile.id != 'N/A')
         ? profile.id
-        : (session.studentId ?? 'default');
+        : (session.studentId ?? prefs?.lastStudentId ?? 'default');
 
+    final store = ref.read(cgpaPinStoreProvider);
     final unlocked = await showCgpaPinModal(
       context: context,
-      store: ref.read(cgpaPinStoreProvider),
+      store: store,
       biometrics: ref.read(biometricAuthServiceProvider),
       studentId: studentId,
+      onForgotPinReset: () async {
+        await store.clearPin(studentId);
+        await ref.read(appSessionProvider.notifier).signOut();
+        if (context.mounted) {
+          context.go('/login');
+        }
+      },
     );
     if (unlocked) {
       ref.read(cgpaUnlockedProvider.notifier).state = true;

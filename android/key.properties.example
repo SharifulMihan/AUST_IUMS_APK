@@ -1,0 +1,13 @@
+# Copy this file to `android/key.properties` (git-ignored) and fill in your
+# private release keystore details before building production APKs.
+#
+# Generate a new release keystore with:
+#   keytool -genkey -v -keystore android/app/upload-keystore.jks ^
+#     -storetype JKS -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+#
+# Never commit `android/key.properties`, `*.jks`, or `*.keystore` files.
+
+storeFile=upload-keystore.jks
+storePassword=CHANGE_ME_STORE_PASSWORD
+keyAlias=upload
+keyPassword=CHANGE_ME_KEY_PASSWORD

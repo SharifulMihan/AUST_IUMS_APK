@@ -10,7 +10,9 @@ class AppPreferences {
 
   static const String _keyIsDemoMode = 'is_demo_mode';
   static const String _keyIsSignedIn = 'is_signed_in';
+  static const String _keyLastStudentId = 'last_student_id_v1';
   static const String _keySeenNoticeIds = 'seen_notice_ids_v1';
+  static const String _seenNoticeKeyPrefix = 'seen_notice_ids_v2_';
   static const String _quizKeyPrefix = 'quiz_schedules_v1_';
 
   final SharedPreferences _prefs;
@@ -27,21 +29,64 @@ class AppPreferences {
     await _prefs.setBool(_keyIsSignedIn, value);
   }
 
+  String? get lastStudentId {
+    final val = _prefs.getString(_keyLastStudentId)?.trim();
+    if (val == null || val.isEmpty || val == 'N/A') return null;
+    return val;
+  }
+
+  Future<void> setLastStudentId(String? studentId) async {
+    final clean = studentId?.trim() ?? '';
+    if (clean.isEmpty || clean == 'N/A') {
+      await _prefs.remove(_keyLastStudentId);
+      return;
+    }
+    await _prefs.setString(_keyLastStudentId, clean);
+  }
+
   Future<void> clearSession() async {
     await _prefs.setBool(_keyIsSignedIn, false);
     await _prefs.setBool(_keyIsDemoMode, false);
+    await _prefs.remove(_keyLastStudentId);
+  }
+
+  static String _sanitizeAccount(String studentId) {
+    final safe = studentId
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9_-]'), '_');
+    return safe;
   }
 
   // ── Notification Read State ───────────────────────────────────────────────
 
-  Set<String> get seenNoticeIds {
-    final list = _prefs.getStringList(_keySeenNoticeIds) ?? const <String>[];
+  String _seenKeyForAccount(String? studentId) {
+    if (studentId == null) return _keySeenNoticeIds;
+    final clean = studentId.trim();
+    if (clean.isEmpty || clean == 'N/A' || clean == 'guest') {
+      return _keySeenNoticeIds;
+    }
+    final safe = _sanitizeAccount(clean);
+    return safe.isEmpty ? _keySeenNoticeIds : '$_seenNoticeKeyPrefix$safe';
+  }
+
+  Set<String> get seenNoticeIds => seenNoticeIdsFor(null);
+
+  Set<String> seenNoticeIdsFor(String? studentId) {
+    final key = _seenKeyForAccount(studentId);
+    final list = _prefs.getStringList(key) ?? const <String>[];
     return list.toSet();
   }
 
-  Future<Set<String>> markNoticesSeen(Iterable<String> ids) async {
-    final existing =
-        (_prefs.getStringList(_keySeenNoticeIds) ?? const <String>[]).toList();
+  Future<Set<String>> markNoticesSeen(Iterable<String> ids) =>
+      markNoticesSeenFor(null, ids);
+
+  Future<Set<String>> markNoticesSeenFor(
+    String? studentId,
+    Iterable<String> ids,
+  ) async {
+    final key = _seenKeyForAccount(studentId);
+    final existing = (_prefs.getStringList(key) ?? const <String>[]).toList();
     final set = existing.toSet();
     for (final id in ids) {
       final clean = id.trim();
@@ -53,17 +98,14 @@ class AppPreferences {
     final trimmed = existing.length > 250
         ? existing.sublist(existing.length - 250)
         : existing;
-    await _prefs.setStringList(_keySeenNoticeIds, trimmed);
+    await _prefs.setStringList(key, trimmed);
     return trimmed.toSet();
   }
 
   // ── Per-Account Local Quiz Countdowns ─────────────────────────────────────
 
   static String _quizKeyForAccount(String studentId) {
-    final safe = studentId
-        .trim()
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9_-]'), '_');
+    final safe = _sanitizeAccount(studentId);
     return '$_quizKeyPrefix${safe.isEmpty ? 'guest' : safe}';
   }
 

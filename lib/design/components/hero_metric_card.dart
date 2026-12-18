@@ -78,6 +78,7 @@ class HeroMetricCard extends StatelessWidget {
               textBaseline: TextBaseline.alphabetic,
               children: [
                 Flexible(
+                  flex: 3,
                   child: Text(
                     value,
                     style: AppTheme.tabularNumbersStyle(
@@ -93,31 +94,36 @@ class HeroMetricCard extends StatelessWidget {
                 ),
                 if (deltaLabel != null) ...[
                   const SizedBox(width: AppSpacing.xs),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: highlighted
-                          ? Colors.white.withValues(alpha: 0.18)
-                          : (deltaPositive
-                              ? semantic.successContainer
-                              : semantic.warningContainer),
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                    ),
-                    child: Text(
-                      deltaLabel!,
-                      style: AppTheme.tabularNumbersStyle(
-                        context.textTheme.labelSmall!.copyWith(
-                          color: highlighted
-                              ? (deltaPositive
-                                  ? const Color(0xFFD1FAE5)
-                                  : const Color(0xFFFDE68A))
-                              : (deltaPositive
-                                  ? semantic.success
-                                  : semantic.warning),
-                          fontWeight: FontWeight.w700,
+                  Flexible(
+                    flex: 2,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: highlighted
+                            ? Colors.white.withValues(alpha: 0.18)
+                            : (deltaPositive
+                                ? semantic.successContainer
+                                : semantic.warningContainer),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                      ),
+                      child: Text(
+                        deltaLabel!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTheme.tabularNumbersStyle(
+                          context.textTheme.labelSmall!.copyWith(
+                            color: highlighted
+                                ? (deltaPositive
+                                    ? const Color(0xFFD1FAE5)
+                                    : const Color(0xFFFDE68A))
+                                : (deltaPositive
+                                    ? semantic.success
+                                    : semantic.warning),
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),

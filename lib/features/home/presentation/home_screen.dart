@@ -48,13 +48,24 @@ class HomeScreen extends ConsumerWidget {
       return;
     }
 
+    final resolvedId = (studentId.isNotEmpty && studentId != 'N/A')
+        ? studentId
+        : (ref.read(appPreferencesProvider)?.lastStudentId ?? 'default');
+
     final store = ref.read(cgpaPinStoreProvider);
     final biometrics = ref.read(biometricAuthServiceProvider);
     final unlocked = await showCgpaPinModal(
       context: context,
       store: store,
       biometrics: biometrics,
-      studentId: studentId,
+      studentId: resolvedId,
+      onForgotPinReset: () async {
+        await store.clearPin(resolvedId);
+        await ref.read(appSessionProvider.notifier).signOut();
+        if (context.mounted) {
+          context.go('/login');
+        }
+      },
     );
     if (unlocked) {
       ref.read(cgpaUnlockedProvider.notifier).state = true;

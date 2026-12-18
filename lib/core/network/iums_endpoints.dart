@@ -28,7 +28,8 @@ abstract final class IumsEndpoints {
   static const String studentDues = 'student-dues';
   static const String notifications = 'notification/10/';
 
-  static String userImage(String studentId) => 'academic/userImage/$studentId';
+  static String userImage(String studentId) =>
+      'academic/userImage/${Uri.encodeComponent(studentId)}';
 
   static String routineForSemester({
     required String semesterId,
@@ -37,17 +38,20 @@ abstract final class IumsEndpoints {
     required int semester,
     required String section,
   }) =>
-      'academic/routine/semester/$semesterId/program/$programId/year/$year/semester/$semester/section/$section';
+      'academic/routine/semester/${Uri.encodeComponent(semesterId)}'
+      '/program/${Uri.encodeComponent(programId)}'
+      '/year/$year/semester/$semester'
+      '/section/${Uri.encodeComponent(section)}';
 
   static String gradesheetsByStudent(String studentId) =>
-      'academic/gradesheet/$studentId';
+      'academic/gradesheet/${Uri.encodeComponent(studentId)}';
 
   static String attendedSemesters(String studentId) =>
-      'academic/studentrecord/attended-semesters/studentId/$studentId';
+      'academic/studentrecord/attended-semesters/studentId/${Uri.encodeComponent(studentId)}';
 
   static String gradesheetBySemester(String semesterId) =>
-      'academic/gradesheet/semester/$semesterId';
+      'academic/gradesheet/semester/${Uri.encodeComponent(semesterId)}';
 
   static String allPaymentsByStudent(String studentId) =>
-      'student-payment/allPayments/student-id/$studentId';
+      'student-payment/allPayments/student-id/${Uri.encodeComponent(studentId)}';
 }

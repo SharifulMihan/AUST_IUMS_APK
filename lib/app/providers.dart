@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/network/feedback_service.dart';
 import '../core/network/iums_api_client.dart';
@@ -75,6 +76,16 @@ final biometricAuthServiceProvider = Provider<BiometricAuthService>(
   (ref) => BiometricAuthService(),
 );
 
+typedef WebViewSessionCleaner = Future<void> Function();
+
+final webViewSessionCleanerProvider = Provider<WebViewSessionCleaner>(
+  (ref) => () async {
+    try {
+      await WebViewCookieManager().clearCookies();
+    } catch (_) {}
+  },
+);
+
 /// In-memory session flag controlling CGPA visibility on Home.
 /// Always starts `false` on every fresh app launch so CGPA stays hidden until
 /// unlocked with the student's 4-digit PIN.
@@ -97,8 +108,14 @@ final iumsApiClientProvider = Provider<IumsApiClient>((ref) {
 });
 
 class AppSessionNotifier extends Notifier<AppSessionState> {
+  bool _signedOutInProcess = false;
+
   @override
   AppSessionState build() {
+    if (_signedOutInProcess) {
+      return const AppSessionState(authMode: AuthMode.unauthenticated);
+    }
+
     final prefs = ref.watch(appPreferencesProvider);
     final initialToken = ref.watch(initialAccessTokenProvider);
 
@@ -110,7 +127,10 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
             ? AuthMode.demoMode
             : AuthMode.unauthenticated;
 
-    return AppSessionState(authMode: initialMode);
+    return AppSessionState(
+      authMode: initialMode,
+      studentId: hasLiveToken ? prefs?.lastStudentId : null,
+    );
   }
 
   Future<void> enterLiveSession({
@@ -118,6 +138,7 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     String? rawTokenJson,
     String? studentId,
   }) async {
+    _signedOutInProcess = false;
     final cleanToken = accessToken.trim();
     ref.read(iumsApiClientProvider).setAccessToken(cleanToken);
 
@@ -131,6 +152,9 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     final prefs = ref.read(appPreferencesProvider);
     await prefs?.setIsSignedIn(true);
     await prefs?.setIsDemoMode(false);
+    if (studentId != null && studentId.trim().isNotEmpty) {
+      await prefs?.setLastStudentId(studentId);
+    }
 
     state = state.copyWith(
       authMode: AuthMode.livePortalSession,
@@ -147,16 +171,26 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
   }
 
   Future<void> signOut() async {
+    _signedOutInProcess = true;
     final prefs = ref.read(appPreferencesProvider);
     await prefs?.clearSession();
     try {
       await ref.read(secureCredentialStoreProvider).clearAll();
     } catch (_) {}
     await ref.read(iumsApiClientProvider).clearCookies();
+    await ref.read(webViewSessionCleanerProvider)();
     await ref.read(examNotificationServiceProvider).clearAll();
     ref.read(cgpaUnlockedProvider.notifier).state = false;
 
     state = const AppSessionState(authMode: AuthMode.unauthenticated);
+
+    ref.invalidate(profileProvider);
+    ref.invalidate(profilePhotoProvider);
+    ref.invalidate(resultsProvider);
+    ref.invalidate(routineProvider);
+    ref.invalidate(paymentsProvider);
+    ref.invalidate(attendanceProvider);
+    ref.invalidate(noticesProvider);
   }
 }
 
@@ -173,8 +207,12 @@ final iumsRepositoryProvider = Provider<IumsRepository>((ref) {
   return LiveIumsRepository(ref.watch(iumsApiClientProvider));
 });
 
-final profileProvider = FutureProvider<StudentProfile>((ref) {
-  return ref.watch(iumsRepositoryProvider).fetchProfile();
+final profileProvider = FutureProvider<StudentProfile>((ref) async {
+  final profile = await ref.watch(iumsRepositoryProvider).fetchProfile();
+  if (profile.id.isNotEmpty && profile.id != 'N/A') {
+    unawaited(ref.read(appPreferencesProvider)?.setLastStudentId(profile.id));
+  }
+  return profile;
 });
 
 final profilePhotoProvider = FutureProvider<Uint8List?>((ref) async {
@@ -203,10 +241,27 @@ final noticesProvider = FutureProvider<List<NoticeItem>>((ref) {
 });
 
 class SeenNoticeIdsNotifier extends Notifier<Set<String>> {
+  String? _accountId;
+
   @override
   Set<String> build() {
     final prefs = ref.watch(appPreferencesProvider);
-    return prefs?.seenNoticeIds ?? const <String>{};
+    final session = ref.watch(appSessionProvider);
+    final profile = ref.watch(profileProvider).valueOrNull;
+
+    final profileId = (profile?.id != null &&
+            profile!.id.isNotEmpty &&
+            profile.id != 'N/A')
+        ? profile.id
+        : null;
+    final savedId = (session.studentId != null &&
+            session.studentId!.isNotEmpty &&
+            session.studentId != 'N/A')
+        ? session.studentId
+        : prefs?.lastStudentId;
+    _accountId = profileId ?? savedId;
+
+    return prefs?.seenNoticeIdsFor(_accountId) ?? const <String>{};
   }
 
   Future<void> markSeen(Iterable<String> ids) async {
@@ -219,7 +274,7 @@ class SeenNoticeIdsNotifier extends Notifier<Set<String>> {
 
     final prefs = ref.read(appPreferencesProvider);
     if (prefs != null) {
-      await prefs.markNoticesSeen(cleanIds);
+      await prefs.markNoticesSeenFor(_accountId, cleanIds);
     }
   }
 }
@@ -257,22 +312,30 @@ class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
     final session = ref.watch(appSessionProvider);
     final profile = ref.watch(profileProvider).valueOrNull;
 
-    final resolvedId = (profile?.id != null &&
+    final profileId = (profile?.id != null &&
             profile!.id.isNotEmpty &&
             profile.id != 'N/A')
         ? profile.id
-        : (session.studentId ?? 'guest');
+        : null;
+    final savedId = (session.studentId != null &&
+            session.studentId!.isNotEmpty &&
+            session.studentId != 'N/A')
+        ? session.studentId
+        : prefs?.lastStudentId;
+    final resolvedId = profileId ?? savedId ?? 'guest';
     _accountKey = resolvedId;
 
     final raw = prefs?.getScheduledQuizzesJson(_accountKey);
     final list = ScheduledQuiz.decodeList(raw).toList()
       ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
 
-    // Automatically schedule 24-hour-before push reminders for all major exams
-    // and this student account's upcoming quizzes.
-    unawaited(
-      ref.read(examNotificationServiceProvider).syncReminders(quizzes: list),
-    );
+    // Avoid wiping real quiz alarms with an empty 'guest' sync before the
+    // authenticated student ID has resolved on initial load.
+    if (!(session.isAuthenticated && resolvedId == 'guest')) {
+      unawaited(
+        ref.read(examNotificationServiceProvider).syncReminders(quizzes: list),
+      );
+    }
     return list;
   }
 

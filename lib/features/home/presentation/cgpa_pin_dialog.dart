@@ -19,6 +19,7 @@ Future<bool> showCgpaPinModal({
   required CgpaPinStore store,
   required BiometricAuthService biometrics,
   required String studentId,
+  Future<void> Function()? onForgotPinReset,
 }) async {
   final hasBiometrics = await biometrics.hasEnrolledBiometrics();
   final biometricPreferred = await store.isBiometricEnabled(studentId);
@@ -36,7 +37,7 @@ Future<bool> showCgpaPinModal({
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    backgroundColor: Colors.white,
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
@@ -46,6 +47,7 @@ Future<bool> showCgpaPinModal({
       studentId: studentId,
       hasBiometrics: hasBiometrics,
       hasExistingPin: hasExistingPin,
+      onForgotPinReset: onForgotPinReset,
     ),
   );
   return result ?? false;
@@ -58,6 +60,7 @@ class _CgpaPinSheet extends StatefulWidget {
     required this.studentId,
     required this.hasBiometrics,
     required this.hasExistingPin,
+    this.onForgotPinReset,
   });
 
   final CgpaPinStore store;
@@ -65,6 +68,7 @@ class _CgpaPinSheet extends StatefulWidget {
   final String studentId;
   final bool hasBiometrics;
   final bool hasExistingPin;
+  final Future<void> Function()? onForgotPinReset;
 
   @override
   State<_CgpaPinSheet> createState() => _CgpaPinSheetState();
@@ -190,19 +194,63 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
         return;
       }
 
+      final locked = widget.store.remainingLockout(widget.studentId);
+      if (locked > Duration.zero) {
+        setState(() => _busy = false);
+        await _triggerError(
+          'Too many attempts. Try again in ${locked.inSeconds + 1}s.',
+        );
+        return;
+      }
+
       final ok = await widget.store.verifyPin(widget.studentId, pin);
       if (!mounted) return;
       if (ok) {
         Navigator.of(context).pop(true);
       } else {
+        final newLockout = widget.store.remainingLockout(widget.studentId);
         setState(() => _busy = false);
-        await _triggerError('Incorrect 4-digit PIN. Try again.');
+        if (newLockout > Duration.zero) {
+          await _triggerError(
+            'Too many attempts. Try again in ${newLockout.inSeconds + 1}s.',
+          );
+        } else {
+          await _triggerError('Incorrect 4-digit PIN. Try again.');
+        }
       }
     } catch (_) {
       if (!mounted) return;
       setState(() => _busy = false);
       await _triggerError('Could not verify PIN. Please try again.');
     }
+  }
+
+  Future<void> _confirmForgotPinReset() async {
+    final resetCallback = widget.onForgotPinReset;
+    if (resetCallback == null || _busy) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset CGPA PIN?'),
+        content: const Text(
+          'For your privacy, resetting a forgotten PIN signs you out so you can verify your account again on the official IUMS portal.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Sign Out & Reset'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    Navigator.of(context).pop(false);
+    await resetCallback();
   }
 
   @override
@@ -213,7 +261,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     if (_showBiometricChooser) {
       return SafeArea(
         top: false,
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(
             AppSpacing.lg,
             AppSpacing.xs,
@@ -483,6 +531,13 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
                 ],
               ),
             ),
+            if (!isSetupMode && widget.onForgotPinReset != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              TextButton(
+                onPressed: _busy ? null : _confirmForgotPinReset,
+                child: const Text('Forgot PIN?'),
+              ),
+            ],
           ],
         ),
       ),

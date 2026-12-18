@@ -136,10 +136,14 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard>
                     // Semester pill + official exam date range
                     Row(
                       children: [
-                        _LivePulseBadge(
-                          controller: _pulseController,
-                          label: isOngoing ? 'ONGOING · SPRING 2026' : 'SPRING 2026',
-                          isLive: isOngoing,
+                        Flexible(
+                          child: _LivePulseBadge(
+                            controller: _pulseController,
+                            label: isOngoing
+                                ? 'ONGOING · SPRING 2026'
+                                : 'SPRING 2026',
+                            isLive: isOngoing,
+                          ),
                         ),
                         const SizedBox(width: AppSpacing.xs),
                         Expanded(
@@ -330,12 +334,16 @@ class _LivePulseBadge extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: context.textTheme.labelSmall?.copyWith(
-              color: Colors.white,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.6,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.textTheme.labelSmall?.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.6,
+              ),
             ),
           ),
         ],

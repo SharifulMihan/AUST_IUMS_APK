@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +9,7 @@ import 'app/providers.dart';
 import 'core/notifications/exam_notification_service.dart';
 import 'core/storage/app_preferences.dart';
 import 'core/storage/secure_credential_store.dart';
+import 'features/exams/domain/exam_models.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,7 +28,6 @@ Future<void> main() async {
 
   final notificationService = ExamNotificationService();
   await notificationService.initialize();
-  await notificationService.syncReminders(quizzes: const []);
 
   runApp(
     ProviderScope(
@@ -38,4 +40,15 @@ Future<void> main() async {
       child: const IumsApp(),
     ),
   );
+
+  // Restore saved quiz & major exam reminders after first frame without
+  // wiping existing quiz alarms or blocking app startup.
+  if (savedToken != null && savedToken.trim().isNotEmpty) {
+    final savedStudentId = prefs?.lastStudentId;
+    if (savedStudentId != null) {
+      final rawQuizzes = prefs?.getScheduledQuizzesJson(savedStudentId);
+      final savedQuizzes = ScheduledQuiz.decodeList(rawQuizzes);
+      unawaited(notificationService.syncReminders(quizzes: savedQuizzes));
+    }
+  }
 }

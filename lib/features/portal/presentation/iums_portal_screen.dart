@@ -24,6 +24,37 @@ class IumsPortalScreen extends ConsumerStatefulWidget {
   final String? initialUrl;
   final String? customTitle;
 
+  static bool isAllowedAustUri(Uri uri) {
+    if (uri.scheme != 'https') return false;
+    final host = uri.host.toLowerCase();
+    return IumsEndpoints.allowedHosts.contains(host) ||
+        host.endsWith('.aust.edu');
+  }
+
+  static bool isTrustedIumsPortalUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null) return false;
+    return uri.scheme == 'https' &&
+        uri.host.toLowerCase() == 'iums.aust.edu' &&
+        uri.path.startsWith('/ums-web/iums/');
+  }
+
+  static Uri resolveInitialUri({
+    required bool captureSessionMode,
+    String? initialUrl,
+  }) {
+    if (captureSessionMode) {
+      return Uri.parse(IumsEndpoints.loginPortalUrl);
+    }
+    if (initialUrl != null) {
+      final parsed = Uri.tryParse(initialUrl.trim());
+      if (parsed != null && isAllowedAustUri(parsed)) {
+        return parsed;
+      }
+    }
+    return Uri.parse(IumsEndpoints.portalUrl);
+  }
+
   @override
   ConsumerState<IumsPortalScreen> createState() => _IumsPortalScreenState();
 }
@@ -38,21 +69,13 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
   bool _canGoForward = false;
   bool _handoffCompleted = false;
 
-  bool _isAllowedAustUri(Uri uri) {
-    if (uri.scheme != 'https') return false;
-    final host = uri.host.toLowerCase();
-    return IumsEndpoints.allowedHosts.contains(host) ||
-        host.endsWith('.aust.edu');
-  }
-
   @override
   void initState() {
     super.initState();
-    final targetUrl = widget.captureSessionMode
-        ? IumsEndpoints.loginPortalUrl
-        : (widget.initialUrl != null && widget.initialUrl!.startsWith('https://')
-            ? widget.initialUrl!
-            : IumsEndpoints.portalUrl);
+    final targetUri = IumsPortalScreen.resolveInitialUri(
+      captureSessionMode: widget.captureSessionMode,
+      initialUrl: widget.initialUrl,
+    );
 
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -66,16 +89,17 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
           },
           onUrlChange: (change) {
             final url = change.url ?? '';
-            if (url.contains('/ums-web/iums/')) {
+            if (IumsPortalScreen.isTrustedIumsPortalUrl(url)) {
               _inspectSessionToken();
             }
           },
           onPageFinished: (url) async {
             await _syncHistoryFlags();
-            if (!widget.captureSessionMode && url.contains('/ums-web/iums/')) {
+            if (!widget.captureSessionMode &&
+                IumsPortalScreen.isTrustedIumsPortalUrl(url)) {
               await _syncStoredTokenIntoWebView();
             }
-            if (url.contains('/ums-web/iums/')) {
+            if (IumsPortalScreen.isTrustedIumsPortalUrl(url)) {
               await _inspectSessionToken();
             }
           },
@@ -88,8 +112,14 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
             final uri = Uri.tryParse(request.url);
             if (uri == null) return NavigationDecision.prevent;
 
-            if (request.isMainFrame && !_isAllowedAustUri(uri)) {
-              if (mounted) {
+            if (!request.isMainFrame &&
+                uri.scheme == 'about' &&
+                uri.path == 'blank') {
+              return NavigationDecision.navigate;
+            }
+
+            if (!IumsPortalScreen.isAllowedAustUri(uri)) {
+              if (request.isMainFrame && mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
@@ -103,8 +133,13 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
             return NavigationDecision.navigate;
           },
         ),
-      )
-      ..loadRequest(Uri.parse(targetUrl));
+      );
+
+    if (widget.captureSessionMode && !ref.read(appSessionProvider).isAuthenticated) {
+      unawaited(_clearLocalStorageAndLoad(targetUri));
+    } else {
+      _controller.loadRequest(targetUri);
+    }
 
     if (widget.captureSessionMode) {
       _sessionPollTimer = Timer.periodic(
@@ -112,6 +147,14 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
         (_) => _inspectSessionToken(),
       );
     }
+  }
+
+  Future<void> _clearLocalStorageAndLoad(Uri targetUri) async {
+    try {
+      await _controller.clearLocalStorage();
+    } catch (_) {}
+    if (!mounted) return;
+    await _controller.loadRequest(targetUri);
   }
 
   @override
@@ -122,6 +165,11 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
 
   Future<void> _syncStoredTokenIntoWebView() async {
     try {
+      final currentUrl = await _controller.currentUrl();
+      if (currentUrl == null ||
+          !IumsPortalScreen.isTrustedIumsPortalUrl(currentUrl)) {
+        return;
+      }
       final rawJson =
           await ref.read(secureCredentialStoreProvider).readRawTokenJson();
       if (rawJson == null || rawJson.isEmpty) return;
@@ -137,6 +185,11 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
   Future<void> _inspectSessionToken() async {
     if (_handoffCompleted || !mounted) return;
     try {
+      final currentUrl = await _controller.currentUrl();
+      if (currentUrl == null ||
+          !IumsPortalScreen.isTrustedIumsPortalUrl(currentUrl)) {
+        return;
+      }
       final rawResult = await _controller.runJavaScriptReturningResult(
         '(function(){ try { return window.sessionStorage.getItem("${IumsEndpoints.sessionStorageTokenKey}") || ""; } catch(e) { return ""; } })();',
       );
