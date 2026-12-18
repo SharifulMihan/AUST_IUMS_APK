@@ -2,6 +2,18 @@
 
 A Flutter Android & Tablet student companion app for **Ahsanullah University of Science & Technology (AUST)** connecting live to [iums.aust.edu](https://iums.aust.edu) and [aust.edu/notice](https://aust.edu/notice).
 
+## Download Android APK (Instant Direct Download)
+
+Click your device architecture below to start downloading the release APK immediately:
+
+| Device Type | Architecture | Size | Instant Download |
+|---|---|---:|---|
+| **Most Modern Phones & Tablets** *(Recommended)* | `arm64-v8a` | 21.7 MB | [Download app-arm64-v8a-release.apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/app-arm64-v8a-release.apk) |
+| **Older 32-bit Android Phones** | `armeabi-v7a` | 19.7 MB | [Download app-armeabi-v7a-release.apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/app-armeabi-v7a-release.apk) |
+| **Emulators / x86_64 Tablets & Chromebooks** | `x86_64` | 23.0 MB | [Download app-x86_64-release.apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/app-x86_64-release.apk) |
+
+> **Not sure which one to pick?** Choose **`app-arm64-v8a-release.apk`** — it works on virtually all Android phones and tablets made since 2017.
+
 ## Key Features
 
 - **Live IUMS Integration (Option 1 Hybrid Sync):** Signs in through the official IUMS portal in-app, captures the session token encrypted in Android Keystore, and syncs live Student Profile, Gradesheets, Payments, and Notices.
@@ -11,7 +23,7 @@ A Flutter Android & Tablet student companion app for **Ahsanullah University of 
 - **Official Notices & 2027 Holidays:** Live official notice scraping from `aust.edu/notice` with persistent read state, plus the official 2027 AUST holiday calendar.
 - **Tablet & Phone Responsive:** Adaptive bottom navigation with 3D kinetic tab transitions on phones and a `NavigationRail` + 2-column grids on tablets.
 
-## Build & Verify
+## Build From Source
 
 ```bash
 flutter analyze

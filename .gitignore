@@ -50,4 +50,5 @@ app.*.map.json
 android/.kotlin/
 android/**/GeneratedPluginRegistrant.*
 *.apk
+!releases/*.apk
 *.aab
