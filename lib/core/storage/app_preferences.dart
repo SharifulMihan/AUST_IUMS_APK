@@ -14,6 +14,9 @@ class AppPreferences {
   static const String _keySeenNoticeIds = 'seen_notice_ids_v1';
   static const String _seenNoticeKeyPrefix = 'seen_notice_ids_v2_';
   static const String _quizKeyPrefix = 'quiz_schedules_v1_';
+  static const String _keyLastUpdateCheckMs = 'last_update_check_ms_v1';
+  static const String _keySnoozedUpdateTag = 'snoozed_update_tag_v1';
+  static const String _keySnoozedUpdateAtMs = 'snoozed_update_at_ms_v1';
 
   final SharedPreferences _prefs;
 
@@ -126,5 +129,41 @@ class AppPreferences {
 
   Future<void> saveScheduledQuizzesJson(String studentId, String json) async {
     await _prefs.setString(_quizKeyForAccount(studentId), json);
+  }
+
+  // ── App-Level In-App Update State ─────────────────────────────────────────
+
+  DateTime? get lastUpdateCheckAt {
+    final ms = _prefs.getInt(_keyLastUpdateCheckMs);
+    if (ms == null || ms <= 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  Future<void> setLastUpdateCheckAt(DateTime at) async {
+    await _prefs.setInt(_keyLastUpdateCheckMs, at.millisecondsSinceEpoch);
+  }
+
+  String? get snoozedUpdateTag {
+    final tag = _prefs.getString(_keySnoozedUpdateTag)?.trim();
+    if (tag == null || tag.isEmpty) return null;
+    return tag;
+  }
+
+  DateTime? get snoozedUpdateAt {
+    final ms = _prefs.getInt(_keySnoozedUpdateAtMs);
+    if (ms == null || ms <= 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  Future<void> snoozeUpdateTag(String tag, DateTime at) async {
+    final clean = tag.trim();
+    if (clean.isEmpty) return;
+    await _prefs.setString(_keySnoozedUpdateTag, clean);
+    await _prefs.setInt(_keySnoozedUpdateAtMs, at.millisecondsSinceEpoch);
+  }
+
+  Future<void> clearSnoozedUpdate() async {
+    await _prefs.remove(_keySnoozedUpdateTag);
+    await _prefs.remove(_keySnoozedUpdateAtMs);
   }
 }

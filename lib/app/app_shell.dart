@@ -1,16 +1,22 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/update/app_update_models.dart';
 import '../design/layout/responsive_layout.dart';
 import '../design/theme/app_semantic_colors.dart';
 import '../design/tokens/app_tokens.dart';
+import '../features/update/presentation/app_update_sheet.dart';
+import 'providers.dart';
 
 /// Adaptive navigation shell:
 /// - Phones (`< 600dp`): Bottom NavigationBar with spring-animated kinetic
 ///   emerald top indicator ribbon.
 /// - Tablets (`>= 600dp`): Sleek left NavigationRail (extended on `>= 900dp`)
 ///   with AUST shield crest for comfortable large-screen ergonomics.
-class AppShell extends StatelessWidget {
+class AppShell extends ConsumerStatefulWidget {
   const AppShell({
     required this.navigationShell,
     super.key,
@@ -18,12 +24,49 @@ class AppShell extends StatelessWidget {
 
   final StatefulNavigationShell navigationShell;
 
+  @override
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> {
   static const int _tabCount = 4;
+  bool _startupUpdateCheckRan = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _startupUpdateCheckRan) return;
+      _startupUpdateCheckRan = true;
+      unawaited(_runStartupUpdateCheck());
+    });
+  }
+
+  Future<void> _runStartupUpdateCheck() async {
+    final service = ref.read(appUpdateServiceProvider);
+    if (!service.isSupportedPlatform) return;
+
+    unawaited(service.cleanupOldApks());
+
+    final result = await service.checkForUpdate(force: false);
+    if (!mounted) return;
+    if (result.status == AppUpdateCheckStatus.updateAvailable &&
+        result.update != null) {
+      ref.read(availableAppUpdateProvider.notifier).state = result.update;
+      if (!result.isSnoozed) {
+        await showAppUpdateSheet(
+          context: context,
+          service: service,
+          update: result.update!,
+        );
+      }
+    }
+  }
 
   void _onDestinationSelected(int index) {
-    navigationShell.goBranch(
+    widget.navigationShell.goBranch(
       index,
-      initialLocation: index == navigationShell.currentIndex,
+      initialLocation: index == widget.navigationShell.currentIndex,
     );
   }
 
@@ -31,7 +74,8 @@ class AppShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final isTablet = context.isTablet;
     final isLargeTablet = context.isLargeTablet;
-    final currentIndex = navigationShell.currentIndex;
+    final currentIndex = widget.navigationShell.currentIndex;
+    final navigationShell = widget.navigationShell;
     final semantic = context.semantic;
     final primary = context.colors.primary;
 

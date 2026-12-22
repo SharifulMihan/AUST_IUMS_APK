@@ -5,6 +5,9 @@ import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/security/biometric_auth_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
+import 'package:aust_iums/core/update/app_update_models.dart';
+import 'package:aust_iums/core/update/app_update_platform.dart';
+import 'package:aust_iums/core/update/app_update_service.dart';
 import 'package:aust_iums/design/components/state_views.dart';
 import 'package:aust_iums/design/components/student_avatar.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
@@ -13,6 +16,7 @@ import 'package:aust_iums/features/profile/presentation/profile_screen.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -626,6 +630,293 @@ void main() {
     expect(find.text('3.74'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'Startup update check opens AppUpdateSheet and tapping Update Now downloads and launches installer',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final updateService = _FakeAppUpdateService(
+      checkResult: AppUpdateCheckResult.updateAvailable(
+        update: _sampleUpdateInfo(),
+        currentVersion: const AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+      ),
+    );
+    final app = await _buildAppWithUpdateService(updateService);
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Update Available'), findsOneWidget);
+    expect(find.text('v1.0.0 → v1.1.0'), findsOneWidget);
+    expect(find.textContaining('arm64-v8a'), findsOneWidget);
+    expect(find.text('Fixed CGPA lock persistence.'), findsOneWidget);
+
+    await tester.tap(find.text('Update Now'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(updateService.downloadCalls, 1);
+    expect(updateService.installedPaths, ['/cache/apk_updates/aust_iums_v1.1.0_arm64-v8a.apk']);
+    expect(find.text('Ready to Install'), findsOneWidget);
+    expect(find.text('Install Again'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Android 8+ missing install permission shows Allow & Continue and auto-resumes on lifecycle resume',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final updateService = _FakeAppUpdateService(
+      canInstall: false,
+      checkResult: AppUpdateCheckResult.updateAvailable(
+        update: _sampleUpdateInfo(),
+        currentVersion: const AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+      ),
+    );
+    final app = await _buildAppWithUpdateService(updateService);
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.tap(find.text('Update Now'));
+    await tester.pump();
+    expect(find.text('Allow App Updates'), findsOneWidget);
+    expect(find.text('Allow & Continue'), findsOneWidget);
+
+    await tester.tap(find.text('Allow & Continue'));
+    await tester.pump();
+    expect(updateService.settingsOpenedCount, 1);
+
+    // Simulate user enabling permission and returning to the app
+    updateService.canInstall = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(updateService.downloadCalls, 1);
+    expect(find.text('Ready to Install'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'signatureMismatch displays reinstall guidance cleanly at 320x640 without Retry button',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final updateService = _FakeAppUpdateService(
+      checkResult: AppUpdateCheckResult.updateAvailable(
+        update: _sampleUpdateInfo(),
+        currentVersion: const AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+      ),
+      installResult: const ApkInstallResult(
+        status: ApkInstallStatus.signatureMismatch,
+        message: 'This update was signed with a different certificate. Uninstall the current app first to install this release.',
+      ),
+    );
+    final app = await _buildAppWithUpdateService(updateService);
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.tap(find.text('Update Now'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('Reinstall Required'), findsOneWidget);
+    expect(find.textContaining('different certificate'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'More -> Check for Updates shows latest version SnackBar when up to date and opens sheet when update exists',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final updateService = _FakeAppUpdateService(
+      checkResult: const AppUpdateCheckResult.upToDate(
+        currentVersion: AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+      ),
+    );
+    final app = await _buildAppWithUpdateService(updateService);
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('More'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final moreScrollable = find
+        .descendant(
+          of: find.byType(MoreScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.drag(moreScrollable, const Offset(0, -600));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.text('Check for Updates'));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Up to date case
+    await tester.tap(find.text('Check for Updates'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text("You're on the latest version (v1.0.0)."), findsOneWidget);
+
+    // Update available case
+    updateService.checkResult = AppUpdateCheckResult.updateAvailable(
+      update: _sampleUpdateInfo(),
+      currentVersion: const AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+    );
+    await tester.tap(find.text('Check for Updates'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Update Available'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+AppUpdateInfo _sampleUpdateInfo() {
+  return const AppUpdateInfo(
+    tagName: 'v1.1.0',
+    version: AppVersion(major: 1, minor: 1, patch: 0),
+    currentVersion: AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+    title: 'AUST IUMS v1.1.0',
+    releaseNotes: 'Fixed CGPA lock persistence.',
+    releasePageUrl: AppUpdateService.defaultReleasePageUrl,
+    asset: ReleaseAsset(
+      name: 'AUST IUMS (arm64-v8a).apk',
+      downloadUrl:
+          'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.1.0/app-arm64-v8a.apk',
+      sizeBytes: 22744211,
+      matchedAbi: 'arm64-v8a',
+    ),
+  );
+}
+
+Future<ProviderScope> _buildAppWithUpdateService(
+  AppUpdateService updateService,
+) async {
+  SharedPreferences.setMockInitialValues(const <String, Object>{});
+  FlutterSecureStorage.setMockInitialValues(const <String, String>{});
+  final sp = await SharedPreferences.getInstance();
+  final prefs = AppPreferences(sp);
+  final rawCatalog = File('assets/data/aust_routines.json').readAsStringSync();
+  final catalog = RoutineCatalog.fromJsonString(rawCatalog);
+
+  return ProviderScope(
+    overrides: [
+      appPreferencesProvider.overrideWithValue(prefs),
+      skipSplashProvider.overrideWithValue(true),
+      routineCatalogProvider.overrideWith((_) async => catalog),
+      cgpaPinStoreProvider.overrideWithValue(
+        CgpaPinStore(useMemoryFallbackForTest: true),
+      ),
+      biometricAuthServiceProvider.overrideWithValue(
+        BiometricAuthService(
+          overrideBiometricAvailable: false,
+          overrideAuthResult: false,
+        ),
+      ),
+      webViewSessionCleanerProvider.overrideWithValue(() async {}),
+      appUpdateServiceProvider.overrideWithValue(updateService),
+      initialAccessTokenProvider.overrideWithValue('test_live_access_token'),
+      iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+    ],
+    child: const IumsApp(),
+  );
+}
+
+class _FakeAppUpdateService extends AppUpdateService {
+  _FakeAppUpdateService({
+    required this.checkResult,
+    this.canInstall = true,
+    this.installResult = const ApkInstallResult(status: ApkInstallStatus.launched),
+  }) : super(platform: const _NoOpUpdatePlatform());
+
+  AppUpdateCheckResult checkResult;
+  bool canInstall;
+  ApkInstallResult installResult;
+  int downloadCalls = 0;
+  int settingsOpenedCount = 0;
+  final List<String> installedPaths = <String>[];
+
+  @override
+  bool get isSupportedPlatform => true;
+
+  @override
+  Future<void> cleanupOldApks() async {}
+
+  @override
+  Future<AppUpdateCheckResult> checkForUpdate({
+    bool force = false,
+    DateTime? now,
+  }) async =>
+      checkResult;
+
+  @override
+  Future<bool> canRequestPackageInstalls() async => canInstall;
+
+  @override
+  Future<bool> openUnknownAppSourcesSettings() async {
+    settingsOpenedCount++;
+    return true;
+  }
+
+  @override
+  Future<String> downloadAndVerifyUpdate(
+    AppUpdateInfo update, {
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    downloadCalls++;
+    onProgress?.call(update.asset.sizeBytes, update.asset.sizeBytes);
+    return '/cache/apk_updates/aust_iums_${update.tagName}_${update.asset.matchedAbi}.apk';
+  }
+
+  @override
+  Future<ApkInstallResult> installDownloadedApk(String filePath) async {
+    installedPaths.add(filePath);
+    return installResult;
+  }
+}
+
+class _NoOpUpdatePlatform implements AppUpdatePlatform {
+  const _NoOpUpdatePlatform();
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<bool> canRequestPackageInstalls() async => true;
+
+  @override
+  Future<void> cleanupOldApks() async {}
+
+  @override
+  Future<AppUpdateEnvironment> getEnvironment() async =>
+      const AppUpdateEnvironment(
+        versionName: '1.0.0',
+        versionCode: 1,
+        supportedAbis: ['arm64-v8a'],
+        updatesDir: '/cache/apk_updates',
+        canRequestPackageInstalls: true,
+        sdkInt: 34,
+      );
+
+  @override
+  Future<ApkInstallResult> installApk(String filePath) async =>
+      const ApkInstallResult(status: ApkInstallStatus.launched);
+
+  @override
+  Future<bool> openUnknownAppSourcesSettings() async => true;
 }
 
 class _FailingWidgetSecureStorage extends FlutterSecureStorage {

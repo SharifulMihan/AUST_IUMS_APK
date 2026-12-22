@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aust_iums/core/network/aust_notice_service.dart';
@@ -6,6 +7,9 @@ import 'package:aust_iums/core/network/iums_endpoints.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
+import 'package:aust_iums/core/update/app_update_models.dart';
+import 'package:aust_iums/core/update/app_update_platform.dart';
+import 'package:aust_iums/core/update/app_update_service.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
 import 'package:aust_iums/features/portal/presentation/iums_portal_screen.dart';
@@ -17,6 +21,8 @@ import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
 import 'package:aust_iums/features/shared/domain/models/result_models.dart';
 import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1034,6 +1040,405 @@ void main() {
       expect(storeLaunch2.failedAttempts('20230104088'), 0);
     });
   });
+
+  group('AppUpdateService (GitHub Releases In-App Updater)', () {
+    test('AppVersion parses tags and compares semantic versions and build numbers accurately', () {
+      final v100b1 = AppVersion.tryParse('1.0.0+1')!;
+      final v100Tag = AppVersion.tryParse('v1.0.0')!;
+      final v100b2 = AppVersion.tryParse('v1.0.0+2')!;
+      final v101 = AppVersion.tryParse('release-1.0.1')!;
+      final v199 = AppVersion.tryParse('v1.9.9')!;
+      final v200 = AppVersion.tryParse('v2.0.0-beta.1')!;
+
+      expect(v100Tag.isNewerThan(v100b1), isFalse);
+      expect(v100b2.isNewerThan(v100b1), isTrue);
+      expect(v101.isNewerThan(v100b1), isTrue);
+      expect(v200.isNewerThan(v199), isTrue);
+      expect(AppVersion.tryParse('latest'), isNull);
+    });
+
+    test('isTrustedGitHubDownloadUri allows only HTTPS GitHub hosts', () {
+      expect(
+        AppUpdateService.isTrustedGitHubDownloadUri(
+          Uri.parse('https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.1/app.apk'),
+        ),
+        isTrue,
+      );
+      expect(
+        AppUpdateService.isTrustedGitHubDownloadUri(
+          Uri.parse('https://objects.githubusercontent.com/some/path/app.apk'),
+        ),
+        isTrue,
+      );
+      expect(
+        AppUpdateService.isTrustedGitHubDownloadUri(
+          Uri.parse('http://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.1/app.apk'),
+        ),
+        isFalse,
+      );
+      expect(
+        AppUpdateService.isTrustedGitHubDownloadUri(
+          Uri.parse('https://github.com.evil.example/app.apk'),
+        ),
+        isFalse,
+      );
+      expect(
+        AppUpdateService.isTrustedGitHubDownloadUri(
+          Uri.parse('https://evilgithub.com/app.apk'),
+        ),
+        isFalse,
+      );
+    });
+
+    test('selectBestApkAsset chooses best matching ABI, universal fallback, or null', () {
+      const arm64 = ReleaseAsset(
+        name: 'AUST IUMS (arm64-v8a).apk',
+        downloadUrl: 'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.1/arm64.apk',
+        sizeBytes: 22000000,
+      );
+      const arm32 = ReleaseAsset(
+        name: 'AUST IUMS (armeabi-v7a).apk',
+        downloadUrl: 'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.1/armv7.apk',
+        sizeBytes: 20000000,
+      );
+      const universal = ReleaseAsset(
+        name: 'AUST-IUMS.apk',
+        downloadUrl: 'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.1/universal.apk',
+        sizeBytes: 30000000,
+      );
+
+      expect(
+        AppUpdateService.selectBestApkAsset(
+          [arm32, arm64],
+          ['arm64-v8a', 'armeabi-v7a'],
+        )?.matchedAbi,
+        'arm64-v8a',
+      );
+      expect(
+        AppUpdateService.selectBestApkAsset(
+          [arm32],
+          ['arm64-v8a', 'armeabi-v7a'],
+        )?.matchedAbi,
+        'armeabi-v7a',
+      );
+      expect(
+        AppUpdateService.selectBestApkAsset(
+          [universal],
+          ['x86_64'],
+        )?.matchedAbi,
+        'universal',
+      );
+      expect(
+        AppUpdateService.selectBestApkAsset(
+          [arm64],
+          ['x86_64'],
+        ),
+        isNull,
+      );
+    });
+
+    test('parseLatestReleaseJson skips draft/prerelease and extracts asset digest and release notes checksum', () {
+      const current = AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1);
+      final shaA = 'a' * 64;
+      final shaB = 'b' * 64;
+
+      expect(
+        AppUpdateService.parseLatestReleaseJson(
+          <String, dynamic>{
+            'tag_name': 'v1.0.1',
+            'draft': true,
+            'assets': const <dynamic>[],
+          },
+          currentVersion: current,
+          supportedAbis: const ['arm64-v8a'],
+        ),
+        isNull,
+      );
+      expect(
+        AppUpdateService.parseLatestReleaseJson(
+          <String, dynamic>{
+            'tag_name': 'v1.0.1',
+            'prerelease': true,
+            'assets': const <dynamic>[],
+          },
+          currentVersion: current,
+          supportedAbis: const ['arm64-v8a'],
+        ),
+        isNull,
+      );
+
+      final parsedWithDigest = AppUpdateService.parseLatestReleaseJson(
+        <String, dynamic>{
+          'tag_name': 'v1.0.1',
+          'name': 'AUST IUMS v1.0.1',
+          'body': 'Fixed CGPA lock persistence.',
+          'html_url': 'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v1.0.1',
+          'assets': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'name': 'app-arm64-v8a-release.apk',
+              'browser_download_url':
+                  'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.1/app-arm64-v8a-release.apk',
+              'size': 22744211,
+              'digest': 'sha256:$shaA',
+            },
+          ],
+        },
+        currentVersion: current,
+        supportedAbis: const ['arm64-v8a'],
+      );
+      expect(parsedWithDigest, isNotNull);
+      expect(parsedWithDigest!.asset.sha256Hex, shaA);
+
+      final parsedWithNotesHash = AppUpdateService.parseLatestReleaseJson(
+        <String, dynamic>{
+          'tag_name': 'v1.0.2',
+          'body': 'Checksums:\n$shaB  app-armeabi-v7a-release.apk',
+          'assets': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'name': 'app-armeabi-v7a-release.apk',
+              'browser_download_url':
+                  'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.2/app-armeabi-v7a-release.apk',
+              'size': 20000000,
+            },
+          ],
+        },
+        currentVersion: current,
+        supportedAbis: const ['armeabi-v7a'],
+      );
+      expect(parsedWithNotesHash, isNotNull);
+      expect(parsedWithNotesHash!.asset.sha256Hex, shaB);
+    });
+
+    test('streams, verifies SHA-256 & ZIP header, caches APK, and rejects tampering/HTML/untrusted redirects', () async {
+      final tempDir = await Directory.systemTemp.createTemp('aust_iums_update_test_');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final validApkBytes = <int>[0x50, 0x4B, 0x03, 0x04, ...List<int>.filled(60, 0x41)];
+      final validSha = sha256.convert(validApkBytes).toString();
+      final htmlBytes = utf8.encode('<html>captive portal login</html>');
+
+      var validHits = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      server.listen((req) async {
+        switch (req.uri.path) {
+          case '/valid.apk':
+            validHits++;
+            req.response.statusCode = 200;
+            req.response.headers.contentLength = validApkBytes.length;
+            req.response.add(validApkBytes);
+          case '/html.apk':
+            req.response.statusCode = 200;
+            req.response.headers.contentLength = htmlBytes.length;
+            req.response.add(htmlBytes);
+          case '/evil-redirect.apk':
+            req.response.statusCode = 302;
+            req.response.headers.set('location', 'https://evil.example/malware.apk');
+          default:
+            req.response.statusCode = 404;
+        }
+        await req.response.close();
+      });
+
+      final baseUrl = 'http://127.0.0.1:${server.port}';
+      final platform = _FakeUpdatePlatform(updatesDir: tempDir.path);
+      final service = AppUpdateService(
+        platform: platform,
+        minApkBytes: 16,
+        allowLoopbackForTest: true,
+      );
+
+      AppUpdateInfo makeUpdate(String url, {String? digest, int? size}) => AppUpdateInfo(
+            tagName: 'v1.0.1',
+            version: const AppVersion(major: 1, minor: 0, patch: 1),
+            currentVersion: const AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+            title: 'AUST IUMS v1.0.1',
+            releaseNotes: 'Fix',
+            releasePageUrl: AppUpdateService.defaultReleasePageUrl,
+            asset: ReleaseAsset(
+              name: 'app-arm64-v8a-release.apk',
+              downloadUrl: url,
+              sizeBytes: size ?? validApkBytes.length,
+              sha256Hex: digest,
+              matchedAbi: 'arm64-v8a',
+            ),
+          );
+
+      // Valid download succeeds and reports progress
+      final progressUpdates = <int>[];
+      final path1 = await service.downloadAndVerifyUpdate(
+        makeUpdate('$baseUrl/valid.apk', digest: validSha),
+        onProgress: (received, _) => progressUpdates.add(received),
+      );
+      expect(File(path1).existsSync(), isTrue);
+      expect(progressUpdates.last, validApkBytes.length);
+      expect(validHits, 1);
+
+      // Second call reuses verified cached APK without hitting network
+      final path2 = await service.downloadAndVerifyUpdate(
+        makeUpdate('$baseUrl/valid.apk', digest: validSha),
+      );
+      expect(path2, path1);
+      expect(validHits, 1);
+
+      // SHA-256 mismatch deletes file and throws
+      await File(path1).delete();
+      await expectLater(
+        service.downloadAndVerifyUpdate(
+          makeUpdate('$baseUrl/valid.apk', digest: '0' * 64),
+        ),
+        throwsA(isA<AppUpdateException>()),
+      );
+      expect(File('$path1.part').existsSync(), isFalse);
+      expect(File(path1).existsSync(), isFalse);
+
+      // HTML captive portal rejected immediately
+      await expectLater(
+        service.downloadAndVerifyUpdate(
+          makeUpdate('$baseUrl/html.apk', size: htmlBytes.length),
+        ),
+        throwsA(isA<AppUpdateException>()),
+      );
+      expect(File('$path1.part').existsSync(), isFalse);
+
+      // Redirect to untrusted host blocked
+      await expectLater(
+        service.downloadAndVerifyUpdate(
+          makeUpdate('$baseUrl/evil-redirect.apk'),
+        ),
+        throwsA(isA<AppUpdateException>()),
+      );
+    });
+
+    test('checkForUpdate enforces 6h cooldown, 24h snooze, force override, and HTTP 404 upToDate', () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final prefs = AppPreferences(sp);
+      var statusCode = 200;
+      var apiHits = 0;
+
+      final dio = Dio()
+        ..httpClientAdapter = _StubDioAdapter((options) async {
+          apiHits++;
+          if (statusCode == 404) {
+            return ResponseBody.fromString('{"message":"Not Found"}', 404, headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            });
+          }
+          final body = jsonEncode(<String, dynamic>{
+            'tag_name': 'v1.1.0',
+            'name': 'AUST IUMS v1.1.0',
+            'body': 'In-app updater added.',
+            'assets': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'name': 'AUST IUMS (arm64-v8a).apk',
+                'browser_download_url':
+                    'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.1.0/app-arm64-v8a.apk',
+                'size': 22000000,
+              },
+            ],
+          });
+          return ResponseBody.fromString(body, 200, headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          });
+        });
+
+      final service = AppUpdateService(
+        platform: _FakeUpdatePlatform(updatesDir: '/tmp'),
+        prefs: prefs,
+        dio: dio,
+      );
+
+      final t0 = DateTime(2026, 12, 22, 10, 0);
+      final first = await service.checkForUpdate(now: t0);
+      expect(first.status, AppUpdateCheckStatus.updateAvailable);
+      expect(first.isSnoozed, isFalse);
+      expect(apiHits, 1);
+
+      // Within 6h auto-check interval -> skipped
+      final throttled = await service.checkForUpdate(now: t0.add(const Duration(hours: 2)));
+      expect(throttled.status, AppUpdateCheckStatus.upToDate);
+      expect(apiHits, 1);
+
+      // Snooze tag and check after 7h -> updateAvailable but isSnoozed = true
+      await service.snoozeUpdate('v1.1.0', now: t0);
+      final snoozed = await service.checkForUpdate(now: t0.add(const Duration(hours: 7)));
+      expect(snoozed.status, AppUpdateCheckStatus.updateAvailable);
+      expect(snoozed.isSnoozed, isTrue);
+      expect(apiHits, 2);
+
+      // force: true ignores both cooldown and snooze
+      final forced = await service.checkForUpdate(
+        force: true,
+        now: t0.add(const Duration(hours: 7, minutes: 5)),
+      );
+      expect(forced.status, AppUpdateCheckStatus.updateAvailable);
+      expect(forced.isSnoozed, isFalse);
+      expect(apiHits, 3);
+
+      // After 24h snooze expires -> no longer snoozed
+      final unsnoozed = await service.checkForUpdate(now: t0.add(const Duration(hours: 25)));
+      expect(unsnoozed.status, AppUpdateCheckStatus.updateAvailable);
+      expect(unsnoozed.isSnoozed, isFalse);
+      expect(apiHits, 4);
+
+      // HTTP 404 (no published releases yet) returns upToDate cleanly
+      statusCode = 404;
+      final none = await service.checkForUpdate(force: true, now: t0.add(const Duration(hours: 26)));
+      expect(none.status, AppUpdateCheckStatus.upToDate);
+      expect(apiHits, 5);
+    });
+  });
+}
+
+class _FakeUpdatePlatform implements AppUpdatePlatform {
+  _FakeUpdatePlatform({required this.updatesDir});
+
+  final String updatesDir;
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<AppUpdateEnvironment> getEnvironment() async => AppUpdateEnvironment(
+        versionName: '1.0.0',
+        versionCode: 1,
+        supportedAbis: const ['arm64-v8a', 'armeabi-v7a'],
+        updatesDir: updatesDir,
+        canRequestPackageInstalls: true,
+        sdkInt: 34,
+      );
+
+  @override
+  Future<bool> canRequestPackageInstalls() async => true;
+
+  @override
+  Future<bool> openUnknownAppSourcesSettings() async => true;
+
+  @override
+  Future<ApkInstallResult> installApk(String filePath) async =>
+      const ApkInstallResult(status: ApkInstallStatus.launched);
+
+  @override
+  Future<void> cleanupOldApks() async {}
+}
+
+class _StubDioAdapter implements HttpClientAdapter {
+  _StubDioAdapter(this._handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) _handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) =>
+      _handler(options);
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _FailingSecureStorage extends FlutterSecureStorage {

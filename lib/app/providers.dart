@@ -12,6 +12,9 @@ import '../core/security/biometric_auth_service.dart';
 import '../core/storage/app_preferences.dart';
 import '../core/storage/cgpa_pin_store.dart';
 import '../core/storage/secure_credential_store.dart';
+import '../core/update/app_update_models.dart';
+import '../core/update/app_update_platform.dart';
+import '../core/update/app_update_service.dart';
 import '../features/exams/domain/exam_models.dart';
 import '../features/shared/data/demo_iums_repository.dart';
 import '../features/shared/data/iums_repository.dart';
@@ -77,6 +80,19 @@ final cgpaPinStoreProvider = Provider<CgpaPinStore>(
 final biometricAuthServiceProvider = Provider<BiometricAuthService>(
   (ref) => BiometricAuthService(),
 );
+
+final appUpdatePlatformProvider = Provider<AppUpdatePlatform>(
+  (ref) => const MethodChannelAppUpdatePlatform(),
+);
+
+final appUpdateServiceProvider = Provider<AppUpdateService>(
+  (ref) => AppUpdateService(
+    platform: ref.watch(appUpdatePlatformProvider),
+    prefs: ref.watch(appPreferencesProvider),
+  ),
+);
+
+final availableAppUpdateProvider = StateProvider<AppUpdateInfo?>((ref) => null);
 
 typedef WebViewSessionCleaner = Future<void> Function();
 

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/update/app_update_models.dart';
 import '../../../design/components/app_card.dart';
 import '../../../design/components/section_header.dart';
 import '../../../design/components/student_avatar.dart';
@@ -11,6 +12,7 @@ import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/tokens/app_tokens.dart';
 import '../../holidays/domain/holiday_models.dart';
+import '../../update/presentation/app_update_sheet.dart';
 
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
@@ -307,6 +309,8 @@ class MoreScreen extends ConsumerWidget {
                     onTap: () => context.push('/feedback'),
                   ),
                   const Divider(),
+                  const _CheckForUpdatesTile(),
+                  const Divider(),
                   ListTile(
                     leading: const Icon(Icons.info_outline_rounded),
                     title: const Text('About App'),
@@ -319,6 +323,112 @@ class MoreScreen extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CheckForUpdatesTile extends ConsumerStatefulWidget {
+  const _CheckForUpdatesTile();
+
+  @override
+  ConsumerState<_CheckForUpdatesTile> createState() =>
+      _CheckForUpdatesTileState();
+}
+
+class _CheckForUpdatesTileState extends ConsumerState<_CheckForUpdatesTile> {
+  bool _checking = false;
+
+  Future<void> _checkNow() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    final service = ref.read(appUpdateServiceProvider);
+    final result = await service.checkForUpdate(force: true);
+    if (!mounted) return;
+    setState(() => _checking = false);
+
+    final messenger = ScaffoldMessenger.of(context);
+    switch (result.status) {
+      case AppUpdateCheckStatus.updateAvailable:
+        final update = result.update;
+        if (update != null) {
+          ref.read(availableAppUpdateProvider.notifier).state = update;
+          await showAppUpdateSheet(
+            context: context,
+            service: service,
+            update: update,
+          );
+        }
+      case AppUpdateCheckStatus.upToDate:
+        ref.read(availableAppUpdateProvider.notifier).state = null;
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              "You're on the latest version (${result.currentVersion?.displayLabel ?? 'v1.0.0'}).",
+            ),
+          ),
+        );
+      case AppUpdateCheckStatus.unsupportedPlatform:
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('In-app updates are available on Android devices.'),
+          ),
+        );
+      case AppUpdateCheckStatus.error:
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              result.errorMessage ??
+                  'Could not check for updates. Please try again.',
+            ),
+          ),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final availableUpdate = ref.watch(availableAppUpdateProvider);
+    final semantic = context.semantic;
+    final primary = context.colors.primary;
+
+    return ListTile(
+      leading: Icon(
+        Icons.system_update_outlined,
+        color: primary,
+      ),
+      title: const Text('Check for Updates'),
+      trailing: _checking
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (availableUpdate != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: semantic.successContainer,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                    child: Text(
+                      'Update',
+                      style: context.textTheme.labelSmall?.copyWith(
+                        color: primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_right_rounded),
+              ],
+            ),
+      onTap: _checking ? null : _checkNow,
     );
   }
 }

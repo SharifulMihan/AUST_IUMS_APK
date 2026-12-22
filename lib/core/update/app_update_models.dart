@@ -1,0 +1,253 @@
+import 'package:flutter/foundation.dart';
+
+/// Semantic version parsed from a `pubspec.yaml` version string or GitHub tag
+/// (for example `1.0.0+1`, `v1.0.1`, `release-1.2.0+5`).
+@immutable
+class AppVersion implements Comparable<AppVersion> {
+  const AppVersion({
+    required this.major,
+    required this.minor,
+    required this.patch,
+    this.buildNumber,
+  });
+
+  final int major;
+  final int minor;
+  final int patch;
+  final int? buildNumber;
+
+  static final RegExp _versionPattern = RegExp(
+    r'^(\d+)\.(\d+)(?:\.(\d+))?(?:-[0-9A-Za-z.-]+)?(?:\+(\d+))?$',
+  );
+
+  static AppVersion? tryParse(String raw) {
+    var cleaned = raw.trim();
+    if (cleaned.isEmpty) return null;
+    cleaned = cleaned.replaceFirst(
+      RegExp(r'^(?:release[-_/]|v)', caseSensitive: false),
+      '',
+    );
+    final match = _versionPattern.firstMatch(cleaned);
+    if (match == null) return null;
+
+    final major = int.tryParse(match.group(1)!);
+    final minor = int.tryParse(match.group(2)!);
+    final patch = match.group(3) != null ? int.tryParse(match.group(3)!) : 0;
+    final buildNumber =
+        match.group(4) != null ? int.tryParse(match.group(4)!) : null;
+    if (major == null || minor == null || patch == null) return null;
+
+    return AppVersion(
+      major: major,
+      minor: minor,
+      patch: patch,
+      buildNumber: buildNumber,
+    );
+  }
+
+  String get displayLabel => 'v$major.$minor.$patch';
+
+  bool isNewerThan(AppVersion other) => compareTo(other) > 0;
+
+  @override
+  int compareTo(AppVersion other) {
+    if (major != other.major) return major.compareTo(other.major);
+    if (minor != other.minor) return minor.compareTo(other.minor);
+    if (patch != other.patch) return patch.compareTo(other.patch);
+    // Only compare build numbers when both sides specify one so a GitHub tag
+    // like `v1.0.0` is never falsely treated as newer than `1.0.0+1`.
+    if (buildNumber != null && other.buildNumber != null) {
+      return buildNumber!.compareTo(other.buildNumber!);
+    }
+    return 0;
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is AppVersion &&
+        other.major == major &&
+        other.minor == minor &&
+        other.patch == patch &&
+        other.buildNumber == buildNumber;
+  }
+
+  @override
+  int get hashCode => Object.hash(major, minor, patch, buildNumber);
+
+  @override
+  String toString() =>
+      buildNumber != null ? '$major.$minor.$patch+$buildNumber' : '$major.$minor.$patch';
+}
+
+/// Downloadable APK asset attached to a GitHub Release.
+@immutable
+class ReleaseAsset {
+  const ReleaseAsset({
+    required this.name,
+    required this.downloadUrl,
+    required this.sizeBytes,
+    this.sha256Hex,
+    this.matchedAbi,
+  });
+
+  final String name;
+  final String downloadUrl;
+  final int sizeBytes;
+  final String? sha256Hex;
+  final String? matchedAbi;
+
+  String get formattedSize {
+    if (sizeBytes <= 0) return 'Unknown size';
+    final mb = sizeBytes / (1024 * 1024);
+    if (mb >= 1.0) return '${mb.toStringAsFixed(1)} MB';
+    final kb = sizeBytes / 1024;
+    return '${kb.toStringAsFixed(0)} KB';
+  }
+}
+
+/// Verified metadata describing a newer GitHub Release available to install.
+@immutable
+class AppUpdateInfo {
+  const AppUpdateInfo({
+    required this.tagName,
+    required this.version,
+    required this.currentVersion,
+    required this.title,
+    required this.releaseNotes,
+    required this.releasePageUrl,
+    required this.asset,
+    this.publishedAt,
+  });
+
+  final String tagName;
+  final AppVersion version;
+  final AppVersion currentVersion;
+  final String title;
+  final String releaseNotes;
+  final DateTime? publishedAt;
+  final String releasePageUrl;
+  final ReleaseAsset asset;
+}
+
+/// Runtime details returned by the native Android updater channel.
+@immutable
+class AppUpdateEnvironment {
+  const AppUpdateEnvironment({
+    required this.versionName,
+    required this.versionCode,
+    required this.supportedAbis,
+    required this.updatesDir,
+    required this.canRequestPackageInstalls,
+    required this.sdkInt,
+  });
+
+  final String versionName;
+  final int versionCode;
+  final List<String> supportedAbis;
+  final String updatesDir;
+  final bool canRequestPackageInstalls;
+  final int sdkInt;
+
+  AppVersion get appVersion {
+    final parsed = AppVersion.tryParse(versionName);
+    if (parsed != null) {
+      return AppVersion(
+        major: parsed.major,
+        minor: parsed.minor,
+        patch: parsed.patch,
+        buildNumber: versionCode > 0 ? versionCode : parsed.buildNumber,
+      );
+    }
+    return AppVersion(
+      major: 1,
+      minor: 0,
+      patch: 0,
+      buildNumber: versionCode > 0 ? versionCode : null,
+    );
+  }
+}
+
+enum AppUpdateCheckStatus {
+  updateAvailable,
+  upToDate,
+  unsupportedPlatform,
+  error,
+}
+
+@immutable
+class AppUpdateCheckResult {
+  const AppUpdateCheckResult({
+    required this.status,
+    this.update,
+    this.currentVersion,
+    this.errorMessage,
+    this.isSnoozed = false,
+  });
+
+  const AppUpdateCheckResult.unsupportedPlatform()
+      : status = AppUpdateCheckStatus.unsupportedPlatform,
+        update = null,
+        currentVersion = null,
+        errorMessage = null,
+        isSnoozed = false;
+
+  const AppUpdateCheckResult.upToDate({this.currentVersion})
+      : status = AppUpdateCheckStatus.upToDate,
+        update = null,
+        errorMessage = null,
+        isSnoozed = false;
+
+  const AppUpdateCheckResult.updateAvailable({
+    required AppUpdateInfo this.update,
+    required AppVersion this.currentVersion,
+    this.isSnoozed = false,
+  })  : status = AppUpdateCheckStatus.updateAvailable,
+        errorMessage = null;
+
+  const AppUpdateCheckResult.error(String message, {this.currentVersion})
+      : status = AppUpdateCheckStatus.error,
+        update = null,
+        errorMessage = message,
+        isSnoozed = false;
+
+  final AppUpdateCheckStatus status;
+  final AppUpdateInfo? update;
+  final AppVersion? currentVersion;
+  final String? errorMessage;
+  final bool isSnoozed;
+}
+
+enum ApkInstallStatus {
+  launched,
+  permissionRequired,
+  signatureMismatch,
+  packageMismatch,
+  downgradeNotAllowed,
+  invalidApk,
+  installerUnavailable,
+  failed,
+}
+
+@immutable
+class ApkInstallResult {
+  const ApkInstallResult({
+    required this.status,
+    this.message,
+  });
+
+  final ApkInstallStatus status;
+  final String? message;
+
+  bool get isLaunched => status == ApkInstallStatus.launched;
+}
+
+/// Domain exception raised when downloading or verifying an update APK fails.
+class AppUpdateException implements Exception {
+  const AppUpdateException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
