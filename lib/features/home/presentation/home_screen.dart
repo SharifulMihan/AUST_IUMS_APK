@@ -20,6 +20,9 @@ import '../../exams/presentation/exam_countdown_card.dart';
 import '../../shared/domain/models/student_profile.dart';
 import 'cgpa_pin_dialog.dart';
 
+BuildContext? _activeHomeUnlockContext;
+int _activeHomeUnlockToken = 0;
+
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
@@ -47,28 +50,39 @@ class HomeScreen extends ConsumerWidget {
       context.go('/results');
       return;
     }
+    if (_activeHomeUnlockContext != null &&
+        _activeHomeUnlockContext!.mounted) {
+      return;
+    }
+    final token = ++_activeHomeUnlockToken;
+    _activeHomeUnlockContext = context;
+    try {
+      final resolvedId =
+          await resolveCgpaAccountId(ref, preferredId: studentId);
+      if (!context.mounted) return;
 
-    final resolvedId = (studentId.isNotEmpty && studentId != 'N/A')
-        ? studentId
-        : (ref.read(appPreferencesProvider)?.lastStudentId ?? 'default');
-
-    final store = ref.read(cgpaPinStoreProvider);
-    final biometrics = ref.read(biometricAuthServiceProvider);
-    final unlocked = await showCgpaPinModal(
-      context: context,
-      store: store,
-      biometrics: biometrics,
-      studentId: resolvedId,
-      onForgotPinReset: () async {
-        await store.clearPin(resolvedId);
-        await ref.read(appSessionProvider.notifier).signOut();
-        if (context.mounted) {
-          context.go('/login');
-        }
-      },
-    );
-    if (unlocked) {
-      ref.read(cgpaUnlockedProvider.notifier).state = true;
+      final store = ref.read(cgpaPinStoreProvider);
+      final biometrics = ref.read(biometricAuthServiceProvider);
+      final unlocked = await showCgpaPinModal(
+        context: context,
+        store: store,
+        biometrics: biometrics,
+        studentId: resolvedId,
+        onForgotPinReset: () async {
+          await store.clearPin(resolvedId);
+          await ref.read(appSessionProvider.notifier).signOut();
+          if (context.mounted) {
+            context.go('/login');
+          }
+        },
+      );
+      if (unlocked) {
+        ref.read(cgpaUnlockedProvider.notifier).state = true;
+      }
+    } finally {
+      if (_activeHomeUnlockToken == token) {
+        _activeHomeUnlockContext = null;
+      }
     }
   }
 

@@ -17,6 +17,8 @@ import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
 import 'package:aust_iums/features/shared/domain/models/result_models.dart';
 import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -803,4 +805,381 @@ void main() {
       expect(prefs.lastStudentId, isNull);
     });
   });
+
+  group('CgpaPinStore Low-End Android Persistence Regressions', () {
+    test(
+        'persists hashed PIN and biometric preference across restart when Keystore throws PlatformException',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+
+      final storeLaunch1 = CgpaPinStore(
+        storage: const _FailingSecureStorage(),
+        prefs: sp,
+      );
+      await storeLaunch1.savePin('20230104088', '4826');
+      await storeLaunch1.setBiometricEnabled('20230104088', true);
+
+      final rawInPrefs = sp.getString('cgpa_pin_v1_20230104088');
+      expect(rawInPrefs, isNotNull);
+      expect(rawInPrefs!.startsWith('v2:'), isTrue);
+      expect(rawInPrefs, isNot(contains('4826')));
+
+      // Simulate cold restart with fresh CgpaPinStore instance
+      final storeLaunch2 = CgpaPinStore(
+        storage: const _FailingSecureStorage(),
+        prefs: sp,
+      );
+      expect(await storeLaunch2.hasPin('20230104088'), isTrue);
+      expect(await storeLaunch2.verifyPin('20230104088', '4826'), isTrue);
+      expect(await storeLaunch2.isBiometricEnabled('20230104088'), isTrue);
+    });
+
+    test(
+        'persists PIN across restart when FlutterSecureStorage silently drops writes',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+
+      final storeLaunch1 = CgpaPinStore(
+        storage: const _NoOpWriteSecureStorage(),
+        prefs: sp,
+      );
+      await storeLaunch1.savePin('20230104088', '7391');
+
+      final storeLaunch2 = CgpaPinStore(
+        storage: const _NoOpWriteSecureStorage(),
+        prefs: sp,
+      );
+      expect(await storeLaunch2.hasPin('20230104088'), isTrue);
+      expect(await storeLaunch2.verifyPin('20230104088', '7391'), isTrue);
+    });
+
+    test(
+        'self-heals existing v1.0.0 hashed PIN from Keystore into SharedPreferences and does not mirror plaintext',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final backing = <String, String>{};
+      final secure = _InMemorySecureStorage(backing);
+
+      // Seed a v1.0.0 hashed record solely in secure storage
+      final seedStore = CgpaPinStore(
+        storage: secure,
+        prefsLoader: () async => throw Exception('prefs unavailable'),
+      );
+      await seedStore.savePin('20230104088', '2468');
+      expect(sp.getString('cgpa_pin_v1_20230104088'), isNull);
+      expect(backing['cgpa_pin_v1_20230104088']!.startsWith('v2:'), isTrue);
+
+      // First read with healthy prefs self-heals hashed record into prefs
+      final upgradedStore = CgpaPinStore(storage: secure, prefs: sp);
+      expect(await upgradedStore.hasPin('20230104088'), isTrue);
+      expect(
+        sp.getString('cgpa_pin_v1_20230104088'),
+        backing['cgpa_pin_v1_20230104088'],
+      );
+
+      // Even if Keystore later fails permanently, PIN survives in prefs
+      final afterKeystoreFailure = CgpaPinStore(
+        storage: const _FailingSecureStorage(),
+        prefs: sp,
+      );
+      expect(await afterKeystoreFailure.hasPin('20230104088'), isTrue);
+      expect(
+        await afterKeystoreFailure.verifyPin('20230104088', '2468'),
+        isTrue,
+      );
+
+      // Legacy plaintext PIN in Keystore must NOT be mirrored into prefs
+      final legacyStore = CgpaPinStore(storage: secure, prefs: sp);
+      await legacyStore.debugSeedLegacyPlaintextPin('legacy_id', '1357');
+      expect(await legacyStore.hasPin('legacy_id'), isTrue);
+      expect(sp.getString('cgpa_pin_v1_legacy_id'), isNull);
+
+      // Upon successful verify, it upgrades to v2: hash and persists in prefs
+      expect(await legacyStore.verifyPin('legacy_id', '1357'), isTrue);
+      final upgradedLegacy = sp.getString('cgpa_pin_v1_legacy_id');
+      expect(upgradedLegacy, isNotNull);
+      expect(upgradedLegacy!.startsWith('v2:'), isTrue);
+      expect(upgradedLegacy, isNot(contains('1357')));
+    });
+
+    test(
+        'clearPin clears biometric preference, tombstones failed Keystore delete, and allows saving a new PIN',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final backing = <String, String>{};
+      final secure = _InMemorySecureStorage(backing);
+
+      final store = CgpaPinStore(storage: secure, prefs: sp);
+      await store.savePin('20230104088', '1111');
+      await store.setBiometricEnabled('20230104088', true);
+
+      // Simulate Keystore delete failing while prefs remain writable
+      secure.failDelete = true;
+      await store.clearPin('20230104088');
+
+      // Stale Keystore record must NOT resurrect across restarts
+      final afterRestart = CgpaPinStore(storage: secure, prefs: sp);
+      expect(await afterRestart.hasPin('20230104088'), isFalse);
+      expect(await afterRestart.isBiometricEnabled('20230104088'), isFalse);
+
+      // Setting a new PIN overwrites the tombstone cleanly
+      await afterRestart.savePin('20230104088', '2222');
+      expect(await afterRestart.hasPin('20230104088'), isTrue);
+      expect(await afterRestart.verifyPin('20230104088', '2222'), isTrue);
+      expect(await afterRestart.verifyPin('20230104088', '1111'), isFalse);
+    });
+
+    test(
+        'throws CgpaPinPersistenceException when both storage layers fail without phantom RAM state',
+        () async {
+      final store = CgpaPinStore(
+        storage: const _FailingSecureStorage(),
+        prefsLoader: () async => throw Exception('storage unavailable'),
+      );
+
+      await expectLater(
+        store.savePin('20230104088', '1234'),
+        throwsA(isA<CgpaPinPersistenceException>()),
+      );
+      expect(await store.hasPin('20230104088'), isFalse);
+      expect(await store.verifyPin('20230104088', '1234'), isFalse);
+    });
+
+    test(
+        'migrates default and N/A fallback PIN and biometric preference to real studentId while preserving isolation',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+
+      final store = CgpaPinStore(
+        storage: const _FailingSecureStorage(),
+        prefs: sp,
+      );
+      await store.savePin('N/A', '5678');
+      await store.setBiometricEnabled('N/A', true);
+      expect(sp.getString('cgpa_pin_v1_default'), isNotNull);
+      expect(sp.getString('cgpa_pin_v1_n_a'), isNull);
+
+      // Next check with real student ID migrates and cleans up default keys
+      expect(await store.hasPin('20230104088'), isTrue);
+      expect(await store.verifyPin('20230104088', '5678'), isTrue);
+      expect(await store.isBiometricEnabled('20230104088'), isTrue);
+      expect(await store.hasPin('default'), isFalse);
+      expect(await store.isBiometricEnabled('default'), isFalse);
+      expect(sp.getString('cgpa_pin_v1_default'), anyOf(isNull, '__cleared__'));
+      expect(sp.getString('cgpa_bio_v1_default'), anyOf(isNull, '__cleared__'));
+
+      // Another student ID stays isolated with no PIN
+      expect(await store.hasPin('20230104099'), isFalse);
+      expect(await store.isBiometricEnabled('20230104099'), isFalse);
+    });
+
+    test(
+        'persists brute-force lockout across cold restart and clamps backward clock skew',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final t0 = DateTime(2026, 12, 22, 10, 0);
+
+      final storeLaunch1 = CgpaPinStore(
+        storage: const _FailingSecureStorage(),
+        prefs: sp,
+      );
+      await storeLaunch1.savePin('20230104088', '4826');
+      for (var i = 0; i < CgpaPinStore.maxAttemptsBeforeLockout; i++) {
+        expect(
+          await storeLaunch1.verifyPin('20230104088', '0000', now: t0),
+          isFalse,
+        );
+      }
+
+      // Cold restart preserves lockout state
+      final storeLaunch2 = CgpaPinStore(
+        storage: const _FailingSecureStorage(),
+        prefs: sp,
+      );
+      expect(
+        await storeLaunch2.verifyPin('20230104088', '4826', now: t0),
+        isFalse,
+      );
+      expect(
+        storeLaunch2.failedAttempts('20230104088'),
+        CgpaPinStore.maxAttemptsBeforeLockout,
+      );
+      expect(
+        storeLaunch2.remainingLockout('20230104088', now: t0),
+        greaterThan(Duration.zero),
+      );
+
+      // Backward clock jump clamps remaining lockout to <= 300 seconds
+      final skewedClock = t0.subtract(const Duration(days: 2));
+      expect(
+        storeLaunch2.remainingLockout('20230104088', now: skewedClock),
+        lessThanOrEqualTo(const Duration(seconds: 300)),
+      );
+
+      // Succeeds once cooldown expires
+      expect(
+        await storeLaunch2.verifyPin(
+          '20230104088',
+          '4826',
+          now: t0.add(const Duration(seconds: 31)),
+        ),
+        isTrue,
+      );
+      expect(storeLaunch2.failedAttempts('20230104088'), 0);
+    });
+  });
+}
+
+class _FailingSecureStorage extends FlutterSecureStorage {
+  const _FailingSecureStorage();
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw PlatformException(
+      code: 'keystore_error',
+      message: 'EncryptedSharedPreferences initialization failed',
+    );
+  }
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw PlatformException(
+      code: 'keystore_error',
+      message: 'KeyStoreException',
+    );
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw PlatformException(
+      code: 'keystore_error',
+      message: 'KeyStoreException',
+    );
+  }
+}
+
+class _NoOpWriteSecureStorage extends FlutterSecureStorage {
+  const _NoOpWriteSecureStorage();
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async =>
+      null;
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {}
+
+  @override
+  Future<void> delete({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {}
+}
+
+class _InMemorySecureStorage extends FlutterSecureStorage {
+  _InMemorySecureStorage(this._data);
+
+  final Map<String, String> _data;
+  bool failDelete = false;
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async =>
+      _data[key];
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (value == null) {
+      _data.remove(key);
+    } else {
+      _data[key] = value;
+    }
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    if (failDelete) {
+      throw PlatformException(
+        code: 'keystore_error',
+        message: 'Delete failed',
+      );
+    }
+    _data.remove(key);
+  }
 }

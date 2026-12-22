@@ -15,7 +15,15 @@
 
 # ── Flutter Secure Storage / Android Keystore / Tink ──────────────────────────
 -keep class com.it_nomads.fluttersecurestorage.** { *; }
+-keepclassmembers class com.it_nomads.fluttersecurestorage.** { *; }
+-keep class androidx.security.crypto.** { *; }
+-keepclassmembers class androidx.security.crypto.** { *; }
 -keep class com.google.crypto.tink.** { *; }
+-keepclassmembers class com.google.crypto.tink.** { *; }
+
+# ── Shared Preferences ────────────────────────────────────────────────────────
+-keep class io.flutter.plugins.sharedpreferences.** { *; }
+-keepclassmembers class io.flutter.plugins.sharedpreferences.** { *; }
 
 # ── AndroidX BiometricPrompt / Local Auth ─────────────────────────────────────
 -keep class androidx.biometric.** { *; }

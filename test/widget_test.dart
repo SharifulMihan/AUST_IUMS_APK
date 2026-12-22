@@ -12,6 +12,8 @@ import 'package:aust_iums/features/more/presentation/more_screen.dart';
 import 'package:aust_iums/features/profile/presentation/profile_screen.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
+import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -432,4 +434,261 @@ void main() {
     expect(find.text('3.74'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'PIN persists across full cold restart even when FlutterSecureStorage fails on low-end phones',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    SharedPreferences.setMockInitialValues(const <String, Object>{});
+    final sp = await SharedPreferences.getInstance();
+    final prefs = AppPreferences(sp);
+    final rawCatalog = File('assets/data/aust_routines.json').readAsStringSync();
+    final catalog = RoutineCatalog.fromJsonString(rawCatalog);
+
+    ProviderScope buildRestartableApp() {
+      return ProviderScope(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          skipSplashProvider.overrideWithValue(true),
+          routineCatalogProvider.overrideWith((_) async => catalog),
+          cgpaPinStoreProvider.overrideWithValue(
+            CgpaPinStore(
+              storage: const _FailingWidgetSecureStorage(),
+              prefs: sp,
+            ),
+          ),
+          biometricAuthServiceProvider.overrideWithValue(
+            BiometricAuthService(
+              overrideBiometricAvailable: false,
+              overrideAuthResult: false,
+            ),
+          ),
+          webViewSessionCleanerProvider.overrideWithValue(() async {}),
+          initialAccessTokenProvider.overrideWithValue('test_live_token'),
+          iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+        ],
+        child: const IumsApp(),
+      );
+    }
+
+    // Launch 1: set PIN 1234
+    await tester.pumpWidget(
+      KeyedSubtree(key: const ValueKey<int>(1), child: buildRestartableApp()),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Set 4-Digit CGPA PIN'), findsOneWidget);
+    await _tapPinDigits(tester, '1234');
+    await _tapPinDigits(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('3.74'), findsOneWidget);
+
+    // Simulate process kill / swipe-close
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+
+    // Launch 2: brand-new ProviderScope & CgpaPinStore reusing persisted prefs
+    await tester.pumpWidget(
+      KeyedSubtree(key: const ValueKey<int>(2), child: buildRestartableApp()),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('• • • •'), findsOneWidget);
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Unlock CGPA & Results'), findsOneWidget);
+    expect(find.text('Set 4-Digit CGPA PIN'), findsNothing);
+
+    await _tapPinDigits(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('3.74'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Slow profile load on Results unlock still saves PIN under real student ID',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    SharedPreferences.setMockInitialValues(const <String, Object>{});
+    final sp = await SharedPreferences.getInstance();
+    final prefs = AppPreferences(sp);
+    final rawCatalog = File('assets/data/aust_routines.json').readAsStringSync();
+    final catalog = RoutineCatalog.fromJsonString(rawCatalog);
+
+    const delayedRepo = _DelayedProfileDemoRepository(
+      Duration(milliseconds: 250),
+    );
+    final pinStore = CgpaPinStore(
+      storage: const _FailingWidgetSecureStorage(),
+      prefs: sp,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          skipSplashProvider.overrideWithValue(true),
+          routineCatalogProvider.overrideWith((_) async => catalog),
+          cgpaPinStoreProvider.overrideWithValue(pinStore),
+          biometricAuthServiceProvider.overrideWithValue(
+            BiometricAuthService(
+              overrideBiometricAvailable: false,
+              overrideAuthResult: false,
+            ),
+          ),
+          webViewSessionCleanerProvider.overrideWithValue(() async {}),
+          initialAccessTokenProvider.overrideWithValue('test_live_token'),
+          iumsRepositoryProvider.overrideWithValue(delayedRepo),
+        ],
+        child: const IumsApp(),
+      ),
+    );
+    await tester.pump();
+
+    // Go straight to Results before profileProvider completes
+    await tester.tap(find.text('Results'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Tap Unlock Results while profile is still loading
+    await tester.tap(find.text('Unlock Results'));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Set 4-Digit CGPA PIN'), findsOneWidget);
+    await _tapPinDigits(tester, '2580');
+    await _tapPinDigits(tester, '2580');
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Cumulative GPA'), findsOneWidget);
+
+    // Stored under real student ID (20230104088), NOT default
+    expect(sp.getString('cgpa_pin_v1_20230104088'), isNotNull);
+    expect(sp.getString('cgpa_pin_v1_default'), isNull);
+
+    // Re-lock and verify Home prompts unlock (not setup)
+    await tester.tap(find.byTooltip('Lock Results'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('Home'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Unlock CGPA & Results'), findsOneWidget);
+    expect(find.text('Set 4-Digit CGPA PIN'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Shows persistence error and stays locked when both storage layers fail during PIN setup',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final app = await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+      pinStore: CgpaPinStore(
+        storage: const _FailingWidgetSecureStorage(),
+        prefsLoader: () async => throw Exception('disk full'),
+      ),
+      biometricAvailable: false,
+    );
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Set 4-Digit CGPA PIN'), findsOneWidget);
+
+    await _tapPinDigits(tester, '1234');
+    await _tapPinDigits(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      find.text('Could not save CGPA PIN to device storage. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Set 4-Digit CGPA PIN'), findsOneWidget);
+    expect(find.text('3.74'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _FailingWidgetSecureStorage extends FlutterSecureStorage {
+  const _FailingWidgetSecureStorage();
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw PlatformException(
+      code: 'keystore_error',
+      message: 'EncryptedSharedPreferences initialization failed',
+    );
+  }
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw PlatformException(
+      code: 'keystore_error',
+      message: 'KeyStoreException',
+    );
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw PlatformException(
+      code: 'keystore_error',
+      message: 'KeyStoreException',
+    );
+  }
+}
+
+class _DelayedProfileDemoRepository extends DemoIumsRepository {
+  const _DelayedProfileDemoRepository(this.delay);
+
+  final Duration delay;
+
+  @override
+  Future<StudentProfile> fetchProfile() async {
+    await Future<void>.delayed(delay);
+    return super.fetchProfile();
+  }
 }

@@ -17,6 +17,17 @@ class AppPreferences {
 
   final SharedPreferences _prefs;
 
+  SharedPreferences get rawPreferences => _prefs;
+
+  static bool _isInvalidStudentId(String value) {
+    final lower = value.toLowerCase();
+    return value.isEmpty ||
+        lower == 'n/a' ||
+        lower == 'na' ||
+        lower == 'null' ||
+        lower == 'unknown';
+  }
+
   bool get isDemoMode => _prefs.getBool(_keyIsDemoMode) ?? false;
 
   Future<void> setIsDemoMode(bool value) async {
@@ -30,14 +41,14 @@ class AppPreferences {
   }
 
   String? get lastStudentId {
-    final val = _prefs.getString(_keyLastStudentId)?.trim();
-    if (val == null || val.isEmpty || val == 'N/A') return null;
+    final val = _prefs.getString(_keyLastStudentId)?.trim() ?? '';
+    if (_isInvalidStudentId(val)) return null;
     return val;
   }
 
   Future<void> setLastStudentId(String? studentId) async {
     final clean = studentId?.trim() ?? '';
-    if (clean.isEmpty || clean == 'N/A') {
+    if (_isInvalidStudentId(clean)) {
       await _prefs.remove(_keyLastStudentId);
       return;
     }

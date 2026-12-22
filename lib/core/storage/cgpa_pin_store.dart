@@ -4,44 +4,82 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-/// Stores each student's 4-digit CGPA privacy PIN (salted iterated SHA-256)
-/// and optional biometric preference securely in Android Keystore-backed
-/// encrypted local storage, with brute-force lockout protection.
+/// Thrown when a CGPA PIN cannot be persisted to durable device storage.
+class CgpaPinPersistenceException implements Exception {
+  const CgpaPinPersistenceException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Stores each student's 4-digit CGPA privacy PIN (salted iterated SHA-256),
+/// optional biometric preference, and brute-force lockout state durably across
+/// app restarts — including on low-end Android devices with unreliable
+/// Keystore / `EncryptedSharedPreferences`.
 ///
-/// - Never synced to any cloud service.
-/// - Keyed per student ID so multiple accounts never conflict.
-/// - Transparently upgrades legacy plaintext 4-digit PINs on next successful unlock.
-/// - Deleted automatically when the app is uninstalled (`allowBackup=false`).
+/// Storage design:
+/// - Writes durably to app-private [SharedPreferences] (synchronous
+///   `Editor.commit()` on Android) and mirrors to [FlutterSecureStorage].
+/// - Only salted, 10,000-round SHA-256 `v2:` hashes (never plaintext PINs) are
+///   ever mirrored to [SharedPreferences].
+/// - Read-back verifies persistence on save and throws
+///   [CgpaPinPersistenceException] instead of faking success in volatile RAM.
+/// - Reads self-heal existing v1.0.0 Keystore-only hashed records into
+///   [SharedPreferences] and transparently migrate legacy `'default'` records
+///   once a real student ID resolves.
+/// - Never synced to any cloud service (`allowBackup=false`,
+///   `fullBackupContent=false`, and `data_extraction_rules.xml`).
 class CgpaPinStore {
   CgpaPinStore({
     FlutterSecureStorage? storage,
+    this._prefs,
+    Future<SharedPreferences> Function()? prefsLoader,
     bool useMemoryFallbackForTest = false,
   })  : _storage = storage ??
             const FlutterSecureStorage(
               aOptions: AndroidOptions(encryptedSharedPreferences: true),
             ),
+        _prefsLoader = prefsLoader ?? SharedPreferences.getInstance,
         _useMemoryOnly = useMemoryFallbackForTest;
 
+  static const String defaultAccountKey = 'default';
   static const String _keyPrefix = 'cgpa_pin_v1_';
   static const String _bioKeyPrefix = 'cgpa_bio_v1_';
+  static const String _lockoutKeyPrefix = 'cgpa_lockout_v1_';
   static const String _hashPrefix = 'v2:';
+  static const String _clearedSentinel = '__cleared__';
   static const int _hashRounds = 10000;
   static const int maxAttemptsBeforeLockout = 5;
+  static const int _maxLockoutSeconds = 300;
+
+  static final RegExp _saltHexPattern = RegExp(r'^[0-9a-f]{32}$');
+  static final RegExp _digestHexPattern = RegExp(r'^[0-9a-f]{64}$');
 
   final FlutterSecureStorage _storage;
+  SharedPreferences? _prefs;
+  final Future<SharedPreferences> Function() _prefsLoader;
   final bool _useMemoryOnly;
   final Map<String, String> _memoryFallback = <String, String>{};
   final Map<String, int> _failedAttempts = <String, int>{};
   final Map<String, DateTime> _lockoutUntil = <String, DateTime>{};
+  final Set<String> _hydratedLockoutKeys = <String>{};
   final Random _secureRandom = Random.secure();
 
   static String _sanitize(String studentId) {
-    final safe = studentId
-        .trim()
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9_-]'), '_');
-    return safe.isEmpty ? 'default' : safe;
+    final lower = studentId.trim().toLowerCase();
+    if (lower.isEmpty ||
+        lower == 'n/a' ||
+        lower == 'na' ||
+        lower == 'null' ||
+        lower == 'unknown') {
+      return defaultAccountKey;
+    }
+    final safe = lower.replaceAll(RegExp(r'[^a-z0-9_-]'), '_');
+    return safe.isEmpty ? defaultAccountKey : safe;
   }
 
   static String _pinKeyFor(String studentId) =>
@@ -50,7 +88,21 @@ class CgpaPinStore {
   static String _bioKeyFor(String studentId) =>
       '$_bioKeyPrefix${_sanitize(studentId)}';
 
+  static String _lockoutKeyForSanitized(String sanitizedKey) =>
+      '$_lockoutKeyPrefix$sanitizedKey';
+
   static bool isValidPin(String pin) => RegExp(r'^\d{4}$').hasMatch(pin);
+
+  static bool _isValidHashedRecord(String value) {
+    if (!value.startsWith(_hashPrefix)) return false;
+    final parts = value.split(':');
+    return parts.length == 3 &&
+        _saltHexPattern.hasMatch(parts[1]) &&
+        _digestHexPattern.hasMatch(parts[2]);
+  }
+
+  static bool _isValidPinRecord(String value) =>
+      _isValidHashedRecord(value) || isValidPin(value);
 
   String _bytesToHex(List<int> bytes) {
     final sb = StringBuffer();
@@ -87,43 +139,215 @@ class CgpaPinStore {
     return diff == 0;
   }
 
-  Future<String?> _readRaw(String key) async {
-    if (_useMemoryOnly) return _memoryFallback[key];
+  Future<SharedPreferences?> _resolvePrefs() async {
+    if (_prefs != null) return _prefs;
+    if (_useMemoryOnly) return null;
     try {
-      return await _storage.read(key: key);
+      final loaded = await _prefsLoader();
+      _prefs = loaded;
+      return loaded;
     } catch (_) {
-      return _memoryFallback[key];
+      return null;
     }
   }
 
-  Future<void> _writeRaw(String key, String value) async {
-    _memoryFallback[key] = value;
-    if (_useMemoryOnly) return;
+  Future<String?> _readRaw(
+    String key, {
+    required bool mirrorToPrefsIfValidHashOnly,
+  }) async {
+    if (_useMemoryOnly) {
+      final value = _memoryFallback[key];
+      if (value == null || value == _clearedSentinel) return null;
+      return value;
+    }
+
+    final prefs = await _resolvePrefs();
+    if (prefs != null) {
+      try {
+        final value = prefs.getString(key);
+        if (value == _clearedSentinel) return null;
+        if (value != null && value.isNotEmpty) return value;
+      } catch (_) {}
+    }
+
+    String? secureValue;
+    try {
+      secureValue = await _storage.read(key: key);
+    } catch (_) {
+      secureValue = null;
+    }
+
+    if (secureValue != null && secureValue.isNotEmpty) {
+      final canMirror = prefs != null &&
+          (!mirrorToPrefsIfValidHashOnly || _isValidHashedRecord(secureValue));
+      if (canMirror) {
+        try {
+          await prefs.setString(key, secureValue);
+        } catch (_) {}
+      }
+      return secureValue;
+    }
+
+    return null;
+  }
+
+  Future<void> _writeRaw(
+    String key,
+    String value, {
+    bool writeToPrefs = true,
+    bool requireDurable = true,
+  }) async {
+    if (_useMemoryOnly) {
+      _memoryFallback[key] = value;
+      return;
+    }
+
+    var persisted = false;
+    if (writeToPrefs) {
+      final prefs = await _resolvePrefs();
+      if (prefs != null) {
+        try {
+          final ok = await prefs.setString(key, value);
+          if (ok && prefs.getString(key) == value) {
+            persisted = true;
+          }
+        } catch (_) {}
+      }
+    }
+
     try {
       await _storage.write(key: key, value: value);
-    } catch (_) {
-      // Keep memory fallback when running outside Android platform channels.
+      if (!persisted) {
+        if ((await _storage.read(key: key)) == value) {
+          persisted = true;
+        }
+      }
+    } catch (_) {}
+
+    if (requireDurable && !persisted) {
+      throw const CgpaPinPersistenceException(
+        'Could not save CGPA PIN to device storage. Please try again.',
+      );
     }
   }
 
   Future<void> _deleteRaw(String key) async {
-    _memoryFallback.remove(key);
-    if (_useMemoryOnly) return;
+    if (_useMemoryOnly) {
+      _memoryFallback.remove(key);
+      return;
+    }
+
+    var secureDeleted = false;
     try {
       await _storage.delete(key: key);
+      secureDeleted = true;
+    } catch (_) {}
+
+    final prefs = await _resolvePrefs();
+    if (prefs != null) {
+      try {
+        if (secureDeleted) {
+          await prefs.remove(key);
+        } else {
+          // Tombstone prevents a stale Keystore entry from resurrecting.
+          await prefs.setString(key, _clearedSentinel);
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<String?> _readPinRecordWithMigration(String studentId) async {
+    final sanitizedId = _sanitize(studentId);
+    final pinKey = _pinKeyFor(sanitizedId);
+    final stored = await _readRaw(pinKey, mirrorToPrefsIfValidHashOnly: true);
+    if (stored != null && _isValidPinRecord(stored)) {
+      return stored;
+    }
+
+    if (sanitizedId != defaultAccountKey) {
+      final defaultPinKey = _pinKeyFor(defaultAccountKey);
+      final fallbackStored = await _readRaw(
+        defaultPinKey,
+        mirrorToPrefsIfValidHashOnly: true,
+      );
+      if (fallbackStored != null && _isValidPinRecord(fallbackStored)) {
+        final isHashed = _isValidHashedRecord(fallbackStored);
+        await _writeRaw(
+          pinKey,
+          fallbackStored,
+          writeToPrefs: isHashed,
+          requireDurable: false,
+        );
+
+        final defaultBioKey = _bioKeyFor(defaultAccountKey);
+        final studentBioKey = _bioKeyFor(sanitizedId);
+        final defaultBio = await _readRaw(
+          defaultBioKey,
+          mirrorToPrefsIfValidHashOnly: false,
+        );
+        final studentBio = await _readRaw(
+          studentBioKey,
+          mirrorToPrefsIfValidHashOnly: false,
+        );
+        if (defaultBio == 'true' && studentBio == null) {
+          await _writeRaw(studentBioKey, 'true', requireDurable: false);
+        }
+
+        // Remove default fallback only after confirming the migrated record
+        // reads back under the real student ID so no PIN is ever lost.
+        final migratedReadBack =
+            await _readRaw(pinKey, mirrorToPrefsIfValidHashOnly: true);
+        if (migratedReadBack == fallbackStored) {
+          await _deleteRaw(defaultPinKey);
+          await _deleteRaw(defaultBioKey);
+        }
+        return fallbackStored;
+      }
+    }
+
+    return null;
+  }
+
+  void _hydrateLockoutFromPrefs(String sanitizedKey) {
+    if (_useMemoryOnly ||
+        _hydratedLockoutKeys.contains(sanitizedKey) ||
+        _prefs == null) {
+      return;
+    }
+    _hydratedLockoutKeys.add(sanitizedKey);
+    try {
+      final raw = _prefs!.getString(_lockoutKeyForSanitized(sanitizedKey));
+      if (raw == null || raw.isEmpty) return;
+      final parts = raw.split(':');
+      if (parts.length != 2) return;
+      final attempts = int.tryParse(parts[0]) ?? 0;
+      final untilMs = int.tryParse(parts[1]) ?? 0;
+      if (attempts > 0) {
+        _failedAttempts[sanitizedKey] = attempts;
+      }
+      if (untilMs > 0) {
+        _lockoutUntil[sanitizedKey] =
+            DateTime.fromMillisecondsSinceEpoch(untilMs);
+      }
     } catch (_) {}
   }
 
   @visibleForTesting
   Future<String?> debugReadRawPinRecord(String studentId) =>
-      _readRaw(_pinKeyFor(studentId));
+      _readRaw(_pinKeyFor(studentId), mirrorToPrefsIfValidHashOnly: true);
 
   @visibleForTesting
   Future<void> debugSeedLegacyPlaintextPin(String studentId, String pin) =>
-      _writeRaw(_pinKeyFor(studentId), pin);
+      _writeRaw(
+        _pinKeyFor(studentId),
+        pin,
+        writeToPrefs: false,
+        requireDurable: false,
+      );
 
   Duration remainingLockout(String studentId, {DateTime? now}) {
     final key = _sanitize(studentId);
+    _hydrateLockoutFromPrefs(key);
     final until = _lockoutUntil[key];
     if (until == null) return Duration.zero;
     final current = now ?? DateTime.now();
@@ -132,33 +356,62 @@ class CgpaPinStore {
       _lockoutUntil.remove(key);
       return Duration.zero;
     }
+    const maxLockout = Duration(seconds: _maxLockoutSeconds);
+    if (diff > maxLockout) {
+      _lockoutUntil[key] = current.add(maxLockout);
+      return maxLockout;
+    }
     return diff;
   }
 
-  int failedAttempts(String studentId) =>
-      _failedAttempts[_sanitize(studentId)] ?? 0;
-
-  void _resetAttempts(String studentId) {
+  int failedAttempts(String studentId) {
     final key = _sanitize(studentId);
-    _failedAttempts.remove(key);
-    _lockoutUntil.remove(key);
+    _hydrateLockoutFromPrefs(key);
+    return _failedAttempts[key] ?? 0;
   }
 
-  void _recordFailure(String studentId, DateTime now) {
+  Future<void> _resetAttempts(String studentId) async {
     final key = _sanitize(studentId);
+    _hydratedLockoutKeys.add(key);
+    _failedAttempts.remove(key);
+    _lockoutUntil.remove(key);
+    if (_useMemoryOnly) return;
+    final prefs = await _resolvePrefs();
+    if (prefs != null) {
+      try {
+        await prefs.remove(_lockoutKeyForSanitized(key));
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _recordFailure(String studentId, DateTime now) async {
+    final key = _sanitize(studentId);
+    _hydrateLockoutFromPrefs(key);
     final next = (_failedAttempts[key] ?? 0) + 1;
     _failedAttempts[key] = next;
+    DateTime? until;
     if (next >= maxAttemptsBeforeLockout) {
       final over = (next - maxAttemptsBeforeLockout).clamp(0, 4);
-      final seconds = min(300, 30 * (1 << over));
-      _lockoutUntil[key] = now.add(Duration(seconds: seconds));
+      final seconds = min(_maxLockoutSeconds, 30 * (1 << over));
+      until = now.add(Duration(seconds: seconds));
+      _lockoutUntil[key] = until;
+    } else {
+      until = _lockoutUntil[key];
+    }
+    if (_useMemoryOnly) return;
+    final prefs = await _resolvePrefs();
+    if (prefs != null) {
+      try {
+        final untilMs = until?.millisecondsSinceEpoch ?? 0;
+        await prefs.setString(_lockoutKeyForSanitized(key), '$next:$untilMs');
+      } catch (_) {}
     }
   }
 
   Future<bool> hasPin(String studentId) async {
-    final stored = await _readRaw(_pinKeyFor(studentId));
-    if (stored == null) return false;
-    return stored.startsWith(_hashPrefix) || isValidPin(stored);
+    await _resolvePrefs();
+    final stored = await _readPinRecordWithMigration(studentId);
+    return stored != null && _isValidPinRecord(stored);
   }
 
   Future<void> savePin(String studentId, String pin) async {
@@ -166,7 +419,7 @@ class CgpaPinStore {
       throw ArgumentError('CGPA PIN must be exactly 4 digits.');
     }
     await _writeRaw(_pinKeyFor(studentId), _hashPin(pin));
-    _resetAttempts(studentId);
+    await _resetAttempts(studentId);
   }
 
   Future<bool> verifyPin(
@@ -175,48 +428,60 @@ class CgpaPinStore {
     DateTime? now,
   }) async {
     if (!isValidPin(pin)) return false;
+    await _resolvePrefs();
     final current = now ?? DateTime.now();
     if (remainingLockout(studentId, now: current) > Duration.zero) {
       return false;
     }
 
-    final stored = await _readRaw(_pinKeyFor(studentId));
+    final stored = await _readPinRecordWithMigration(studentId);
     if (stored == null) return false;
 
     var matched = false;
-    if (stored.startsWith(_hashPrefix)) {
+    if (_isValidHashedRecord(stored)) {
       final parts = stored.split(':');
-      if (parts.length == 3) {
-        final computed = _computeHash(parts[1], pin);
-        matched = _constantTimeEquals(computed, parts[2]);
-      }
+      final computed = _computeHash(parts[1], pin);
+      matched = _constantTimeEquals(computed, parts[2]);
     } else if (isValidPin(stored)) {
       matched = _constantTimeEquals(stored, pin);
       if (matched) {
         // Migrate legacy plaintext PIN transparently on successful unlock.
-        await _writeRaw(_pinKeyFor(studentId), _hashPin(pin));
+        await _writeRaw(
+          _pinKeyFor(studentId),
+          _hashPin(pin),
+          requireDurable: false,
+        );
       }
     }
 
     if (matched) {
-      _resetAttempts(studentId);
+      await _resetAttempts(studentId);
       return true;
     }
 
-    _recordFailure(studentId, current);
+    await _recordFailure(studentId, current);
     return false;
   }
 
   Future<void> clearPin(String studentId) async {
     await _deleteRaw(_pinKeyFor(studentId));
-    _resetAttempts(studentId);
+    await _deleteRaw(_bioKeyFor(studentId));
+    await _resetAttempts(studentId);
   }
 
   Future<bool> isBiometricEnabled(String studentId) async {
-    return (await _readRaw(_bioKeyFor(studentId))) == 'true';
+    return (await _readRaw(
+          _bioKeyFor(studentId),
+          mirrorToPrefsIfValidHashOnly: false,
+        )) ==
+        'true';
   }
 
   Future<void> setBiometricEnabled(String studentId, bool enabled) async {
-    await _writeRaw(_bioKeyFor(studentId), enabled ? 'true' : 'false');
+    await _writeRaw(
+      _bioKeyFor(studentId),
+      enabled ? 'true' : 'false',
+      requireDurable: false,
+    );
   }
 }

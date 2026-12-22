@@ -14,6 +14,9 @@ import '../../../design/tokens/app_tokens.dart';
 /// - On first-time setup on a fingerprint-capable phone, recommends Fingerprint
 ///   first with an instant option to set a 4-digit PIN instead.
 /// - On phones without biometrics, uses the 4-digit PIN setup / unlock keypad.
+BuildContext? _activeCgpaPinHostContext;
+int _activeCgpaPinToken = 0;
+
 Future<bool> showCgpaPinModal({
   required BuildContext context,
   required CgpaPinStore store,
@@ -21,36 +24,48 @@ Future<bool> showCgpaPinModal({
   required String studentId,
   Future<void> Function()? onForgotPinReset,
 }) async {
-  final hasBiometrics = await biometrics.hasEnrolledBiometrics();
-  final biometricPreferred = await store.isBiometricEnabled(studentId);
-  final hasExistingPin = await store.hasPin(studentId);
-
-  // Instant 1-touch native fingerprint unlock when already opted in
-  if (hasBiometrics && biometricPreferred) {
-    final authed = await biometrics.authenticate();
-    if (authed) return true;
+  if (_activeCgpaPinHostContext != null &&
+      _activeCgpaPinHostContext!.mounted) {
+    return false;
   }
+  final token = ++_activeCgpaPinToken;
+  _activeCgpaPinHostContext = context;
+  try {
+    final hasExistingPin = await store.hasPin(studentId);
+    final hasBiometrics = await biometrics.hasEnrolledBiometrics();
+    final biometricPreferred = await store.isBiometricEnabled(studentId);
 
-  if (!context.mounted) return false;
+    // Instant 1-touch native fingerprint unlock when already opted in
+    if (hasBiometrics && biometricPreferred) {
+      final authed = await biometrics.authenticate();
+      if (authed) return true;
+    }
 
-  final result = await showModalBottomSheet<bool>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-    ),
-    builder: (_) => _CgpaPinSheet(
-      store: store,
-      biometrics: biometrics,
-      studentId: studentId,
-      hasBiometrics: hasBiometrics,
-      hasExistingPin: hasExistingPin,
-      onForgotPinReset: onForgotPinReset,
-    ),
-  );
-  return result ?? false;
+    if (!context.mounted) return false;
+
+    final result = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => _CgpaPinSheet(
+        store: store,
+        biometrics: biometrics,
+        studentId: studentId,
+        hasBiometrics: hasBiometrics,
+        hasExistingPin: hasExistingPin,
+        onForgotPinReset: onForgotPinReset,
+      ),
+    );
+    return result ?? false;
+  } finally {
+    if (_activeCgpaPinToken == token) {
+      _activeCgpaPinHostContext = null;
+    }
+  }
 }
 
 class _CgpaPinSheet extends StatefulWidget {
@@ -113,7 +128,9 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     if (!mounted) return;
 
     if (ok) {
-      await widget.store.setBiometricEnabled(widget.studentId, true);
+      try {
+        await widget.store.setBiometricEnabled(widget.studentId, true);
+      } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } else {
@@ -218,10 +235,28 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
           await _triggerError('Incorrect 4-digit PIN. Try again.');
         }
       }
+    } on CgpaPinPersistenceException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        if (!widget.hasExistingPin) {
+          _firstSetupPin = null;
+        }
+        _busy = false;
+      });
+      await _triggerError(error.message);
     } catch (_) {
       if (!mounted) return;
-      setState(() => _busy = false);
-      await _triggerError('Could not verify PIN. Please try again.');
+      setState(() {
+        if (!widget.hasExistingPin) {
+          _firstSetupPin = null;
+        }
+        _busy = false;
+      });
+      await _triggerError(
+        !widget.hasExistingPin
+            ? 'Could not save PIN. Please try again.'
+            : 'Could not verify PIN. Please try again.',
+      );
     }
   }
 

@@ -69,7 +69,9 @@ final examNotificationServiceProvider = Provider<ExamNotificationService>(
 );
 
 final cgpaPinStoreProvider = Provider<CgpaPinStore>(
-  (ref) => CgpaPinStore(),
+  (ref) => CgpaPinStore(
+    prefs: ref.watch(appPreferencesProvider)?.rawPreferences,
+  ),
 );
 
 final biometricAuthServiceProvider = Provider<BiometricAuthService>(
@@ -209,11 +211,50 @@ final iumsRepositoryProvider = Provider<IumsRepository>((ref) {
 
 final profileProvider = FutureProvider<StudentProfile>((ref) async {
   final profile = await ref.watch(iumsRepositoryProvider).fetchProfile();
-  if (profile.id.isNotEmpty && profile.id != 'N/A') {
-    unawaited(ref.read(appPreferencesProvider)?.setLastStudentId(profile.id));
+  final cleanId = normalizeStudentAccountId(profile.id);
+  if (cleanId != null) {
+    try {
+      await ref.read(appPreferencesProvider)?.setLastStudentId(cleanId);
+    } catch (_) {}
   }
   return profile;
 });
+
+String? normalizeStudentAccountId(String? raw) {
+  final clean = raw?.trim() ?? '';
+  final lower = clean.toLowerCase();
+  if (clean.isEmpty ||
+      lower == 'n/a' ||
+      lower == 'na' ||
+      lower == 'null' ||
+      lower == 'unknown' ||
+      lower == CgpaPinStore.defaultAccountKey) {
+    return null;
+  }
+  return clean;
+}
+
+Future<String> resolveCgpaAccountId(
+  WidgetRef ref, {
+  String? preferredId,
+  Duration profileWaitTimeout = const Duration(seconds: 4),
+}) async {
+  final direct = normalizeStudentAccountId(preferredId) ??
+      normalizeStudentAccountId(ref.read(profileProvider).valueOrNull?.id) ??
+      normalizeStudentAccountId(ref.read(appSessionProvider).studentId) ??
+      normalizeStudentAccountId(ref.read(appPreferencesProvider)?.lastStudentId);
+  if (direct != null) return direct;
+
+  try {
+    final fetched = await ref
+        .read(profileProvider.future)
+        .timeout(profileWaitTimeout);
+    final fetchedId = normalizeStudentAccountId(fetched.id);
+    if (fetchedId != null) return fetchedId;
+  } catch (_) {}
+
+  return CgpaPinStore.defaultAccountKey;
+}
 
 final profilePhotoProvider = FutureProvider<Uint8List?>((ref) async {
   final profile = await ref.watch(profileProvider.future);
