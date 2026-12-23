@@ -153,7 +153,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                         const SizedBox(height: 16),
                         const Text(
-                          'AUST IUMS Admin',
+                          'IUMS Admin',
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 26,

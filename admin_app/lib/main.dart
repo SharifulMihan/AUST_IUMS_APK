@@ -98,7 +98,7 @@ class _AdminBootstrapAppState extends State<AdminBootstrapApp> {
     }
 
     return MaterialApp(
-      title: 'AUST IUMS Admin',
+      title: 'IUMS Admin',
       debugShowCheckedModeBanner: false,
       theme: AdminTheme.light,
       darkTheme: AdminTheme.dark,
@@ -244,7 +244,7 @@ class AustIumsAdminApp extends ConsumerWidget {
     }
 
     return MaterialApp(
-      title: 'AUST IUMS Admin',
+      title: 'IUMS Admin',
       debugShowCheckedModeBanner: false,
       theme: AdminTheme.light,
       darkTheme: AdminTheme.dark,

@@ -1,0 +1,63 @@
+name: Publish IUMS Admin APK Release
+
+on:
+  push:
+    tags:
+      - 'admin-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare release assets and notes
+        run: |
+          mkdir -p dist
+          cp "releases/IUMS Admin (arm64-v8a).apk" dist/IUMS-Admin-arm64-v8a-release.apk
+          cp "releases/IUMS Admin (armeabi-v7a).apk" dist/IUMS-Admin-armeabi-v7a-release.apk
+          cp "releases/IUMS Admin (x86_64).apk" dist/IUMS-Admin-x86_64-release.apk
+          VER="${GITHUB_REF_NAME#admin-}"
+          CHECKSUMS="$(cd dist && sha256sum IUMS-Admin-*-release.apk)"
+          {
+            echo 'Standalone Android admin console APK for AUST IUMS Companion (`edu.aust.unofficial.aust_iums.admin`), installed side-by-side with the student app.'
+            echo
+            echo '### Highlights'
+            echo '- **Student Overview:** Real-time anonymous device counts (logged in now, 24h / 7d active, signed out, legacy APKs, per-section breakdown, and app version distribution)'
+            echo '- **Quiz Control:** Browse, search, filter, create (with optional section FCM push notification), edit, withdraw/restore, and permanently delete quizzes across all sections'
+            echo '- **Reported Quizzes:** Moderation queue with reason breakdown, one-tap Clear Reports, Withdraw/Restore, and Delete'
+            echo
+            echo '### SHA-256 Checksums'
+            echo
+            echo '```'
+            printf '%s\n' "$CHECKSUMS"
+            echo '```'
+          } > dist/release_notes.md
+          echo "IUMS Admin ${VER}" > dist/release_title.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          TITLE="$(cat dist/release_title.txt)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file dist/release_notes.md --latest=false
+            gh release upload "$TAG" \
+              dist/IUMS-Admin-arm64-v8a-release.apk \
+              dist/IUMS-Admin-armeabi-v7a-release.apk \
+              dist/IUMS-Admin-x86_64-release.apk \
+              --clobber
+          else
+            gh release create "$TAG" \
+              dist/IUMS-Admin-arm64-v8a-release.apk \
+              dist/IUMS-Admin-armeabi-v7a-release.apk \
+              dist/IUMS-Admin-x86_64-release.apk \
+              --title "$TITLE" \
+              --notes-file dist/release_notes.md \
+              --latest=false
+          fi

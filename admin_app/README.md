@@ -1,4 +1,4 @@
-# AUST IUMS Admin (`admin_app`)
+# IUMS Admin (`admin_app`)
 
 Standalone Flutter Admin APK (`edu.aust.unofficial.aust_iums.admin`) that installs side-by-side with the student app (`edu.aust.unofficial.aust_iums`).
 
@@ -16,14 +16,19 @@ Standalone Flutter Admin APK (`edu.aust.unofficial.aust_iums.admin`) that instal
    - Document ID: `<your admin User UID>`
    - Field: `active` (boolean) = `true`
 
-## Build Release APK
+## Build Release APKs
 ```bash
 cd admin_app
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --release
+flutter build apk --release --split-per-abi
 ```
-Output APK: `admin_app/build/app/outputs/flutter-apk/app-release.apk`
+Output APKs:
+- `admin_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`
+- `admin_app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk`
+- `admin_app/build/app/outputs/flutter-apk/app-x86_64-release.apk`
+
+Copy them into `releases/` as `IUMS Admin (arm64-v8a).apk`, `IUMS Admin (armeabi-v7a).apk`, and `IUMS Admin (x86_64).apk`, then push an `admin-v*` tag (e.g. `admin-v1.0.1`) to publish the GitHub Release via `.github/workflows/release-admin.yml` (`--latest=false`, so the student app's `/releases/latest` feed is unaffected).
 
 > **Release signing:** Copy `key.properties` into `admin_app/android/key.properties` if you want to sign with your release keystore; otherwise Gradle falls back to debug signing for local sideloading.
