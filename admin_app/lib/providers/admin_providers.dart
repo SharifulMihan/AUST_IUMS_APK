@@ -5,12 +5,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/admin_auth_repository.dart';
 import '../data/admin_firestore_repository.dart';
 import '../models/admin_models.dart';
+import '../update/admin_update_models.dart';
+import '../update/admin_update_platform.dart';
+import '../update/admin_update_prefs.dart';
+import '../update/admin_update_service.dart';
 
 enum QuizStatusFilter { upcoming, active, withdrawn, past, all }
 
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
 
 final selectedTabProvider = StateProvider<int>((ref) => 0);
+
+final adminUpdatePrefsProvider = Provider<AdminUpdatePrefs?>((ref) => null);
+
+final adminUpdatePlatformProvider = Provider<AdminUpdatePlatform>(
+  (ref) => const MethodChannelAdminUpdatePlatform(),
+);
+
+final adminUpdateServiceProvider = Provider<AdminUpdateService>((ref) {
+  return AdminUpdateService(
+    platform: ref.watch(adminUpdatePlatformProvider),
+    prefs: ref.watch(adminUpdatePrefsProvider),
+  );
+});
+
+final availableAdminUpdateProvider =
+    StateProvider<AppUpdateInfo?>((ref) => null);
 
 final adminAuthRepositoryProvider = Provider<AdminAuthRepository>(
   (ref) => AdminAuthRepository(),

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'firebase_options.dart';
 import 'providers/admin_providers.dart';
@@ -9,6 +12,9 @@ import 'screens/access_denied_screen.dart';
 import 'screens/admin_shell.dart';
 import 'screens/login_screen.dart';
 import 'theme/admin_theme.dart';
+import 'update/admin_update_models.dart';
+import 'update/admin_update_prefs.dart';
+import 'update/admin_update_sheet.dart';
 
 Future<void> _initializeFirebase() async {
   try {
@@ -28,6 +34,12 @@ Future<void> _initializeFirebase() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  AdminUpdatePrefs? updatePrefs;
+  try {
+    final sp = await SharedPreferences.getInstance();
+    updatePrefs = AdminUpdatePrefs(sp);
+  } catch (_) {}
+
   Object? initialError;
   try {
     await _initializeFirebase();
@@ -37,6 +49,10 @@ Future<void> main() async {
 
   runApp(
     ProviderScope(
+      overrides: [
+        if (updatePrefs != null)
+          adminUpdatePrefsProvider.overrideWithValue(updatePrefs),
+      ],
       child: AdminBootstrapApp(
         initialError: initialError,
         onRetry: _initializeFirebase,
@@ -234,7 +250,7 @@ class AustIumsAdminApp extends ConsumerWidget {
       final user = authAsync.valueOrNull!;
       final access = accessAsync.valueOrNull;
       if (access != null && access.isAuthorized) {
-        home = const AdminShell();
+        home = const _AdminUpdateAutoChecker(child: AdminShell());
       } else {
         home = AccessDeniedScreen(
           user: user,
@@ -252,6 +268,86 @@ class AustIumsAdminApp extends ConsumerWidget {
       home: home,
     );
   }
+}
+
+class _AdminUpdateAutoChecker extends ConsumerStatefulWidget {
+  const _AdminUpdateAutoChecker({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_AdminUpdateAutoChecker> createState() =>
+      _AdminUpdateAutoCheckerState();
+}
+
+class _AdminUpdateAutoCheckerState
+    extends ConsumerState<_AdminUpdateAutoChecker> with WidgetsBindingObserver {
+  bool _updateCheckInFlight = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_checkForUpdate(isColdStart: true));
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkForUpdate(isColdStart: false));
+    }
+  }
+
+  Future<void> _checkForUpdate({required bool isColdStart}) async {
+    if (_updateCheckInFlight) return;
+    final service = ref.read(adminUpdateServiceProvider);
+    if (!service.isSupportedPlatform) return;
+
+    _updateCheckInFlight = true;
+    try {
+      if (isColdStart) {
+        unawaited(service.cleanupOldApks());
+        final cached = await service.getCachedUpdate();
+        if (!mounted) return;
+        if (cached.status == AppUpdateCheckStatus.updateAvailable &&
+            cached.update != null) {
+          ref.read(availableAdminUpdateProvider.notifier).state = cached.update;
+        }
+      }
+
+      final result = await service.checkForUpdate(
+        bypassCooldown: isColdStart,
+      );
+      if (!mounted) return;
+      if (result.status == AppUpdateCheckStatus.updateAvailable &&
+          result.update != null) {
+        ref.read(availableAdminUpdateProvider.notifier).state = result.update;
+        if (!result.isSnoozed) {
+          await showAdminUpdateSheet(
+            context: context,
+            service: service,
+            update: result.update!,
+          );
+        }
+      } else if (result.status == AppUpdateCheckStatus.upToDate) {
+        ref.read(availableAdminUpdateProvider.notifier).state = null;
+      }
+    } finally {
+      _updateCheckInFlight = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _SplashScaffold extends StatelessWidget {

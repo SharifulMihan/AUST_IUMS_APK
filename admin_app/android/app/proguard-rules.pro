@@ -1,6 +1,10 @@
 # Keep entry activity
 -keep class edu.aust.unofficial.aust_iums.admin.MainActivity { *; }
 
+# Shared Preferences
+-keep class io.flutter.plugins.sharedpreferences.** { *; }
+-keepclassmembers class io.flutter.plugins.sharedpreferences.** { *; }
+
 # Keep Firebase & Play Services classes used via reflection
 -keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
 -keepattributes Signature, InnerClasses, EnclosingMethod

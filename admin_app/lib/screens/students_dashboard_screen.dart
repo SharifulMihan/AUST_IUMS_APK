@@ -138,7 +138,7 @@ class _StudentsDashboardScreenState
                     ),
                     _HeaderPill(
                       icon: Icons.history_rounded,
-                      label: '${stats.legacyCount} legacy APK',
+                      label: '${stats.legacyCount} legacy',
                     ),
                   ],
                 ),
@@ -200,7 +200,7 @@ class _StudentsDashboardScreenState
                 ),
               ),
               Text(
-                'Tap to filter quizzes',
+                'Tap for quizzes',
                 style: context.textTheme.bodySmall,
               ),
             ],
@@ -208,7 +208,7 @@ class _StudentsDashboardScreenState
           const SizedBox(height: 10),
           TextField(
             decoration: const InputDecoration(
-              hintText: 'Search section (e.g. CSE, 3-2, spring2026)...',
+              hintText: 'Search section (e.g. CSE, 2-1)',
               prefixIcon: Icon(Icons.search_rounded),
             ),
             onChanged: (v) => setState(() => _sectionQuery = v),
@@ -244,15 +244,19 @@ class _StudentsDashboardScreenState
                       ref.read(quizSectionFilterProvider.notifier).state = s.sectionKey;
                       ref.read(selectedTabProvider.notifier).state = 1;
                     },
-                    title: Text(fmt.label, style: ctx.textTheme.titleSmall),
+                    title: Text(
+                      fmt.label,
+                      style: ctx.textTheme.titleSmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     subtitle: Text(
-                      [
-                        if (fmt.term.isNotEmpty) fmt.term,
-                        '${s.total} total',
-                        '${s.active24h} active 24h',
-                        if (s.legacy > 0) '${s.legacy} legacy',
-                      ].join(' · '),
-                      style: ctx.textTheme.bodySmall,
+                      s.active24h > 0
+                          ? '${s.total} total · ${s.active24h} today'
+                          : '${s.total} total',
+                      style: AdminTheme.tabular(ctx.textTheme.bodySmall!),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     trailing: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),

@@ -2,27 +2,90 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/admin_providers.dart';
+import '../update/admin_update_models.dart';
+import '../update/admin_update_sheet.dart';
 import 'quizzes_screen.dart';
 import 'reports_screen.dart';
 import 'students_dashboard_screen.dart';
 
-class AdminShell extends ConsumerWidget {
+class AdminShell extends ConsumerStatefulWidget {
   const AdminShell({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AdminShell> createState() => _AdminShellState();
+}
+
+class _AdminShellState extends ConsumerState<AdminShell> {
+  bool _checkingUpdate = false;
+
+  Future<void> _manualCheckForUpdates() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final service = ref.read(adminUpdateServiceProvider);
+    try {
+      final result = await service.checkForUpdate(force: true);
+      if (!mounted) return;
+      switch (result.status) {
+        case AppUpdateCheckStatus.updateAvailable:
+          final update = result.update;
+          if (update != null) {
+            ref.read(availableAdminUpdateProvider.notifier).state = update;
+            await showAdminUpdateSheet(
+              context: context,
+              service: service,
+              update: update,
+            );
+          }
+        case AppUpdateCheckStatus.upToDate:
+          ref.read(availableAdminUpdateProvider.notifier).state = null;
+          final ver = result.currentVersion?.displayLabel;
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                ver != null
+                    ? 'IUMS Admin $ver is up to date.'
+                    : 'IUMS Admin is up to date.',
+              ),
+            ),
+          );
+        case AppUpdateCheckStatus.unsupportedPlatform:
+          messenger.showSnackBar(
+            const SnackBar(
+              content: Text('In-app updates are only supported on Android.'),
+            ),
+          );
+        case AppUpdateCheckStatus.error:
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                result.errorMessage ?? 'Could not check for updates.',
+              ),
+            ),
+          );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _checkingUpdate = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tab = ref.watch(selectedTabProvider);
     final reportedCount = ref.watch(activeReportedCountProvider);
     final themeMode = ref.watch(themeModeProvider);
     final user = ref.watch(authStateProvider).valueOrNull;
+    final availableUpdate = ref.watch(availableAdminUpdateProvider);
 
-    final pages = const <Widget>[
+    const pages = <Widget>[
       StudentsDashboardScreen(),
       QuizzesScreen(),
       ReportsScreen(),
     ];
 
-    final titles = const <String>[
+    const titles = <String>[
       'Student Overview',
       'Quiz Control',
       'Reported Quizzes',
@@ -32,6 +95,18 @@ class AdminShell extends ConsumerWidget {
       appBar: AppBar(
         title: Text(titles[tab]),
         actions: [
+          if (availableUpdate != null)
+            IconButton(
+              tooltip: 'Update available (${availableUpdate.version.displayLabel})',
+              icon: const Badge(
+                child: Icon(Icons.system_update_rounded),
+              ),
+              onPressed: () => showAdminUpdateSheet(
+                context: context,
+                service: ref.read(adminUpdateServiceProvider),
+                update: availableUpdate,
+              ),
+            ),
           IconButton(
             tooltip: 'Toggle theme',
             icon: Icon(
@@ -54,6 +129,8 @@ class AdminShell extends ConsumerWidget {
               } else if (value == 'refresh') {
                 ref.invalidate(usersStreamProvider);
                 ref.invalidate(quizzesStreamProvider);
+              } else if (value == 'check_update') {
+                await _manualCheckForUpdates();
               }
             },
             itemBuilder: (ctx) => [
@@ -74,6 +151,21 @@ class AdminShell extends ConsumerWidget {
                 ),
               ),
               const PopupMenuDivider(),
+              PopupMenuItem<String>(
+                value: 'check_update',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Badge(
+                    isLabelVisible: availableUpdate != null,
+                    child: const Icon(Icons.system_update_rounded, size: 20),
+                  ),
+                  title: const Text('Check for Updates'),
+                  subtitle: availableUpdate != null
+                      ? Text('${availableUpdate.version.displayLabel} available')
+                      : null,
+                ),
+              ),
               const PopupMenuItem<String>(
                 value: 'refresh',
                 child: ListTile(
