@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -23,6 +24,8 @@ import '../core/update/app_update_platform.dart';
 import '../core/update/app_update_service.dart';
 import '../features/exams/domain/exam_models.dart';
 import '../features/holidays/domain/holiday_models.dart';
+import '../features/quizzes/data/shared_quiz_repository.dart';
+import '../features/quizzes/domain/shared_quiz.dart';
 import '../features/shared/data/cached_iums_repository.dart';
 import '../features/shared/data/demo_iums_repository.dart';
 import '../features/shared/data/iums_repository.dart';
@@ -771,3 +774,193 @@ final scheduledQuizzesProvider =
     NotifierProvider<ScheduledQuizzesNotifier, List<ScheduledQuiz>>(
   ScheduledQuizzesNotifier.new,
 );
+
+/// Local per-student shared-quiz state (pinned copies, locally hidden IDs,
+/// and quizzes created by this student).
+@immutable
+class LocalQuizPersonalState {
+  const LocalQuizPersonalState({
+    this.hiddenRemoteIds = const <String>{},
+    this.pinnedSnapshots = const <ScheduledQuiz>[],
+    this.myCreatedRemoteIds = const <String>{},
+  });
+
+  final Set<String> hiddenRemoteIds;
+  final List<ScheduledQuiz> pinnedSnapshots;
+  final Set<String> myCreatedRemoteIds;
+
+  LocalQuizPersonalState copyWith({
+    Set<String>? hiddenRemoteIds,
+    List<ScheduledQuiz>? pinnedSnapshots,
+    Set<String>? myCreatedRemoteIds,
+  }) {
+    return LocalQuizPersonalState(
+      hiddenRemoteIds: hiddenRemoteIds ?? this.hiddenRemoteIds,
+      pinnedSnapshots: pinnedSnapshots ?? this.pinnedSnapshots,
+      myCreatedRemoteIds: myCreatedRemoteIds ?? this.myCreatedRemoteIds,
+    );
+  }
+}
+
+class LocalQuizPersonalNotifier extends Notifier<LocalQuizPersonalState> {
+  String _accountKey = 'guest';
+
+  @override
+  LocalQuizPersonalState build() {
+    final prefs = ref.watch(appPreferencesProvider);
+    final session = ref.watch(appSessionProvider);
+    final profile = ref.watch(profileProvider).valueOrNull;
+
+    final profileId = (profile?.id != null &&
+            profile!.id.isNotEmpty &&
+            profile.id != 'N/A')
+        ? profile.id
+        : null;
+    final savedId = (session.studentId != null &&
+            session.studentId!.isNotEmpty &&
+            session.studentId != 'N/A')
+        ? session.studentId
+        : prefs?.lastStudentId;
+    _accountKey = profileId ?? savedId ?? 'guest';
+
+    if (prefs == null) return const LocalQuizPersonalState();
+    return LocalQuizPersonalState(
+      hiddenRemoteIds: prefs.hiddenQuizIdsFor(_accountKey),
+      pinnedSnapshots: ScheduledQuiz.decodeList(
+        prefs.getPinnedQuizzesJson(_accountKey),
+      ),
+      myCreatedRemoteIds: prefs.myCreatedQuizIdsFor(_accountKey),
+    );
+  }
+
+  Future<void> pinQuiz(ScheduledQuiz quiz) async {
+    final remoteId = quiz.remoteId ?? '';
+    if (remoteId.isEmpty) return;
+    final nextPinned = <ScheduledQuiz>[
+      ...state.pinnedSnapshots.where((p) => p.remoteId != remoteId),
+      quiz.copyWith(source: QuizSource.pinned, isPinned: true),
+    ];
+    final nextHidden = Set<String>.from(state.hiddenRemoteIds)..remove(remoteId);
+    state = state.copyWith(
+      pinnedSnapshots: nextPinned,
+      hiddenRemoteIds: nextHidden,
+    );
+    final prefs = ref.read(appPreferencesProvider);
+    await prefs?.savePinnedQuizzesJson(
+      _accountKey,
+      ScheduledQuiz.encodeList(nextPinned),
+    );
+    await prefs?.saveHiddenQuizIdsFor(_accountKey, nextHidden);
+  }
+
+  Future<void> unpinQuiz(String remoteId) async {
+    final nextPinned = state.pinnedSnapshots
+        .where((p) => p.remoteId != remoteId)
+        .toList(growable: false);
+    state = state.copyWith(pinnedSnapshots: nextPinned);
+    await ref.read(appPreferencesProvider)?.savePinnedQuizzesJson(
+          _accountKey,
+          ScheduledQuiz.encodeList(nextPinned),
+        );
+  }
+
+  Future<void> hideQuiz(String remoteId) async {
+    if (remoteId.isEmpty) return;
+    final nextHidden = <String>{...state.hiddenRemoteIds, remoteId};
+    final nextPinned = state.pinnedSnapshots
+        .where((p) => p.remoteId != remoteId)
+        .toList(growable: false);
+    state = state.copyWith(
+      hiddenRemoteIds: nextHidden,
+      pinnedSnapshots: nextPinned,
+    );
+    final prefs = ref.read(appPreferencesProvider);
+    await prefs?.saveHiddenQuizIdsFor(_accountKey, nextHidden);
+    await prefs?.savePinnedQuizzesJson(
+      _accountKey,
+      ScheduledQuiz.encodeList(nextPinned),
+    );
+  }
+
+  Future<void> unhideQuiz(String remoteId) async {
+    final nextHidden = Set<String>.from(state.hiddenRemoteIds)..remove(remoteId);
+    state = state.copyWith(hiddenRemoteIds: nextHidden);
+    await ref
+        .read(appPreferencesProvider)
+        ?.saveHiddenQuizIdsFor(_accountKey, nextHidden);
+  }
+
+  Future<void> recordCreatedQuiz(String remoteId) async {
+    if (remoteId.isEmpty) return;
+    final next = <String>{...state.myCreatedRemoteIds, remoteId};
+    state = state.copyWith(myCreatedRemoteIds: next);
+    await ref
+        .read(appPreferencesProvider)
+        ?.saveMyCreatedQuizIdsFor(_accountKey, next);
+  }
+}
+
+final localQuizPersonalProvider =
+    NotifierProvider<LocalQuizPersonalNotifier, LocalQuizPersonalState>(
+  LocalQuizPersonalNotifier.new,
+);
+
+/// Nullable [SharedQuizRepository] — returns `null` in demo/unit-test mode or
+/// when Firebase has not been initialized.
+final sharedQuizRepositoryProvider = Provider<SharedQuizRepository?>((ref) {
+  final session = ref.watch(appSessionProvider);
+  final repo = ref.watch(iumsRepositoryProvider);
+  if (!session.isAuthenticated || session.isDemo || repo.isDemo) return null;
+  try {
+    if (Firebase.apps.isEmpty) return null;
+    return SharedQuizRepository();
+  } catch (_) {
+    return null;
+  }
+});
+
+final sectionSharedQuizzesProvider = StreamProvider<List<SharedQuizDoc>>((ref) {
+  final repo = ref.watch(sharedQuizRepositoryProvider);
+  final sectionKey = ref.watch(sectionKeyProvider);
+  if (repo == null || sectionKey == null || sectionKey.isEmpty) {
+    return Stream<List<SharedQuizDoc>>.value(const <SharedQuizDoc>[]);
+  }
+  return repo.watchSectionQuizzes(sectionKey);
+});
+
+/// Combined Home & Exams quiz list merging private local quizzes, shared
+/// Firestore section quizzes (minus hidden / auto-hidden), and locally pinned
+/// copies whose remote doc was withdrawn. Also keeps local countdown alarms in
+/// sync for the merged visible list.
+final homeQuizzesProvider = Provider<List<ScheduledQuiz>>((ref) {
+  final privateQuizzes = ref.watch(scheduledQuizzesProvider);
+  final personal = ref.watch(localQuizPersonalProvider);
+  final remoteDocs =
+      ref.watch(sectionSharedQuizzesProvider).valueOrNull ??
+          const <SharedQuizDoc>[];
+  final sharedRepo = ref.watch(sharedQuizRepositoryProvider);
+  final currentUid = sharedRepo?.currentUid;
+
+  final merged = QuizListMerger.merge(
+    privateQuizzes: privateQuizzes,
+    remoteQuizzes: remoteDocs,
+    pinnedSnapshots: personal.pinnedSnapshots,
+    hiddenRemoteIds: personal.hiddenRemoteIds,
+    currentUid: currentUid,
+  );
+
+  // Keep local countdown alarms synced with the merged visible list (including
+  // classmates' shared quizzes, and cancelling alarms for withdrawn/hidden ones).
+  final session = ref.read(appSessionProvider);
+  if (session.isAuthenticated && !session.isDemo) {
+    final majorExams = ref.read(academicCalendarProvider).valueOrNull?.majorExams;
+    unawaited(
+      ref.read(examNotificationServiceProvider).syncReminders(
+            quizzes: merged,
+            majorExams: majorExams,
+          ),
+    );
+  }
+
+  return merged;
+});

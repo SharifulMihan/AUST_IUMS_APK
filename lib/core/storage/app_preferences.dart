@@ -73,6 +73,9 @@ class AppPreferences {
   static const String _keySeenNoticeIds = 'seen_notice_ids_v1';
   static const String _seenNoticeKeyPrefix = 'seen_notice_ids_v2_';
   static const String _quizKeyPrefix = 'quiz_schedules_v1_';
+  static const String _hiddenQuizKeyPrefix = 'hidden_quiz_ids_v1_';
+  static const String _pinnedQuizKeyPrefix = 'pinned_quizzes_v1_';
+  static const String _createdQuizKeyPrefix = 'created_quiz_ids_v1_';
   static const String _keyLastUpdateCheckMs = 'last_update_check_ms_v1';
   static const String _keySnoozedUpdateTag = 'snoozed_update_tag_v1';
   static const String _keySnoozedUpdateAtMs = 'snoozed_update_at_ms_v1';
@@ -218,6 +221,57 @@ class AppPreferences {
 
   Future<void> saveScheduledQuizzesJson(String studentId, String json) async {
     await _prefs.setString(_quizKeyForAccount(studentId), json);
+  }
+
+  static String _scopedQuizKey(String prefix, String studentId) {
+    final safe = _sanitizeAccount(studentId);
+    return '$prefix${safe.isEmpty ? 'guest' : safe}';
+  }
+
+  Set<String> hiddenQuizIdsFor(String studentId) {
+    final list = _prefs.getStringList(
+          _scopedQuizKey(_hiddenQuizKeyPrefix, studentId),
+        ) ??
+        const <String>[];
+    return list.toSet();
+  }
+
+  Future<void> saveHiddenQuizIdsFor(String studentId, Set<String> ids) async {
+    final trimmed = ids.toList(growable: false);
+    await _prefs.setStringList(
+      _scopedQuizKey(_hiddenQuizKeyPrefix, studentId),
+      trimmed.length > 200 ? trimmed.sublist(trimmed.length - 200) : trimmed,
+    );
+  }
+
+  String? getPinnedQuizzesJson(String studentId) {
+    return _prefs.getString(_scopedQuizKey(_pinnedQuizKeyPrefix, studentId));
+  }
+
+  Future<void> savePinnedQuizzesJson(String studentId, String json) async {
+    await _prefs.setString(
+      _scopedQuizKey(_pinnedQuizKeyPrefix, studentId),
+      json,
+    );
+  }
+
+  Set<String> myCreatedQuizIdsFor(String studentId) {
+    final list = _prefs.getStringList(
+          _scopedQuizKey(_createdQuizKeyPrefix, studentId),
+        ) ??
+        const <String>[];
+    return list.toSet();
+  }
+
+  Future<void> saveMyCreatedQuizIdsFor(
+    String studentId,
+    Set<String> ids,
+  ) async {
+    final trimmed = ids.toList(growable: false);
+    await _prefs.setStringList(
+      _scopedQuizKey(_createdQuizKeyPrefix, studentId),
+      trimmed.length > 200 ? trimmed.sublist(trimmed.length - 200) : trimmed,
+    );
   }
 
   // ── App-Level In-App Update State ─────────────────────────────────────────
