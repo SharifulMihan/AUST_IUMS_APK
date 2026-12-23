@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/background/background_tasks.dart';
 import '../design/theme/app_theme.dart';
 import 'providers.dart';
 import 'router.dart';
@@ -56,6 +57,9 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
         if (result.updatedKeys.isNotEmpty) {
           ref.read(remoteDataRevisionProvider.notifier).state++;
         }
+      },
+      onFcmUnavailable: () {
+        unawaited(BackgroundTasks.enableNoticeFallbackPolling());
       },
     );
     await push.initialize(initialSectionKey: ref.read(sectionKeyProvider));

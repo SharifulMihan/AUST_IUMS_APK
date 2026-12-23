@@ -1,8 +1,10 @@
+import 'package:aust_iums/core/background/background_tasks.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/notifications/notification_channels.dart';
 import 'package:aust_iums/core/push/push_service.dart';
 import 'package:aust_iums/core/push/topic_names.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -190,6 +192,35 @@ void main() {
         ['sec_spring2026_cse_3-2_a', 'sec_fall2026_cse_4-1_a'],
       );
       expect(prefs.subscribedSectionTopic, isNull);
+    });
+  });
+
+  group('BackgroundTasks fallback notice diffing', () {
+    test('returns only unseen recent notices', () {
+      final notices = <NoticeItem>[
+        const NoticeItem(
+          id: '101',
+          title: 'Seen notice',
+          summary: 's',
+          body: 'b',
+          publishedAtLabel: '22 Dec 2026',
+          category: NoticeCategory.academic,
+        ),
+        const NoticeItem(
+          id: '102',
+          title: 'Fresh notice',
+          summary: 's',
+          body: 'b',
+          publishedAtLabel: '23 Dec 2026',
+          category: NoticeCategory.exam,
+        ),
+      ];
+
+      final unseen = BackgroundTasks.findUnseenRecentNotices(
+        recentNotices: notices,
+        seenIds: const <String>{'101'},
+      );
+      expect(unseen.map((n) => n.id).toList(), ['102']);
     });
   });
 }
