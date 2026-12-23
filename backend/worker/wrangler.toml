@@ -4,9 +4,12 @@ compatibility_date = "2026-12-01"
 
 [[kv_namespaces]]
 binding = "STATE"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "609dbb7860ba46f488755d75e860ef71"
 
 [triggers]
 # Every 6 hours: scrape aust.edu/notice and push new notices
 # Daily at 03:00 UTC (09:00 Asia/Dhaka): clean up expired Firestore quizzes (>2 days old)
 crons = ["0 */6 * * *", "0 3 * * *"]
+
+[observability]
+enabled = true

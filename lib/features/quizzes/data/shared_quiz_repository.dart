@@ -38,11 +38,11 @@ class SharedQuizRepository {
             ),
         _uuid = uuid ?? const Uuid();
 
-  /// Optional Cloudflare Worker base URL injected via
-  /// `--dart-define=AUST_WORKER_URL=https://aust-iums-worker.<subd>.workers.dev`.
+  /// Cloudflare Worker base URL for `/quiz/notify` pushes (overridable via
+  /// `--dart-define=AUST_WORKER_URL=...`).
   static const String defaultWorkerBaseUrl = String.fromEnvironment(
     'AUST_WORKER_URL',
-    defaultValue: '',
+    defaultValue: 'https://aust-iums-worker.mihanshariful.workers.dev',
   );
 
   static const int maxCreatesPerDay = 10;

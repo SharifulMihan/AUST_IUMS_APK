@@ -21,12 +21,16 @@ class MoreScreen extends ConsumerWidget {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('About AUST IUMS'),
-        content: const Text(
-          'Student mobile experience for Ahsanullah University of Science & Technology (AUST).\n\n'
-          '• Connects directly to iums.aust.edu and aust.edu over HTTPS.\n'
-          '• Session tokens and scheduled quizzes stay safely in local device storage.\n\n'
-          'Developed by Terminal_55',
+        title: const Text('About & Privacy — AUST IUMS'),
+        content: const SingleChildScrollView(
+          child: Text(
+            'Student mobile companion for Ahsanullah University of Science & Technology (AUST).\n\n'
+            'Privacy & Security:\n'
+            '• Connects directly to iums.aust.edu and aust.edu over HTTPS.\n'
+            '• Your student ID, name, email, CGPA, payments, and credentials NEVER leave your device (encrypted in Android Keystore).\n'
+            '• Shared section quizzes upload only the subject, topic, date/time, section key, and an anonymous Firebase ID — never your student ID or name.\n\n'
+            'Developed by Terminal_55',
+          ),
         ),
         actions: [
           FilledButton(
@@ -740,6 +744,32 @@ class _NotificationSettingsSheet extends ConsumerWidget {
               value: prefs.syncUpdatesEnabled,
               onChanged: (v) =>
                   notifier.update(prefs.copyWith(syncUpdatesEnabled: v)),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              decoration: BoxDecoration(
+                color: context.semantic.subtleSurface,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.battery_saver_outlined,
+                    size: 18,
+                    color: primary,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      'Tip (Xiaomi / Oppo / Vivo): Allow background activity & disable aggressive battery restrictions for AUST IUMS in Android Settings for reliable exam and quiz reminders.',
+                      style: context.textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

@@ -385,8 +385,8 @@ Rules must enforce:
 - [x] 5.1–5.2 Firestore model + rules + rule tests
 - [x] 5.3 SharedQuizRepository + merged provider
 - [x] 5.4 Quiz UI (share, pin, hide, report, remove for everyone)
-- [ ] 6.1–6.3 Payment parsing, reminders (D-7/3/1), red dot
-- [ ] 7 Security / QA / migration / release
+- [ ] 6.1–6.3 Payment parsing, reminders (D-7/3/1), red dot *(deferred by owner for post-v2.0)*
+- [x] 7 Security / privacy / ProGuard / v2.0.0+5 prep *(owner final step: add `android/key.properties`, build signed split APKs, push `aust-iums-data`, enforce App Check after device smoke test)*
 - [ ] 8 Optional hardening
 
 ### Rules for the executing agent
