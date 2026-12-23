@@ -11,16 +11,49 @@ import '../../../core/network/iums_endpoints.dart';
 import '../../../design/components/state_views.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 
+import '../../../design/tokens/app_tokens.dart';
+
+/// Opens [IumsPortalScreen] inside a modal bottom sheet so a student with a
+/// cached session can refresh their IUMS token without leaving the current tab.
+Future<bool> showReauthModalSheet(
+  BuildContext context, {
+  String? studentId,
+}) async {
+  final result = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    enableDrag: false,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
+    ),
+    clipBehavior: Clip.antiAlias,
+    builder: (ctx) => FractionallySizedBox(
+      heightFactor: 0.92,
+      child: IumsPortalScreen(
+        captureSessionMode: true,
+        returnToCaller: true,
+        prefillStudentId: studentId,
+      ),
+    ),
+  );
+  return result == true;
+}
+
 /// Safe in-app WebView restricted to AUST HTTPS domains (`iums.aust.edu`, `aust.edu`).
 class IumsPortalScreen extends ConsumerStatefulWidget {
   const IumsPortalScreen({
     super.key,
     this.captureSessionMode = false,
+    this.returnToCaller = false,
+    this.prefillStudentId,
     this.initialUrl,
     this.customTitle,
   });
 
   final bool captureSessionMode;
+  final bool returnToCaller;
+  final String? prefillStudentId;
   final String? initialUrl;
   final String? customTitle;
 
@@ -95,6 +128,10 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
           },
           onPageFinished: (url) async {
             await _syncHistoryFlags();
+            if (widget.captureSessionMode &&
+                url.toLowerCase().contains('/ums-web/login')) {
+              await _prefillStudentIdIfAvailable();
+            }
             if (!widget.captureSessionMode &&
                 IumsPortalScreen.isTrustedIumsPortalUrl(url)) {
               await _syncStoredTokenIntoWebView();
@@ -182,6 +219,18 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
     } catch (_) {}
   }
 
+  Future<void> _prefillStudentIdIfAvailable() async {
+    final id = widget.prefillStudentId?.trim();
+    if (id == null || id.isEmpty || id == 'N/A') return;
+    try {
+      final encoded = jsonEncode(id);
+      await _controller.runJavaScript(
+        'try { var el = document.getElementById("userName"); '
+        'if (el && !el.value) { el.value = $encoded; } } catch (e) {}',
+      );
+    } catch (_) {}
+  }
+
   Future<void> _inspectSessionToken() async {
     if (_handoffCompleted || !mounted) return;
     try {
@@ -202,9 +251,14 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
         await ref.read(appSessionProvider.notifier).enterLiveSession(
               accessToken: parsed.accessToken,
               rawTokenJson: parsed.rawJson,
+              studentId: widget.prefillStudentId,
             );
         if (!mounted) return;
-        context.go('/home');
+        if (widget.returnToCaller) {
+          Navigator.of(context).pop(true);
+        } else {
+          context.go('/home');
+        }
       } else {
         ref.read(iumsApiClientProvider).setAccessToken(parsed.accessToken);
         try {

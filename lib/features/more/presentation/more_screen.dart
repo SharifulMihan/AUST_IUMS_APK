@@ -320,6 +320,14 @@ class MoreScreen extends ConsumerWidget {
                 ],
               ),
             ),
+            const SizedBox(height: AppSpacing.lg),
+
+            const SectionHeader(title: 'Security'),
+            const SizedBox(height: AppSpacing.xs),
+            const AppCard(
+              padding: EdgeInsets.zero,
+              child: _StaySignedInTile(),
+            ),
           ],
         ),
       ),
@@ -429,6 +437,194 @@ class _CheckForUpdatesTileState extends ConsumerState<_CheckForUpdatesTile> {
               ],
             ),
       onTap: _checking ? null : _checkNow,
+    );
+  }
+}
+
+class _StaySignedInTile extends ConsumerStatefulWidget {
+  const _StaySignedInTile();
+
+  @override
+  ConsumerState<_StaySignedInTile> createState() => _StaySignedInTileState();
+}
+
+class _StaySignedInTileState extends ConsumerState<_StaySignedInTile> {
+  bool _busy = false;
+
+  Future<void> _onToggle(bool nextValue) async {
+    if (_busy) return;
+    final messenger = ScaffoldMessenger.of(context);
+
+    if (!nextValue) {
+      setState(() => _busy = true);
+      await ref.read(autoSyncEnabledProvider.notifier).setEnabled(false);
+      if (mounted) {
+        setState(() => _busy = false);
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Auto-sync disabled and saved credentials removed.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    // Gate enabling saved credentials behind device biometrics when available.
+    setState(() => _busy = true);
+    try {
+      final biometrics = ref.read(biometricAuthServiceProvider);
+      final bioAvailable = await biometrics.hasEnrolledBiometrics();
+      if (bioAvailable) {
+        final verified = await biometrics.authenticate(
+          reason:
+              'Verify your identity to enable Stay signed in (auto-sync)',
+        );
+        if (!verified) {
+          if (mounted) {
+            messenger.showSnackBar(
+              const SnackBar(
+                content: Text('Biometric verification cancelled.'),
+              ),
+            );
+          }
+          return;
+        }
+      }
+
+      if (!mounted) return;
+      final session = ref.read(appSessionProvider);
+      final profile = ref.read(profileProvider).valueOrNull;
+      final defaultId = profile?.id ??
+          session.studentId ??
+          ref.read(appPreferencesProvider)?.lastStudentId ??
+          '';
+
+      final entered = await _showCredentialDialog(defaultStudentId: defaultId);
+      if (entered == null || !mounted) return;
+
+      if (!session.isDemo) {
+        final ok = await ref.read(iumsApiClientProvider).silentLogin(
+              studentId: entered.studentId,
+              password: entered.password,
+              ignorePaused: true,
+            );
+        if (!ok) {
+          if (mounted) {
+            messenger.showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Could not verify credentials with iums.aust.edu. Check your ID/password or sign in via the portal.',
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
+
+      await ref.read(secureCredentialStoreProvider).saveCredentials(
+            studentId: entered.studentId,
+            password: entered.password,
+          );
+      await ref.read(autoSyncEnabledProvider.notifier).setEnabled(true);
+
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Stay signed in enabled. Credentials stored in Android Keystore.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<({String studentId, String password})?> _showCredentialDialog({
+    required String defaultStudentId,
+  }) {
+    final idController = TextEditingController(
+      text: defaultStudentId == 'N/A' ? '' : defaultStudentId,
+    );
+    final pwController = TextEditingController();
+    var obscure = true;
+
+    return showDialog<({String studentId, String password})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Stay Signed In (Auto-Sync)'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Your credentials are encrypted in Android Keystore and sent only to https://iums.aust.edu when refreshing CGPA or dues.',
+                style: ctx.textTheme.bodySmall,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: idController,
+                decoration: const InputDecoration(
+                  labelText: 'IUMS Student ID',
+                  prefixIcon: Icon(Icons.badge_outlined),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              TextField(
+                controller: pwController,
+                obscureText: obscure,
+                decoration: InputDecoration(
+                  labelText: 'IUMS Password',
+                  prefixIcon: const Icon(Icons.lock_outline_rounded),
+                  suffixIcon: IconButton(
+                    onPressed: () =>
+                        setDialogState(() => obscure = !obscure),
+                    icon: Icon(
+                      obscure
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final id = idController.text.trim();
+                final pw = pwController.text;
+                if (id.isEmpty || pw.isEmpty) return;
+                Navigator.of(ctx).pop((studentId: id, password: pw));
+              },
+              child: const Text('Verify & Enable'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = ref.watch(autoSyncEnabledProvider);
+    final primary = context.colors.primary;
+
+    return SwitchListTile(
+      secondary: Icon(Icons.verified_user_outlined, color: primary),
+      title: const Text('Stay signed in (auto-sync)'),
+      subtitle: const Text(
+        'Encrypted Keystore credentials for silent CGPA & dues sync',
+      ),
+      value: enabled,
+      onChanged: _busy ? null : _onToggle,
     );
   }
 }

@@ -13,38 +13,61 @@ typedef TokenPersister = Future<void> Function(
   String? rawJson,
 );
 
+typedef CredentialReader = Future<({String studentId, String password})?>
+    Function();
+
+typedef SilentLoginAuthFailureHandler = Future<void> Function(int statusCode);
+
 /// Safe HTTPS-only Dio client for AUST's `/ums-webservice-academic/` API.
 class IumsApiClient {
   IumsApiClient({
     CookieJar? cookieJar,
     String? initialAccessToken,
     this.onTokenRefreshed,
+    this.readSavedCredentials,
+    this.onSilentLoginAuthFailed,
+    Dio? dioOverride,
   })  : _cookieJar = cookieJar ?? CookieJar(),
         _accessToken = initialAccessToken,
-        _dio = Dio(
-          BaseOptions(
-            baseUrl: IumsEndpoints.serviceBaseUrl,
-            connectTimeout: const Duration(seconds: 15),
-            receiveTimeout: const Duration(seconds: 20),
-            sendTimeout: const Duration(seconds: 15),
-            headers: const <String, String>{
-              'Accept': 'application/json, text/plain, */*',
-            },
-            followRedirects: true,
-            validateStatus: (status) => status != null && status < 500,
-          ),
-        ) {
-    _dio.interceptors.addAll(<Interceptor>[
-      CookieManager(_cookieJar),
-      _SecurityAndAuthInterceptor(getToken: () => _accessToken),
-    ]);
+        _dio = dioOverride ??
+            Dio(
+              BaseOptions(
+                baseUrl: IumsEndpoints.serviceBaseUrl,
+                connectTimeout: const Duration(seconds: 15),
+                receiveTimeout: const Duration(seconds: 20),
+                sendTimeout: const Duration(seconds: 15),
+                headers: const <String, String>{
+                  'Accept': 'application/json, text/plain, */*',
+                },
+                followRedirects: true,
+                validateStatus: (status) => status != null && status < 500,
+              ),
+            ) {
+    if (dioOverride == null) {
+      _dio.interceptors.addAll(<Interceptor>[
+        CookieManager(_cookieJar),
+        _SecurityAndAuthInterceptor(getToken: () => _accessToken),
+      ]);
+    } else {
+      _dio.interceptors.add(
+        _SecurityAndAuthInterceptor(getToken: () => _accessToken),
+      );
+    }
   }
+
+  /// Maximum failed login attempts allowed before skipping silent login so the
+  /// app never triggers IUMS reCAPTCHA (`> 3`) or account lockout.
+  static const int maxSafeAttemptCount = 1;
 
   final CookieJar _cookieJar;
   final Dio _dio;
   final TokenPersister? onTokenRefreshed;
+  final CredentialReader? readSavedCredentials;
+  final SilentLoginAuthFailureHandler? onSilentLoginAuthFailed;
 
   String? _accessToken;
+  bool _silentLoginInFlight = false;
+  bool _silentLoginPaused = false;
 
   Dio get dio => _dio;
 
@@ -54,6 +77,9 @@ class IumsApiClient {
 
   void setAccessToken(String? token) {
     _accessToken = token?.trim().isEmpty ?? true ? null : token!.trim();
+    if (_accessToken != null) {
+      _silentLoginPaused = false;
+    }
   }
 
   Future<Response<dynamic>> getJson(
@@ -68,10 +94,9 @@ class IumsApiClient {
       );
       if (allowRefresh &&
           (response.statusCode == 401 || response.statusCode == 403) &&
-          hasToken &&
-          path != IumsEndpoints.refreshToken) {
-        final refreshed = await _tryRefreshToken();
-        if (refreshed) {
+          !_isAuthEndpoint(path)) {
+        final recovered = await _recoverSession();
+        if (recovered) {
           return await getJson(
             path,
             queryParameters: queryParameters,
@@ -99,10 +124,9 @@ class IumsApiClient {
         ),
       );
       if (allowRefresh &&
-          (response.statusCode == 401 || response.statusCode == 403) &&
-          hasToken) {
-        final refreshed = await _tryRefreshToken();
-        if (refreshed) {
+          (response.statusCode == 401 || response.statusCode == 403)) {
+        final recovered = await _recoverSession();
+        if (recovered) {
           return await getBytes(path, allowRefresh: false);
         }
       }
@@ -125,6 +149,109 @@ class IumsApiClient {
     } on DioException catch (error) {
       throw _mapDioError(error);
     }
+  }
+
+  /// Performs a single guarded direct login against
+  /// `https://iums.aust.edu/ums-webservice-academic/login` (Option A).
+  ///
+  /// Guardrails:
+  /// - Never sends credentials outside `https://iums.aust.edu`.
+  /// - Checks `loginAttemptCount` first; aborts if `>= 2` (or unparseable) so
+  ///   reCAPTCHA / account lock is never triggered.
+  /// - Single attempt only: on 401/403, pauses silent login and notifies
+  ///   [onSilentLoginAuthFailed].
+  Future<bool> silentLogin({
+    String? studentId,
+    String? password,
+    bool ignorePaused = false,
+  }) async {
+    if (_silentLoginInFlight) return false;
+    if (_silentLoginPaused && !ignorePaused) return false;
+
+    String? id = studentId?.trim();
+    String? pw = password;
+    if (id == null || id.isEmpty || pw == null || pw.isEmpty) {
+      final saved = await readSavedCredentials?.call();
+      if (saved == null) return false;
+      id = saved.studentId.trim();
+      pw = saved.password;
+    }
+    if (id.isEmpty || pw.isEmpty) return false;
+
+    _silentLoginInFlight = true;
+    try {
+      // Pre-flight attempt-count check to avoid triggering reCAPTCHA (>3).
+      final attemptRes = await _dio.get<dynamic>(
+        IumsEndpoints.loginAttemptCount,
+        queryParameters: <String, dynamic>{'username': id},
+        options: Options(
+          extra: const <String, dynamic>{_skipTokenHeaderKey: true},
+          headers: const <String, String>{'Accept': 'application/json'},
+        ),
+      );
+      if (attemptRes.statusCode != 200) return false;
+      final attemptCount = _parseAttemptCount(attemptRes.data);
+      if (attemptCount == null || attemptCount > maxSafeAttemptCount) {
+        return false;
+      }
+
+      final basic = 'Basic ${base64Encode(utf8.encode('$id:$pw'))}';
+      final loginRes = await _dio.get<dynamic>(
+        IumsEndpoints.login,
+        queryParameters: <String, dynamic>{
+          'userId': id,
+          'captchaResponse': '',
+        },
+        options: Options(
+          extra: const <String, dynamic>{_skipTokenHeaderKey: true},
+          headers: <String, String>{
+            'Authorization': basic,
+            'Accept': 'application/json',
+          },
+        ),
+      );
+
+      final status = loginRes.statusCode ?? 0;
+      if (status == 401 || status == 403) {
+        _silentLoginPaused = true;
+        await onSilentLoginAuthFailed?.call(status);
+        return false;
+      }
+      if (status != 200) return false;
+
+      final parsed = _extractAccessToken(loginRes.data);
+      if (parsed == null) return false;
+
+      _accessToken = parsed.accessToken;
+      _silentLoginPaused = false;
+      await onTokenRefreshed?.call(parsed.accessToken, parsed.rawJson);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _silentLoginInFlight = false;
+    }
+  }
+
+  Future<bool> _recoverSession() async {
+    if (hasToken) {
+      final refreshed = await _tryRefreshToken();
+      if (refreshed) return true;
+    }
+    return silentLogin();
+  }
+
+  static bool _isAuthEndpoint(String path) {
+    return path == IumsEndpoints.refreshToken ||
+        path == IumsEndpoints.login ||
+        path == IumsEndpoints.loginAttemptCount;
+  }
+
+  static int? _parseAttemptCount(dynamic payload) {
+    if (payload is int) return payload;
+    if (payload is num) return payload.toInt();
+    if (payload is String) return int.tryParse(payload.trim());
+    return null;
   }
 
   Future<bool> _tryRefreshToken() async {
@@ -165,6 +292,7 @@ class IumsApiClient {
 
   Future<void> clearCookies() async {
     _accessToken = null;
+    _silentLoginPaused = false;
     await _cookieJar.deleteAll();
   }
 
@@ -212,6 +340,8 @@ class IumsApiClient {
   }
 }
 
+const String _skipTokenHeaderKey = '_skip_token_header';
+
 class _SecurityAndAuthInterceptor extends Interceptor {
   _SecurityAndAuthInterceptor({required this.getToken});
 
@@ -232,9 +362,13 @@ class _SecurityAndAuthInterceptor extends Interceptor {
       return;
     }
 
-    final token = getToken();
-    if (token != null && token.isNotEmpty) {
-      options.headers['Authorization'] = token;
+    final skipToken = options.extra[_skipTokenHeaderKey] == true;
+    final hasExplicitAuth = options.headers.containsKey('Authorization');
+    if (!skipToken && !hasExplicitAuth) {
+      final token = getToken();
+      if (token != null && token.isNotEmpty) {
+        options.headers['Authorization'] = token;
+      }
     }
     handler.next(options);
   }

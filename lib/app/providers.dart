@@ -153,9 +153,35 @@ final webViewSessionCleanerProvider = Provider<WebViewSessionCleaner>(
 /// unlocked with the student's 4-digit PIN.
 final cgpaUnlockedProvider = StateProvider<bool>((ref) => false);
 
+class AutoSyncEnabledNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    ref.watch(appSessionProvider.select((s) => s.sessionRevision));
+    return ref.watch(appPreferencesProvider)?.autoSyncEnabled ?? false;
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    await ref.read(appPreferencesProvider)?.setAutoSyncEnabled(enabled);
+    if (!enabled) {
+      try {
+        await ref.read(secureCredentialStoreProvider).clearCredentials();
+      } catch (_) {}
+    }
+  }
+}
+
+final autoSyncEnabledProvider =
+    NotifierProvider<AutoSyncEnabledNotifier, bool>(
+  AutoSyncEnabledNotifier.new,
+);
+
 final iumsApiClientProvider = Provider<IumsApiClient>((ref) {
   final store = ref.watch(secureCredentialStoreProvider);
   final initialToken = ref.watch(initialAccessTokenProvider);
+  var disposed = false;
+  ref.onDispose(() => disposed = true);
+
   return IumsApiClient(
     initialAccessToken: initialToken,
     onTokenRefreshed: (token, rawJson) async {
@@ -165,6 +191,39 @@ final iumsApiClientProvider = Provider<IumsApiClient>((ref) {
           rawTokenJson: rawJson,
         );
       } catch (_) {}
+      if (!disposed) {
+        Future.microtask(() {
+          if (disposed) return;
+          ref.read(iumsSessionStateProvider.notifier).state =
+              IumsSessionState.active;
+        });
+      }
+    },
+    readSavedCredentials: () async {
+      if (disposed) return null;
+      final enabled = ref.read(appPreferencesProvider)?.autoSyncEnabled ?? false;
+      if (!enabled) return null;
+      try {
+        final creds = await store.readCredentials();
+        if (creds == null) return null;
+        return (studentId: creds.studentId, password: creds.password);
+      } catch (_) {
+        return null;
+      }
+    },
+    onSilentLoginAuthFailed: (_) async {
+      try {
+        await store.clearCredentials();
+      } catch (_) {}
+      if (!disposed) {
+        await ref.read(appPreferencesProvider)?.setAutoSyncEnabled(false);
+        Future.microtask(() {
+          if (disposed) return;
+          ref.read(autoSyncEnabledProvider.notifier).setEnabled(false);
+          ref.read(iumsSessionStateProvider.notifier).state =
+              IumsSessionState.expired;
+        });
+      }
     },
   );
 });

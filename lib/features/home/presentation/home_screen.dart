@@ -12,11 +12,14 @@ import '../../../design/components/section_header.dart';
 import '../../../design/components/state_views.dart';
 import '../../../design/components/status_banner.dart';
 import '../../../design/components/student_avatar.dart';
+import '../../../design/components/sync_status_chip.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/tokens/app_tokens.dart';
 import '../../exams/domain/exam_models.dart';
 import '../../exams/presentation/exam_countdown_card.dart';
+import '../../portal/presentation/iums_portal_screen.dart';
+import '../../shared/data/cached_iums_repository.dart';
 import '../../shared/domain/models/student_profile.dart';
 import '../../update/presentation/app_update_sheet.dart';
 import 'cgpa_pin_dialog.dart';
@@ -28,17 +31,80 @@ class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
   Future<void> _refreshAll(WidgetRef ref) async {
+    final repo = ref.read(iumsRepositoryProvider);
+    final wasExpired =
+        ref.read(iumsSessionStateProvider) == IumsSessionState.expired;
+    if (!repo.isDemo) {
+      ref.read(iumsSessionStateProvider.notifier).state =
+          IumsSessionState.syncing;
+    }
+    if (repo is CachedIumsRepository) {
+      repo.requestForceRefresh();
+    }
     ref.invalidate(profileProvider);
     ref.invalidate(profilePhotoProvider);
     ref.invalidate(resultsProvider);
     ref.invalidate(routineProvider);
     ref.invalidate(paymentsProvider);
     ref.invalidate(noticesProvider);
-    await Future.wait([
-      ref.read(profileProvider.future),
-      ref.read(paymentsProvider.future),
-      ref.read(noticesProvider.future),
-    ]);
+    try {
+      await Future.wait([
+        ref.read(profileProvider.future),
+        ref.read(paymentsProvider.future),
+        ref.read(noticesProvider.future),
+      ]);
+      if (!repo.isDemo &&
+          ref.read(iumsSessionStateProvider) == IumsSessionState.syncing) {
+        ref.read(iumsSessionStateProvider.notifier).state = wasExpired &&
+                !ref.read(iumsApiClientProvider).hasToken
+            ? IumsSessionState.expired
+            : IumsSessionState.active;
+      }
+    } catch (_) {
+      if (!repo.isDemo &&
+          ref.read(iumsSessionStateProvider) == IumsSessionState.syncing) {
+        ref.read(iumsSessionStateProvider.notifier).state =
+            ref.read(iumsApiClientProvider).hasToken
+                ? IumsSessionState.active
+                : IumsSessionState.expired;
+      }
+    }
+  }
+
+  Future<void> _onSyncChipTap(
+    BuildContext context,
+    WidgetRef ref, {
+    String? studentId,
+  }) async {
+    final sessionState = ref.read(iumsSessionStateProvider);
+    final client = ref.read(iumsApiClientProvider);
+
+    if (sessionState == IumsSessionState.expired || !client.hasToken) {
+      if (ref.read(autoSyncEnabledProvider)) {
+        ref.read(iumsSessionStateProvider.notifier).state =
+            IumsSessionState.syncing;
+        final loggedIn = await client.silentLogin();
+        if (loggedIn) {
+          await _refreshAll(ref);
+          return;
+        }
+        ref.read(iumsSessionStateProvider.notifier).state =
+            IumsSessionState.expired;
+      }
+      if (!context.mounted) return;
+      final reauthed = await showReauthModalSheet(
+        context,
+        studentId: studentId ??
+            ref.read(appSessionProvider).studentId ??
+            ref.read(appPreferencesProvider)?.lastStudentId,
+      );
+      if (reauthed) {
+        await _refreshAll(ref);
+      }
+      return;
+    }
+
+    await _refreshAll(ref);
   }
 
   Future<void> _onCgpaCardTap(
@@ -96,6 +162,9 @@ class HomeScreen extends ConsumerWidget {
     final scheduledQuizzes = ref.watch(scheduledQuizzesProvider);
     final isCgpaUnlocked = ref.watch(cgpaUnlockedProvider);
     final availableUpdate = ref.watch(availableAppUpdateProvider);
+    final session = ref.watch(appSessionProvider);
+    final syncState = ref.watch(iumsSessionStateProvider);
+    final lastSyncedAt = ref.watch(lastSyncedAtProvider);
 
     final now = DateTime.now();
     final currencyFmt = NumberFormat('#,##0', 'en_US');
@@ -121,8 +190,7 @@ class HomeScreen extends ConsumerWidget {
                     message: err.toString(),
                     onRetry: () async {
                       if (expired) {
-                        await ref.read(appSessionProvider.notifier).signOut();
-                        if (context.mounted) context.go('/signin');
+                        await _onSyncChipTap(context, ref);
                       } else {
                         await _refreshAll(ref);
                       }
@@ -139,9 +207,26 @@ class HomeScreen extends ConsumerWidget {
                 quizzes: scheduledQuizzes,
               );
 
+              final showSyncChip = !session.isDemo &&
+                  (syncState != IumsSessionState.active ||
+                      lastSyncedAt != null);
+
               final kpiSection = Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (showSyncChip) ...[
+                    SyncStatusChip(
+                      sessionState: syncState,
+                      lastSyncedAt: lastSyncedAt,
+                      now: now,
+                      onTap: () => _onSyncChipTap(
+                        context,
+                        ref,
+                        studentId: profile.id,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
                   if (availableUpdate != null) ...[
                     StatusBanner(
                       tone: BannerTone.info,

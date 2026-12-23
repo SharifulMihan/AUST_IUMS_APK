@@ -19,6 +19,8 @@ abstract final class IumsEndpoints {
   static const bool isConfigured = true;
 
   // Relative to [serviceBaseUrl] (/ums-webservice-academic/)
+  static const String login = 'login';
+  static const String loginAttemptCount = 'loginAttemptCount';
   static const String refreshToken = 'refreshToken';
   static const String userHome = 'userHome';
   static const String studentProfile = 'academic/student/profile';

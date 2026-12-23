@@ -374,7 +374,7 @@ Rules must enforce:
 - [x] 2.1 IUMS auth research → `docs/iums_auth_notes.md` (**confirmed: Option A**)
 - [x] 2.2 AppIdentity + SectionKey + tests
 - [x] 2.3 Snapshot cache + CachedIumsRepository
-- [ ] 2.4 Sync chip + re-auth flow (A or B)
+- [x] 2.4 Sync chip + re-auth flow (Option A)
 - [ ] 2.5 Smart sync policy
 - [ ] 3.1 Create the data repo + schemas (owner pushes)
 - [ ] 3.2 DataManifestService + refactor routine/calendar/holidays

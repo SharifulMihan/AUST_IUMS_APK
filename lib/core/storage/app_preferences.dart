@@ -14,6 +14,7 @@ class AppPreferences {
   static const String _keyIsSignedIn = 'is_signed_in';
   static const String _keyLastStudentId = 'last_student_id_v1';
   static const String _keyAppIdentity = 'app_identity_v1';
+  static const String _keyAutoSyncEnabled = 'auto_sync_enabled_v1';
   static const String _keySeenNoticeIds = 'seen_notice_ids_v1';
   static const String _seenNoticeKeyPrefix = 'seen_notice_ids_v2_';
   static const String _quizKeyPrefix = 'quiz_schedules_v1_';
@@ -74,9 +75,16 @@ class AppPreferences {
     await _prefs.remove(_keyAppIdentity);
   }
 
+  bool get autoSyncEnabled => _prefs.getBool(_keyAutoSyncEnabled) ?? false;
+
+  Future<void> setAutoSyncEnabled(bool value) async {
+    await _prefs.setBool(_keyAutoSyncEnabled, value);
+  }
+
   Future<void> clearSession() async {
     await _prefs.setBool(_keyIsSignedIn, false);
     await _prefs.setBool(_keyIsDemoMode, false);
+    await _prefs.setBool(_keyAutoSyncEnabled, false);
     await _prefs.remove(_keyLastStudentId);
     await _prefs.remove(_keyAppIdentity);
   }
