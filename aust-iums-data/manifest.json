@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "currentTermId": "spring2026",
+  "minAppVersion": "1.0.0",
+  "files": {
+    "routine": {
+      "path": "routines/spring2026.json",
+      "version": 1,
+      "sha256": "afcfdd7cc56c3dde81236cfe952361e76864828e29c4550d299e834560f5d93a"
+    },
+    "calendar": {
+      "path": "calendar/spring2026.json",
+      "version": 1,
+      "sha256": "db370ec19f4b8dc23e4d7f9a395de4d67695cba4b3e1237be20557b437291179"
+    },
+    "holidays": {
+      "path": "holidays/2027.json",
+      "version": 1,
+      "sha256": "2114b10f3fc25f29459f9e43b97a9bc2144de13f3faf0b62967e7446a903bb5e"
+    }
+  },
+  "syncWindows": [
+    {
+      "from": "2027-05-20",
+      "to": "2027-06-10",
+      "reason": "results"
+    }
+  ],
+  "updatedAt": "2026-12-23T14:30:00Z"
+}

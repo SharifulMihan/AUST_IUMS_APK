@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AUST Department Routine Catalog",
+  "type": "object",
+  "required": ["updatedAt", "departments"],
+  "properties": {
+    "updatedAt": { "type": "string", "minLength": 1 },
+    "departments": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["code", "name", "semesters"],
+        "properties": {
+          "code": { "type": "string", "minLength": 2, "maxLength": 10 },
+          "name": { "type": "string", "minLength": 1 },
+          "semesters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["year", "semester", "sections"],
+              "properties": {
+                "year": { "type": "integer", "minimum": 1, "maximum": 5 },
+                "semester": { "type": "integer", "minimum": 1, "maximum": 3 },
+                "sections": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["d", "s", "e", "c", "r", "t"],
+                      "properties": {
+                        "d": { "type": "integer", "minimum": 0, "maximum": 6 },
+                        "s": { "type": "integer", "minimum": 0, "maximum": 1440 },
+                        "e": { "type": "integer", "minimum": 0, "maximum": 1440 },
+                        "c": { "type": "string", "minLength": 1 },
+                        "b": { "type": "string" },
+                        "g": { "type": "string" },
+                        "r": { "type": "string" },
+                        "t": { "type": "string" },
+                        "i": { "type": "string" },
+                        "l": { "type": "boolean" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
