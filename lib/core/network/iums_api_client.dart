@@ -141,7 +141,8 @@ class IumsApiClient {
     }
   }
 
-  /// Fetches binary bytes (such as `academic/userImage/<studentId>`) securely.
+  /// Fetches binary bytes (such as `profilePicture/0` or
+  /// `academic/userImage/<studentId>`) securely.
   Future<Uint8List?> getBytes(
     String path, {
     bool allowRefresh = true,
@@ -151,7 +152,7 @@ class IumsApiClient {
         path,
         options: Options(
           responseType: ResponseType.bytes,
-          headers: const <String, String>{'Accept': 'image/*, */*'},
+          headers: const <String, String>{'Accept': '*/*'},
         ),
       );
       if (allowRefresh &&

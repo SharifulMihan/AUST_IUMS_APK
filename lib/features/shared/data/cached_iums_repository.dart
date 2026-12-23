@@ -332,6 +332,7 @@ class CachedIumsRepository implements IumsRepository {
               );
             }
           },
+          shouldCache: (bytes) => bytes != null && bytes.isNotEmpty,
         );
       }
       return cached.data;

@@ -30,6 +30,9 @@ abstract final class IumsEndpoints {
   static const String studentDues = 'student-dues';
   static const String notifications = 'notification/10/';
 
+  static String profilePicture([String id = '0']) =>
+      'profilePicture/${Uri.encodeComponent(id)}';
+
   static String userImage(String studentId) =>
       'academic/userImage/${Uri.encodeComponent(studentId)}';
 

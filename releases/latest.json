@@ -1,29 +1,29 @@
 {
-  "tag_name": "v2.1.4",
-  "name": "AUST IUMS v2.1.4",
+  "tag_name": "v2.1.5",
+  "name": "AUST IUMS v2.1.5",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-23T20:08:06.795599Z",
-  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v2.1.4",
-  "body": "- Added privacy-preserving anonymous session presence for section-level app analytics (no student ID, name, or email stored)\n- Cleaner semester term badge and compact classmate attribution on exam countdown cards\n- Updated Firestore rules, indexes, and Worker push endpoint for admin quiz moderation\n\n### SHA-256 Checksums\n\n```\n374898aad5fca5fc84e776d370a61e6a5d227eb9738e42052b17750cdd74f49a  app-arm64-v8a-release.apk\nce144b484b890f0db944a93c6a3981439ed12150e7f8f161253ae01ba116a645  app-armeabi-v7a-release.apk\n20849c2ea442e55bb48302996251938f7e12ddd2b0dee804ef0e889024d5f2b3  app-x86_64-release.apk\n```",
+  "published_at": "2026-12-23T21:39:49.201272Z",
+  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v2.1.5",
+  "body": "- Fix student profile picture loading from IUMS using the live profilePicture/0 endpoint with student-ID fallbacks and image-signature validation\n\n### SHA-256 Checksums\n\n```\n7ff8bbd6d7817fa297b19166d97db0521c240fd0f78faf27ba37c55f586010ca  app-arm64-v8a-release.apk\nbcf2f64c1bac5094aac7423ac35ae1e5b5c90f57196f3919be7e657f4bea3894  app-armeabi-v7a-release.apk\nfd39d8e02d0b7dfd964ead37b1eac0428c634849daf7a2b88fd675ee80edc274  app-x86_64-release.apk\n```",
   "assets": [
     {
       "name": "app-arm64-v8a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.4/app-arm64-v8a-release.apk",
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.5/app-arm64-v8a-release.apk",
       "size": 26234631,
-      "digest": "sha256:374898aad5fca5fc84e776d370a61e6a5d227eb9738e42052b17750cdd74f49a"
+      "digest": "sha256:7ff8bbd6d7817fa297b19166d97db0521c240fd0f78faf27ba37c55f586010ca"
     },
     {
       "name": "app-armeabi-v7a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.4/app-armeabi-v7a-release.apk",
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.5/app-armeabi-v7a-release.apk",
       "size": 24329811,
-      "digest": "sha256:ce144b484b890f0db944a93c6a3981439ed12150e7f8f161253ae01ba116a645"
+      "digest": "sha256:bcf2f64c1bac5094aac7423ac35ae1e5b5c90f57196f3919be7e657f4bea3894"
     },
     {
       "name": "app-x86_64-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.4/app-x86_64-release.apk",
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.5/app-x86_64-release.apk",
       "size": 27666987,
-      "digest": "sha256:20849c2ea442e55bb48302996251938f7e12ddd2b0dee804ef0e889024d5f2b3"
+      "digest": "sha256:fd39d8e02d0b7dfd964ead37b1eac0428c634849daf7a2b88fd675ee80edc274"
     }
   ]
 }
