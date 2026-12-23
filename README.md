@@ -8,9 +8,9 @@ Click your device architecture below to start downloading the release APK immedi
 
 | Device Type | Architecture | Size | Instant Download |
 |---|---|---:|---|
-| **Most Modern Phones & Tablets** *(Recommended)* | `arm64-v8a` | 21.8 MB | [Download AUST IUMS (arm64-v8a).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(arm64-v8a).apk) |
-| **Older 32-bit Android Phones** | `armeabi-v7a` | 20.0 MB | [Download AUST IUMS (armeabi-v7a).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(armeabi-v7a).apk) |
-| **Emulators / x86_64 Tablets & Chromebooks** | `x86_64` | 23.1 MB | [Download AUST IUMS (x86_64).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(x86_64).apk) |
+| **Most Modern Phones & Tablets** *(Recommended)* | `arm64-v8a` | 25.0 MB | [Download AUST IUMS (arm64-v8a).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(arm64-v8a).apk) |
+| **Older 32-bit Android Phones** | `armeabi-v7a` | 23.1 MB | [Download AUST IUMS (armeabi-v7a).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(armeabi-v7a).apk) |
+| **Emulators / x86_64 Tablets & Chromebooks** | `x86_64` | 26.3 MB | [Download AUST IUMS (x86_64).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(x86_64).apk) |
 
 > **Not sure which one to pick?** Choose **`AUST IUMS (arm64-v8a).apk`** — it works on virtually all Android phones and tablets made since 2017.
 
@@ -26,11 +26,11 @@ Click your device architecture below to start downloading the release APK immedi
 
 ## Key Features
 
-- **Live IUMS Integration (Option 1 Hybrid Sync):** Signs in through the official IUMS portal in-app, captures the session token encrypted in Android Keystore, and syncs live Student Profile, Gradesheets, Payments, and Notices.
-- **6-Department Class Routine & Explorer:** Structured offline-first routine database (`assets/data/aust_routines.json`) covering **BBA, CE, CSE, EEE, IPE & ME** (`ME` Spring 2026 included), with a dedicated **All Department Routines** filter explorer (`tool/convert_routines.dart` and `tool/update_me_routine.dart` to update each semester).
-- **CGPA Privacy Lock:** Hides CGPA on Home and locks the Results tab on every launch. New users set a **4-digit PIN** first (stored hashed locally), then devices with real fingerprint hardware offer optional **Fingerprint** unlock shown right beside the PIN box on every unlock.
-- **Spring 2026 Exam Countdown & Local Quiz Scheduler:** Live countdowns for Midterm & Semester Final exams plus custom per-account local quiz timers with automatic **24-hour-before** Android push notifications.
-- **Official Notices & 2027 Holidays:** Live official notice scraping from `aust.edu/notice` with persistent read state, plus the official 2027 AUST holiday calendar.
+- **Stay Signed In & Encrypted Offline Cache (v2.0):** Logs in through the official IUMS portal in-app, caches Profile, Gradesheets, and Payments encrypted in Android Keystore so the app opens instantly even offline, with smart 24h auto-sync and optional biometric-gated silent re-login.
+- **Section-Shared Quizzes & Exam Countdowns (v2.0):** Live countdowns for Midterm & Semester Final exams plus custom quizzes you can keep private or **share with your section** — classmates automatically receive them on Home with Pin, Hide, Report, and duplicate-detection support.
+- **Real-Time Push Notifications (v2.0):** Firebase Cloud Messaging push alerts for new official AUST notices (filtered to the last 14 days), section quiz updates, and OTA data updates, plus 24-hour-before local quiz reminders and per-channel notification toggles.
+- **6-Department Class Routine & OTA Data Updates:** Offline-first routine database covering **BBA, CE, CSE, EEE, IPE & ME**, academic calendar, and official 2027 holidays — bundled locally with automatic SHA-256-verified remote update support.
+- **CGPA Privacy Lock:** Hides CGPA on Home and locks the Results tab on every launch with a 4-digit PIN and optional Fingerprint unlock.
 - **Tablet & Phone Responsive:** Adaptive bottom navigation with 3D kinetic tab transitions on phones and a `NavigationRail` + 2-column grids on tablets.
 
 ## Build From Source

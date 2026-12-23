@@ -1,0 +1,51 @@
+name: Publish Android APK Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare release assets and notes
+        run: |
+          mkdir -p dist
+          cp "releases/AUST IUMS (arm64-v8a).apk" dist/app-arm64-v8a-release.apk
+          cp "releases/AUST IUMS (armeabi-v7a).apk" dist/app-armeabi-v7a-release.apk
+          cp "releases/AUST IUMS (x86_64).apk" dist/app-x86_64-release.apk
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("releases/latest.json", "utf8"));
+            fs.writeFileSync("dist/release_title.txt", m.name || ("AUST IUMS " + process.env.GITHUB_REF_NAME));
+            fs.writeFileSync("dist/release_notes.md", m.body || ("Release " + process.env.GITHUB_REF_NAME));
+          '
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          TITLE="$(cat dist/release_title.txt)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file dist/release_notes.md
+            gh release upload "$TAG" \
+              dist/app-arm64-v8a-release.apk \
+              dist/app-armeabi-v7a-release.apk \
+              dist/app-x86_64-release.apk \
+              --clobber
+          else
+            gh release create "$TAG" \
+              dist/app-arm64-v8a-release.apk \
+              dist/app-armeabi-v7a-release.apk \
+              dist/app-x86_64-release.apk \
+              --title "$TITLE" \
+              --notes-file dist/release_notes.md
+          fi

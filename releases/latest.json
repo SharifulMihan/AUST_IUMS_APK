@@ -1,29 +1,29 @@
 {
-  "tag_name": "v1.0.3",
-  "name": "AUST IUMS v1.0.3",
+  "tag_name": "v2.0.0",
+  "name": "AUST IUMS v2.0.0",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-23T11:41:33.232804Z",
-  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v1.0.3",
-  "body": "### What's New in AUST IUMS v1.0.3\r\n\r\n- **Minimalistic Home Semester Label:** Removed the green dot and pill border under the student's name for a cleaner, calmer Home dashboard header.\r\n- **More Tab Update Dot:** Added a subtle red notification dot on the **More** tab icon (phone bottom bar & tablet rail) whenever a new app update is available.\r\n- **Includes all v1.0.2 updates:** CDN-backed rate-limit-free updater, 30-minute update checks, Home **Update Available** banner, ME Spring 2026 routine, 2-second splash animation, and PIN-first CGPA fingerprint unlock.\n\n### SHA-256 Checksums\n\n```\n6fe91b14e9f2b61c1f8824783160a94db7d54a8d725b326382043fb382697d66  app-arm64-v8a-release.apk\n8d244af637056486454e4c734d082f133f46366b3389f86dfea75eb8ebbdd50d  app-armeabi-v7a-release.apk\n72595d8aaa9d17456c9b4172da2c1989207787949298b8893714fc96db9bc3fb  app-x86_64-release.apk\n```",
+  "published_at": "2026-12-23T15:38:44.849673Z",
+  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v2.0.0",
+  "body": "### What's New in AUST IUMS v2.0.0\n\n- **Stay Signed In & Encrypted Offline Cache:** Opens straight to your Home dashboard with your cached Profile, Results, and Payments even offline — no more re-logging in on every restart. Includes smart 24h sync status and optional biometric-gated silent re-login.\n- **Section-Shared Quizzes:** Share any quiz with your department & section so classmates automatically receive it on Home with duplicate detection, Pin, Hide, Report, and Withdraw controls.\n- **Real-Time Push Notifications:** Instant Firebase push alerts for official AUST notices (filtered to the last 14 days), section quiz updates, and remote routine/calendar updates, plus granular notification channel toggles in **More → Notifications**.\n- **OTA Routine, Calendar & Holiday Support:** Bundled with all 6-department Spring 2026 routines, academic calendar, and 2027 holidays, ready for instant over-the-air updates in future semesters.\n\n### SHA-256 Checksums\n\n```\na9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-release.apk\n14891d7d206996cf6d0efd3345690f3a72b7aeb4381d15c3e4ec060f57380137  app-armeabi-v7a-release.apk\nb83654a0150b29d48d6c2ed878839a82a4641fb80276504d6ccb258967382f32  app-x86_64-release.apk\n```",
   "assets": [
     {
       "name": "app-arm64-v8a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.3/app-arm64-v8a-release.apk",
-      "size": 22896647,
-      "digest": "sha256:6fe91b14e9f2b61c1f8824783160a94db7d54a8d725b326382043fb382697d66"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.0.0/app-arm64-v8a-release.apk",
+      "size": 26169257,
+      "digest": "sha256:a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6"
     },
     {
       "name": "app-armeabi-v7a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.3/app-armeabi-v7a-release.apk",
-      "size": 20926295,
-      "digest": "sha256:8d244af637056486454e4c734d082f133f46366b3389f86dfea75eb8ebbdd50d"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.0.0/app-armeabi-v7a-release.apk",
+      "size": 24248053,
+      "digest": "sha256:14891d7d206996cf6d0efd3345690f3a72b7aeb4381d15c3e4ec060f57380137"
     },
     {
       "name": "app-x86_64-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.3/app-x86_64-release.apk",
-      "size": 24263467,
-      "digest": "sha256:72595d8aaa9d17456c9b4172da2c1989207787949298b8893714fc96db9bc3fb"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.0.0/app-x86_64-release.apk",
+      "size": 27536077,
+      "digest": "sha256:b83654a0150b29d48d6c2ed878839a82a4641fb80276504d6ccb258967382f32"
     }
   ]
 }
