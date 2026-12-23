@@ -54,6 +54,45 @@ class AustNoticeService {
     return null;
   }
 
+  /// Parses an AUST notice date string into a [DateTime], or `null` when
+  /// the value cannot be parsed cleanly.
+  static DateTime? parseNoticeDate(String rawDate) =>
+      NoticeItem.parsePublishedDate(rawDate);
+
+  /// Keeps notices dated within [window] ending at [now].
+  ///
+  /// Drops unparsable dates when at least one notice has a parsed date.
+  /// If *none* of the notices have a parsed date (e.g. a site layout change),
+  /// keeps the first 10 items so the notice board is never completely empty.
+  static List<NoticeItem> filterRecent(
+    List<NoticeItem> notices,
+    DateTime now, {
+    Duration window = const Duration(days: 14),
+  }) {
+    if (notices.isEmpty) return const <NoticeItem>[];
+
+    final hasAnyParsed = notices.any((n) => n.publishedAt != null);
+    if (!hasAnyParsed) {
+      return notices.take(10).toList(growable: false);
+    }
+
+    final DateTime cutoff;
+    if (window.inSeconds % Duration.secondsPerDay == 0) {
+      cutoff = now.isUtc
+          ? DateTime.utc(now.year, now.month, now.day - window.inDays)
+          : DateTime(now.year, now.month, now.day - window.inDays);
+    } else {
+      final startOfDay = now.isUtc
+          ? DateTime.utc(now.year, now.month, now.day)
+          : DateTime(now.year, now.month, now.day);
+      cutoff = startOfDay.subtract(window);
+    }
+
+    return notices
+        .where((n) => n.publishedAt != null && !n.publishedAt!.isBefore(cutoff))
+        .toList(growable: false);
+  }
+
   /// Pure HTML parser for `https://aust.edu/notice` cards.
   static List<NoticeItem> parseNoticeListHtml(String htmlContent) {
     final document = html_parser.parse(htmlContent);
@@ -82,6 +121,7 @@ class AustNoticeService {
         if (month.isNotEmpty) month,
         if (year.isNotEmpty) year,
       ].join(' ');
+      final publishedAt = parseNoticeDate(dateLabel);
 
       final excerptEl = card.querySelector('.news_excerpt');
       var summary = excerptEl?.text.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
@@ -102,6 +142,7 @@ class AustNoticeService {
           summary: summary,
           body: summary,
           publishedAtLabel: dateLabel.isNotEmpty ? dateLabel : 'AUST Notice',
+          publishedAt: publishedAt,
           category: NoticeItem.inferCategory('', '$title $summary'),
           isUnread: results.length < 10,
           url: fullUrl,

@@ -23,12 +23,15 @@ class LiveIumsRepository implements IumsRepository {
     this._client, {
     AustNoticeService? noticeService,
     RoutineCatalogService? routineCatalog,
+    DateTime Function()? clock,
   })  : _noticeService = noticeService ?? AustNoticeService(),
-        _routineCatalog = routineCatalog ?? RoutineCatalogService();
+        _routineCatalog = routineCatalog ?? RoutineCatalogService(),
+        _clock = clock ?? DateTime.now;
 
   final IumsApiClient _client;
   final AustNoticeService _noticeService;
   final RoutineCatalogService _routineCatalog;
+  final DateTime Function() _clock;
 
   String? _cachedStudentId;
   StudentProfile? _cachedProfile;
@@ -506,7 +509,7 @@ class LiveIumsRepository implements IumsRepository {
     try {
       final official = await _noticeService.fetchOfficialNotices();
       if (official.isNotEmpty) {
-        return official;
+        return AustNoticeService.filterRecent(official, _clock());
       }
     } catch (_) {}
 
@@ -517,7 +520,8 @@ class LiveIumsRepository implements IumsRepository {
         final entries = response.data is List
             ? JsonParse.asMapList(response.data)
             : JsonParse.asMapList(JsonParse.asMap(response.data)['entries']);
-        return entries.map(NoticeItem.fromJson).toList(growable: false);
+        final parsed = entries.map(NoticeItem.fromJson).toList(growable: false);
+        return AustNoticeService.filterRecent(parsed, _clock());
       } on SessionExpiredFailure {
         rethrow;
       } catch (_) {}

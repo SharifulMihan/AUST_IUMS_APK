@@ -283,6 +283,7 @@ void main() {
 
       expect(notices[0].id, '3536');
       expect(notices[0].publishedAtLabel, '17 Dec 2026');
+      expect(notices[0].publishedAt, DateTime(2026, 12, 17));
       expect(notices[0].title, contains('Final Examination Schedule'));
       expect(notices[0].summary, isNot(endsWith('Read More')));
       expect(notices[0].url, 'https://aust.edu/notice/3536');

@@ -1,3 +1,5 @@
+import 'package:intl/intl.dart';
+
 import '../../../../core/utils/json_parse.dart';
 
 enum NoticeCategory { exam, academic, admin, holiday }
@@ -10,6 +12,7 @@ class NoticeItem {
     required this.body,
     required this.publishedAtLabel,
     required this.category,
+    this.publishedAt,
     this.isUnread = false,
     this.attachmentLabel,
     this.url,
@@ -20,6 +23,7 @@ class NoticeItem {
   final String summary;
   final String body;
   final String publishedAtLabel;
+  final DateTime? publishedAt;
   final NoticeCategory category;
   final bool isUnread;
   final String? attachmentLabel;
@@ -66,6 +70,43 @@ class NoticeItem {
     return NoticeCategory.academic;
   }
 
+  /// Parses a raw date value (epoch ms [int], ISO-8601 [String], or
+  /// `d MMM yyyy` / `d MMMM yyyy` [String]) into a [DateTime], or `null` when
+  /// the value cannot be parsed cleanly.
+  static DateTime? parsePublishedDate(Object? raw) {
+    if (raw is DateTime) return raw;
+    if (raw is int) {
+      return raw > 0 ? DateTime.fromMillisecondsSinceEpoch(raw) : null;
+    }
+    if (raw is! String) return null;
+
+    final trimmed = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (trimmed.isEmpty) return null;
+
+    final iso = DateTime.tryParse(trimmed);
+    if (iso != null) return iso;
+
+    final normalized = trimmed.split(' ').map((token) {
+      var clean = token.replaceAll(RegExp(r'\.+$'), '');
+      if (clean.toLowerCase() == 'sept') {
+        clean = 'Sep';
+      } else if (RegExp(r'^[A-Za-z]+$').hasMatch(clean)) {
+        clean = clean[0].toUpperCase() + clean.substring(1).toLowerCase();
+      }
+      return clean;
+    }).join(' ');
+
+    for (final pattern in const <String>['d MMM yyyy', 'd MMMM yyyy']) {
+      try {
+        final parsed = DateFormat(pattern, 'en_US').parseStrict(normalized);
+        return DateTime(parsed.year, parsed.month, parsed.day);
+      } catch (_) {
+        // Try the next format.
+      }
+    }
+    return null;
+  }
+
   factory NoticeItem.fromJson(Map<String, dynamic> json) {
     final payload = JsonParse.asString(json['payload']);
     final title = JsonParse.asString(
@@ -84,6 +125,15 @@ class NoticeItem {
       json['publishedAtLabel'] ?? json['producedOnJs'] ?? json['producedOn'],
       fallback: 'Recent',
     );
+    DateTime? publishedAt;
+    for (final candidate in <Object?>[
+      json['publishedAt'],
+      json['producedOn'],
+      json['publishedAtLabel'],
+    ]) {
+      publishedAt = parsePublishedDate(candidate);
+      if (publishedAt != null) break;
+    }
 
     final hasUnreadFlag = json.containsKey('isUnread');
     final consumedOn = JsonParse.asString(json['consumedOn']);
@@ -99,6 +149,7 @@ class NoticeItem {
       summary: summary,
       body: body,
       publishedAtLabel: published,
+      publishedAt: publishedAt,
       category: inferCategory(
         JsonParse.asString(json['category']),
         '$title $body',

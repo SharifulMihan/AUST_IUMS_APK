@@ -103,6 +103,11 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
     );
   }
 
+  void _openOfficialNotices(BuildContext context) {
+    final encoded = Uri.encodeQueryComponent(IumsEndpoints.officialNoticeUrl);
+    context.push('/portal?url=$encoded&title=AUST%20Notices');
+  }
+
   @override
   Widget build(BuildContext context) {
     final noticesAsync = ref.watch(noticesProvider);
@@ -119,11 +124,7 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
           ),
           IconButton(
             tooltip: 'Open aust.edu/notice',
-            onPressed: () {
-              final encoded =
-                  Uri.encodeQueryComponent(IumsEndpoints.officialNoticeUrl);
-              context.push('/portal?url=$encoded&title=AUST%20Notices');
-            },
+            onPressed: () => _openOfficialNotices(context),
             icon: const Icon(Icons.open_in_browser_rounded),
           ),
         ],
@@ -134,11 +135,7 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
           title: 'Could not load notices',
           message: err.toString(),
           onRetry: _refresh,
-          onOpenPortal: () {
-            final encoded =
-                Uri.encodeQueryComponent(IumsEndpoints.officialNoticeUrl);
-            context.push('/portal?url=$encoded&title=AUST%20Notices');
-          },
+          onOpenPortal: () => _openOfficialNotices(context),
         ),
         data: (items) {
           _markAllVisibleSeen(items);
@@ -225,14 +222,26 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
                   onRefresh: _refresh,
                   child: filtered.isEmpty
                       ? ListView(
-                          children: const [
-                            SizedBox(height: 48),
-                            EmptyStateView(
-                              icon: Icons.notifications_off_outlined,
-                              title: 'No notices found',
-                              message:
-                                  'Pull down to refresh or try another filter.',
-                            ),
+                          children: [
+                            const SizedBox(height: 48),
+                            if (items.isEmpty)
+                              EmptyStateView(
+                                icon: Icons.notifications_off_outlined,
+                                title: 'No notices in the last 14 days',
+                                message:
+                                    'Older notices are available on the official AUST website.',
+                                actionLabel: 'View all on aust.edu',
+                                onAction: () => _openOfficialNotices(context),
+                              )
+                            else
+                              EmptyStateView(
+                                icon: Icons.notifications_off_outlined,
+                                title: 'No notices found',
+                                message:
+                                    'Pull down to refresh or try another filter.',
+                                actionLabel: 'View all on aust.edu',
+                                onAction: () => _openOfficialNotices(context),
+                              ),
                           ],
                         )
                       : ListView.separated(

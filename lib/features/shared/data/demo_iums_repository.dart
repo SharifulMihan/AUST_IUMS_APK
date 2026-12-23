@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../../../core/network/aust_notice_service.dart';
 import '../domain/models/attendance_models.dart';
 import '../domain/models/notice_models.dart';
 import '../domain/models/payment_models.dart';
@@ -574,7 +575,8 @@ class DemoIumsRepository implements IumsRepository {
 
   @override
   Future<List<NoticeItem>> fetchNotices() async {
-    return const <NoticeItem>[
+    final now = DateTime.now();
+    final notices = <NoticeItem>[
       NoticeItem(
         id: 'N-2026-104',
         title: 'Fall 2026 Semester Final Examination Routine (Draft)',
@@ -585,6 +587,7 @@ class DemoIumsRepository implements IumsRepository {
             'Students who notice any overlapping course slots or scheduling conflicts must submit an application through their respective Departmental Office before 24 December 2026.\n\n'
             'Admit cards will be available in IUMS three days prior to the first examination once tuition dues are cleared.',
         publishedAtLabel: '2 hours ago',
+        publishedAt: now.subtract(const Duration(hours: 2)),
         category: NoticeCategory.exam,
         isUnread: true,
         attachmentLabel: 'Fall_2026_Final_Routine_Draft.pdf',
@@ -598,6 +601,7 @@ class DemoIumsRepository implements IumsRepository {
             'Students of all undergraduate engineering and architecture programs are reminded that the last date for paying the 2nd installment of Fall 2026 tuition fees without late fine is 28 December 2026.\n\n'
             'Payments can be completed via the designated bank booths or online payment gateway inside the official IUMS portal.',
         publishedAtLabel: 'Yesterday',
+        publishedAt: now.subtract(const Duration(days: 1)),
         category: NoticeCategory.admin,
         isUnread: true,
       ),
@@ -610,6 +614,7 @@ class DemoIumsRepository implements IumsRepository {
             'All 3rd Year 2nd Semester CSE teams enrolled in CSE3202 are requested to finalize their 3-member project groups and upload the 1-page architecture brief.\n\n'
             'Evaluation rubrics prioritize working prototypes, clean documentation, and live demonstration.',
         publishedAtLabel: '3 days ago',
+        publishedAt: now.subtract(const Duration(days: 3)),
         category: NoticeCategory.academic,
         isUnread: false,
         attachmentLabel: 'CSE3202_Showcase_Rubric.pdf',
@@ -623,9 +628,23 @@ class DemoIumsRepository implements IumsRepository {
             'In observance of the scheduled public holiday on 25 December 2026, all classes and laboratory sessions at AUST will remain suspended.\n\n'
             'Regular academic activities will resume on Saturday, 26 December 2026 as per the routine.',
         publishedAtLabel: '5 days ago',
+        publishedAt: now.subtract(const Duration(days: 5)),
         category: NoticeCategory.holiday,
         isUnread: false,
       ),
+      NoticeItem(
+        id: 'N-2026-090',
+        title: 'Earlier Semester Registration Archive Notice',
+        summary:
+            'Archived sample notice older than 14 days to verify recent-only filtering.',
+        body:
+            'This archived notice is older than the 14-day display window and should be filtered out by default.',
+        publishedAtLabel: '20 days ago',
+        publishedAt: now.subtract(const Duration(days: 20)),
+        category: NoticeCategory.admin,
+        isUnread: false,
+      ),
     ];
+    return AustNoticeService.filterRecent(notices, now);
   }
 }
