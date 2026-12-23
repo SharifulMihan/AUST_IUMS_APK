@@ -1,0 +1,23 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Initial production-mode deny-all baseline for provisioning the
+// `aust-iums-companion` Firestore database `(default)` in `asia-south1`.
+//
+// No collections or documents are accessible under this baseline.
+// Phase 5.2 replaces these rules with the shared-quiz data model,
+// validators, and scoped access controls.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny: reject all reads and writes across the entire database.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
