@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -306,8 +308,14 @@ class _NotificationSettingsSheet extends ConsumerWidget {
               title: const Text('AUST Notices'),
               subtitle: const Text('Official notices from aust.edu/notice'),
               value: prefs.noticesEnabled,
-              onChanged: (v) =>
-                  notifier.update(prefs.copyWith(noticesEnabled: v)),
+              onChanged: (v) {
+                if (v) {
+                  unawaited(
+                    ref.read(examNotificationServiceProvider).requestPermission(),
+                  );
+                }
+                notifier.update(prefs.copyWith(noticesEnabled: v));
+              },
             ),
             const Divider(),
             SwitchListTile(
@@ -316,8 +324,14 @@ class _NotificationSettingsSheet extends ConsumerWidget {
               subtitle:
                   const Text('Quizzes added by classmates in your section'),
               value: prefs.quizzesEnabled,
-              onChanged: (v) =>
-                  notifier.update(prefs.copyWith(quizzesEnabled: v)),
+              onChanged: (v) {
+                if (v) {
+                  unawaited(
+                    ref.read(examNotificationServiceProvider).requestPermission(),
+                  );
+                }
+                notifier.update(prefs.copyWith(quizzesEnabled: v));
+              },
             ),
             const Divider(),
             SwitchListTile(
@@ -326,8 +340,14 @@ class _NotificationSettingsSheet extends ConsumerWidget {
               title: const Text('Payment Due Alerts'),
               subtitle: const Text('New fee dues and D-7 / D-3 / D-1 reminders'),
               value: prefs.paymentsEnabled,
-              onChanged: (v) =>
-                  notifier.update(prefs.copyWith(paymentsEnabled: v)),
+              onChanged: (v) {
+                if (v) {
+                  unawaited(
+                    ref.read(examNotificationServiceProvider).requestPermission(),
+                  );
+                }
+                notifier.update(prefs.copyWith(paymentsEnabled: v));
+              },
             ),
             const Divider(),
             SwitchListTile(
@@ -336,8 +356,14 @@ class _NotificationSettingsSheet extends ConsumerWidget {
               subtitle:
                   const Text('Result publication & semester sync reminders'),
               value: prefs.syncUpdatesEnabled,
-              onChanged: (v) =>
-                  notifier.update(prefs.copyWith(syncUpdatesEnabled: v)),
+              onChanged: (v) {
+                if (v) {
+                  unawaited(
+                    ref.read(examNotificationServiceProvider).requestPermission(),
+                  );
+                }
+                notifier.update(prefs.copyWith(syncUpdatesEnabled: v));
+              },
             ),
             const SizedBox(height: AppSpacing.sm),
             Container(

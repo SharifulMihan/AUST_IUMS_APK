@@ -64,7 +64,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
     }
   }
 
-  void _openWhatIfSheet(BuildContext context, AcademicResults results) {
+  void _openCgpaCalculatorSheet(BuildContext context, AcademicResults results) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -72,10 +72,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
       ),
-      builder: (_) => _WhatIfCgpaSheet(
-        currentCgpa: results.cgpa,
-        completedCredits: results.completedCredits,
-      ),
+      builder: (_) => _CgpaCalculatorSheet(results: results),
     );
   }
 
@@ -177,11 +174,17 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.sm,
+                          children: [
+                            Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
                                   'Cumulative GPA',
@@ -196,13 +199,24 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                                 ),
                               ],
                             ),
-                          ),
-                          FilledButton.tonalIcon(
-                            onPressed: () => _openWhatIfSheet(context, results),
-                            icon: const Icon(Icons.calculate_outlined, size: 18),
-                            label: const Text('What-If'),
-                          ),
-                        ],
+                            FilledButton.tonalIcon(
+                              onPressed: () =>
+                                  _openCgpaCalculatorSheet(context, results),
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                minimumSize: const Size(0, 40),
+                              ),
+                              icon: const Icon(Icons.calculate_outlined, size: 18),
+                              label: const FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text('CGPA Calculator'),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(height: AppSpacing.sm),
                       Wrap(
@@ -525,181 +539,406 @@ class _SemesterCard extends StatelessWidget {
   }
 }
 
-class _WhatIfCgpaSheet extends StatefulWidget {
-  const _WhatIfCgpaSheet({
-    required this.currentCgpa,
-    required this.completedCredits,
-  });
+class _CgpaCalculatorSheet extends StatefulWidget {
+  const _CgpaCalculatorSheet({required this.results});
 
-  final double currentCgpa;
-  final double completedCredits;
+  final AcademicResults results;
 
   @override
-  State<_WhatIfCgpaSheet> createState() => _WhatIfCgpaSheetState();
+  State<_CgpaCalculatorSheet> createState() => _CgpaCalculatorSheetState();
 }
 
-class _WhatIfCgpaSheetState extends State<_WhatIfCgpaSheet> {
-  final List<_EditableCourse> _planned = <_EditableCourse>[
-    _EditableCourse(name: 'Theory Course 1', credits: 3.0, grade: 'A+'),
-    _EditableCourse(name: 'Theory Course 2', credits: 3.0, grade: 'A'),
-    _EditableCourse(name: 'Lab Course 1', credits: 1.5, grade: 'A+'),
+class _CgpaCalculatorSheetState extends State<_CgpaCalculatorSheet> {
+  static const List<double> _standardCredits = <double>[
+    0.75,
+    1.0,
+    1.5,
+    2.0,
+    3.0,
+    4.0,
   ];
+
+  SemesterResult? _sourceSemester;
+  late List<_EditableCourse> _initialCourses;
+  late List<_EditableCourse> _courses;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final sem in widget.results.semesters) {
+      if (sem.courses.isNotEmpty) {
+        _sourceSemester = sem;
+        break;
+      }
+    }
+
+    if (_sourceSemester != null) {
+      _initialCourses = _sourceSemester!.courses
+          .map(
+            (c) => _EditableCourse(
+              code: c.courseCode,
+              name: c.courseTitle,
+              credits: c.credits > 0 ? c.credits : 3.0,
+              grade: CgpaCalculator.isPublishedGrade(c.gradeLetter)
+                  ? c.gradeLetter.trim().toUpperCase()
+                  : (c.gradePoint > 0
+                      ? CgpaCalculator.nearestLetterForGradePoint(c.gradePoint)
+                      : 'A'),
+            ),
+          )
+          .toList(growable: false);
+    } else {
+      _initialCourses = <_EditableCourse>[
+        _EditableCourse(code: '', name: 'Theory Course 1', credits: 3.0, grade: 'A'),
+        _EditableCourse(code: '', name: 'Theory Course 2', credits: 3.0, grade: 'A'),
+        _EditableCourse(code: '', name: 'Theory Course 3', credits: 3.0, grade: 'A'),
+        _EditableCourse(code: '', name: 'Theory Course 4', credits: 3.0, grade: 'A'),
+        _EditableCourse(code: '', name: 'Theory Course 5', credits: 3.0, grade: 'A'),
+        _EditableCourse(code: '', name: 'Lab Course 1', credits: 1.5, grade: 'A'),
+        _EditableCourse(code: '', name: 'Lab Course 2', credits: 1.5, grade: 'A'),
+        _EditableCourse(code: '', name: 'Lab Course 3', credits: 1.5, grade: 'A'),
+        _EditableCourse(code: '', name: 'Lab Course 4', credits: 1.5, grade: 'A'),
+      ];
+    }
+    _courses = _initialCourses.map((c) => c.copy()).toList(growable: true);
+  }
+
+  bool get _isModified {
+    if (_courses.length != _initialCourses.length) return true;
+    for (var i = 0; i < _courses.length; i++) {
+      final a = _courses[i];
+      final b = _initialCourses[i];
+      if (a.code != b.code ||
+          a.name != b.name ||
+          a.credits != b.credits ||
+          a.grade != b.grade) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _resetCourses() {
+    setState(() {
+      _courses = _initialCourses.map((c) => c.copy()).toList(growable: true);
+    });
+  }
+
+  static String _formatCreditNumber(double cr) {
+    if ((cr * 100).round() % 10 != 0) {
+      return cr.toStringAsFixed(2);
+    }
+    return cr.toStringAsFixed(1);
+  }
+
+  static List<double> _creditOptionsFor(double current) {
+    final opts = <double>[..._standardCredits];
+    if (!opts.any((v) => (v - current).abs() < 0.001)) {
+      opts.add(current);
+      opts.sort();
+    }
+    return opts;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final projected = CgpaCalculator.projectCgpa(
-      currentCgpa: widget.currentCgpa,
-      completedCredits: widget.completedCredits,
-      plannedCourses: _planned
-          .map(
-            (e) => PlannedCourse(
-              title: e.name,
-              credits: e.credits,
-              targetGradePoint: CgpaCalculator.gradePointForLetter(e.grade),
-            ),
-          )
-          .toList(growable: false),
-    );
-    final diff = projected - widget.currentCgpa;
-    final semantic = context.semantic;
+    final planned = _courses
+        .map(
+          (e) => PlannedCourse(
+            title: e.name,
+            credits: e.credits,
+            targetGradePoint: CgpaCalculator.gradePointForLetter(e.grade),
+          ),
+        )
+        .toList(growable: false);
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        AppSpacing.md,
-        0,
-        AppSpacing.md,
-        MediaQuery.viewInsetsOf(context).bottom + AppSpacing.lg,
-      ),
-      child: SingleChildScrollView(
+    final projected = CgpaCalculator.projectCgpa(
+      currentCgpa: widget.results.cgpa,
+      completedCredits: widget.results.completedCredits,
+      plannedCourses: planned,
+    );
+    final semGpa = CgpaCalculator.semesterGpa(planned);
+    final totalPlannedCredits =
+        planned.fold<double>(0.0, (sum, c) => sum + c.credits);
+    final diff = projected - widget.results.cgpa;
+    final semantic = context.semantic;
+    final primary = context.colors.primary;
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.84;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          0,
+          AppSpacing.md,
+          MediaQuery.viewInsetsOf(context).bottom + AppSpacing.md,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'What-If CGPA Calculator',
-              style: context.textTheme.titleLarge,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'CGPA Calculator',
+                    style: context.textTheme.titleLarge,
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _isModified ? _resetCourses : null,
+                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                  label: const Text('Reset'),
+                ),
+              ],
             ),
-            const SizedBox(height: 4),
             Text(
-              'Simulate expected grades for your current semester.',
+              _sourceSemester != null
+                  ? '${_courses.length} courses pre-filled from ${_sourceSemester!.shortLabel} · Change grades to update CGPA'
+                  : 'Adjust subject grades to see your updated CGPA',
               style: context.textTheme.bodySmall,
             ),
-            const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: AppSpacing.sm),
             AppCard(
               color: semantic.subtleSurface,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Projected CGPA',
+                          'Updated CGPA',
                           style: context.textTheme.labelMedium,
                         ),
+                        const SizedBox(height: 2),
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              projected.toStringAsFixed(2),
+                              style: AppTheme.tabularNumbersStyle(
+                                context.textTheme.displaySmall!,
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: diff >= 0
+                                    ? semantic.successContainer
+                                    : semantic.warningContainer,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.pill),
+                              ),
+                              child: Text(
+                                '${diff >= 0 ? '+' : ''}${diff.toStringAsFixed(2)}',
+                                style: AppTheme.tabularNumbersStyle(
+                                  context.textTheme.labelMedium!.copyWith(
+                                    color: diff >= 0
+                                        ? semantic.success
+                                        : semantic.warning,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
                         Text(
-                          projected.toStringAsFixed(2),
+                          'Current: ${widget.results.cgpa.toStringAsFixed(2)}',
                           style: AppTheme.tabularNumbersStyle(
-                            context.textTheme.displaySmall!,
+                            context.textTheme.bodySmall!,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: diff >= 0
-                          ? semantic.successContainer
-                          : semantic.warningContainer,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                    ),
-                    child: Text(
-                      '${diff >= 0 ? '+' : ''}${diff.toStringAsFixed(2)}',
-                      style: AppTheme.tabularNumbersStyle(
-                        context.textTheme.labelLarge!.copyWith(
-                          color: diff >= 0 ? semantic.success : semantic.warning,
+                  const SizedBox(width: AppSpacing.sm),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        'Semester GPA',
+                        style: context.textTheme.labelSmall,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        semGpa.toStringAsFixed(2),
+                        style: AppTheme.tabularNumbersStyle(
+                          context.textTheme.titleLarge!.copyWith(
+                            color: primary,
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
-                    ),
+                      Text(
+                        '${_formatCreditNumber(totalPlannedCredits)} cr',
+                        style: AppTheme.tabularNumbersStyle(
+                          context.textTheme.bodySmall!,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: AppSpacing.md),
-            for (var i = 0; i < _planned.length; i++) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _planned[i].name,
-                      style: context.textTheme.titleSmall,
-                    ),
-                  ),
-                  DropdownButton<double>(
-                    value: _planned[i].credits,
-                    underline: const SizedBox.shrink(),
-                    items: const <double>[1.5, 2.0, 3.0, 4.0]
-                        .map(
-                          (cr) => DropdownMenuItem<double>(
-                            value: cr,
-                            child: Text('${cr.toStringAsFixed(1)} cr'),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (cr) {
-                      if (cr != null) {
-                        setState(() => _planned[i].credits = cr);
-                      }
-                    },
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  DropdownButton<String>(
-                    value: _planned[i].grade,
-                    underline: const SizedBox.shrink(),
-                    items: CgpaCalculator.austScale.keys
-                        .map(
-                          (g) => DropdownMenuItem<String>(
-                            value: g,
-                            child: Text(g),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (g) {
-                      if (g != null) {
-                        setState(() => _planned[i].grade = g);
-                      }
-                    },
-                  ),
-                  IconButton(
-                    tooltip: 'Remove course',
-                    onPressed: _planned.length > 1
-                        ? () => setState(() => _planned.removeAt(i))
-                        : null,
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                  ),
-                ],
-              ),
-              if (i < _planned.length - 1) const Divider(),
-            ],
             const SizedBox(height: AppSpacing.sm),
-            OutlinedButton.icon(
-              onPressed: () {
-                setState(() {
-                  _planned.add(
-                    _EditableCourse(
-                      name: 'Course ${_planned.length + 1}',
-                      credits: 3.0,
-                      grade: 'A',
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: _courses.length + 1,
+                separatorBuilder: (_, idx) => idx < _courses.length - 1
+                    ? const Divider()
+                    : const SizedBox(height: AppSpacing.xs),
+                itemBuilder: (context, i) {
+                  if (i == _courses.length) {
+                    return Padding(
+                      padding: const EdgeInsets.only(
+                        top: AppSpacing.xs,
+                        bottom: AppSpacing.xs,
+                      ),
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _courses.add(
+                              _EditableCourse(
+                                code: '',
+                                name: 'Course ${_courses.length + 1}',
+                                credits: 3.0,
+                                grade: 'A',
+                              ),
+                            );
+                          });
+                        },
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text('Add Course'),
+                      ),
+                    );
+                  }
+
+                  final course = _courses[i];
+                  final creditOptions = _creditOptionsFor(course.credits);
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (course.code.isNotEmpty)
+                                Text(
+                                  course.code,
+                                  style: context.textTheme.labelMedium?.copyWith(
+                                    color: primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              Text(
+                                course.name,
+                                style: course.code.isNotEmpty
+                                    ? context.textTheme.bodySmall
+                                    : context.textTheme.titleSmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              DropdownButton<double>(
+                                value: course.credits,
+                                isDense: true,
+                                isExpanded: true,
+                                underline: const SizedBox.shrink(),
+                                style: AppTheme.tabularNumbersStyle(
+                                  context.textTheme.labelMedium!,
+                                ),
+                                selectedItemBuilder: (context) => creditOptions
+                                    .map(
+                                      (cr) => Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            '${_formatCreditNumber(cr)} cr',
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                    .toList(growable: false),
+                                items: creditOptions
+                                    .map(
+                                      (cr) => DropdownMenuItem<double>(
+                                        value: cr,
+                                        child: Text(
+                                          '${_formatCreditNumber(cr)} cr',
+                                        ),
+                                      ),
+                                    )
+                                    .toList(growable: false),
+                                onChanged: (cr) {
+                                  if (cr != null) {
+                                    setState(() => course.credits = cr);
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        DropdownButton<String>(
+                          value: course.grade,
+                          isDense: true,
+                          underline: const SizedBox.shrink(),
+                          style: AppTheme.tabularNumbersStyle(
+                            context.textTheme.labelLarge!,
+                          ),
+                          items: CgpaCalculator.austScale.entries
+                              .map(
+                                (entry) => DropdownMenuItem<String>(
+                                  value: entry.key,
+                                  child: Text(
+                                    '${entry.value.toStringAsFixed(2)} (${entry.key})',
+                                  ),
+                                ),
+                              )
+                              .toList(growable: false),
+                          onChanged: (g) {
+                            if (g != null) {
+                              setState(() => course.grade = g);
+                            }
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Remove course',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          onPressed: _courses.length > 1
+                              ? () => setState(() => _courses.removeAt(i))
+                              : null,
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        ),
+                      ],
                     ),
                   );
-                });
-              },
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('Add Course'),
+                },
+              ),
             ),
           ],
         ),
@@ -710,14 +949,23 @@ class _WhatIfCgpaSheetState extends State<_WhatIfCgpaSheet> {
 
 class _EditableCourse {
   _EditableCourse({
+    required this.code,
     required this.name,
     required this.credits,
     required this.grade,
   });
 
+  final String code;
   final String name;
   double credits;
   String grade;
+
+  _EditableCourse copy() => _EditableCourse(
+        code: code,
+        name: name,
+        credits: credits,
+        grade: grade,
+      );
 }
 
 class _LockedResultsView extends StatelessWidget {

@@ -63,9 +63,10 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   Future<void> _maybePromptNotificationPermission() async {
-    final shouldPrompt = ref.read(pendingNotificationPromptProvider);
-    if (!shouldPrompt) return;
-    ref.read(pendingNotificationPromptProvider.notifier).state = false;
+    final pendingFlag = ref.read(pendingNotificationPromptProvider);
+    if (pendingFlag) {
+      ref.read(pendingNotificationPromptProvider.notifier).state = false;
+    }
 
     final session = ref.read(appSessionProvider);
     final repo = ref.read(iumsRepositoryProvider);
@@ -78,11 +79,17 @@ class _AppShellState extends ConsumerState<AppShell>
     }
     if (prefs.notificationPromptShown) return;
 
+    final notifService = ref.read(examNotificationServiceProvider);
+    if (!pendingFlag) {
+      final enabled = await notifService.areNotificationsEnabled();
+      if (enabled != false || !mounted) return;
+    }
+
     await prefs.setNotificationPromptShown(true);
     if (!mounted) return;
     final allow = await showNotificationPermissionDialog(context);
     if (allow) {
-      await ref.read(examNotificationServiceProvider).requestPermission();
+      await notifService.requestPermission();
     }
   }
 

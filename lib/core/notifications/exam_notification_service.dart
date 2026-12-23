@@ -75,6 +75,8 @@ abstract final class ExamNotificationPlanner {
       final twentyFourHoursBefore =
           quiz.dateTime.subtract(const Duration(hours: 24));
       final oneHourBefore = quiz.dateTime.subtract(const Duration(hours: 1));
+      final fifteenMinutesBefore =
+          quiz.dateTime.subtract(const Duration(minutes: 15));
 
       if (twentyFourHoursBefore.isAfter(now)) {
         reminders.add(
@@ -98,11 +100,37 @@ abstract final class ExamNotificationPlanner {
             payload: 'quiz:${quiz.id}',
           ),
         );
+      } else if (fifteenMinutesBefore.isAfter(now)) {
+        reminders.add(
+          PlannedExamNotification(
+            id: _stableQuizNotificationId(quiz.id),
+            title: 'Quiz in 15 Minutes: ${quiz.subjectName}',
+            body:
+                'Scheduled at ${timeFmt.format(quiz.dateTime)}$topicSuffix',
+            scheduledAt: fifteenMinutesBefore,
+            payload: 'quiz:${quiz.id}',
+          ),
+        );
       }
     }
 
     reminders.sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
     return reminders;
+  }
+
+  /// Returns a concise label describing when the scheduled reminder will fire,
+  /// or `null` if the quiz is too soon for an advance reminder.
+  static String? reminderLeadLabel(DateTime quizDateTime, DateTime now) {
+    if (quizDateTime.subtract(const Duration(hours: 24)).isAfter(now)) {
+      return '24h before';
+    }
+    if (quizDateTime.subtract(const Duration(hours: 1)).isAfter(now)) {
+      return '1h before';
+    }
+    if (quizDateTime.subtract(const Duration(minutes: 15)).isAfter(now)) {
+      return '15m before';
+    }
+    return null;
   }
 }
 
@@ -111,6 +139,8 @@ abstract final class ExamNotificationPlanner {
 class ExamNotificationService {
   ExamNotificationService({FlutterLocalNotificationsPlugin? plugin})
       : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+
+  static const String smallIconName = 'ic_stat_notification';
 
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
@@ -139,7 +169,7 @@ class ExamNotificationService {
         _tzInitialized = true;
       }
 
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidInit = AndroidInitializationSettings(smallIconName);
       const initSettings = InitializationSettings(android: androidInit);
       await _plugin.initialize(
         initSettings,
@@ -183,7 +213,7 @@ class ExamNotificationService {
             importance: channel.importance,
             priority: priority,
             color: const Color(0xFF047857),
-            icon: '@mipmap/ic_launcher',
+            icon: smallIconName,
           );
           await _plugin.show(
             id,
@@ -195,18 +225,77 @@ class ExamNotificationService {
         } catch (_) {}
       });
 
-  /// Requests Android 13+ notification permission if not yet granted.
-  Future<void> requestPermission() async {
-    if (kIsWeb) return;
+  /// Immediately posts a high-priority confirmation notification in the phone
+  /// notification panel when a student adds or shares a quiz schedule.
+  Future<void> showQuizScheduledNotification({
+    required String quizId,
+    required String subjectName,
+    required DateTime dateTime,
+    String topic = '',
+    bool isShared = false,
+    String? sectionLabel,
+  }) async {
+    final timeFmt = DateFormat('EEE, d MMM · h:mm a');
+    final cleanTopic = topic.trim();
+    final lead = ExamNotificationPlanner.reminderLeadLabel(
+      dateTime,
+      DateTime.now(),
+    );
+    final parts = <String>[
+      timeFmt.format(dateTime),
+      if (cleanTopic.isNotEmpty) cleanTopic,
+      if (isShared && sectionLabel != null && sectionLabel.trim().isNotEmpty)
+        'Shared with ${sectionLabel.trim()}',
+      if (lead != null) 'Reminder $lead',
+    ];
+    final notifId =
+        2000000 + (ExamNotificationPlanner._stableQuizNotificationId(quizId) % 900000);
+    await showImmediate(
+      id: notifId,
+      channelId: isShared
+          ? NotificationChannels.quizzesId
+          : NotificationChannels.examsId,
+      title: isShared
+          ? 'Quiz Shared: $subjectName'
+          : 'Quiz Scheduled: $subjectName',
+      body: parts.join(' · '),
+      payload: 'quiz:$quizId',
+    );
+  }
+
+  /// Checks whether OS notifications are currently enabled on Android.
+  /// Returns `null` on unsupported/headless test platforms.
+  Future<bool?> areNotificationsEnabled() async {
+    if (kIsWeb) return null;
     try {
       if (!_initialized) await initialize();
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
-      await androidImpl?.requestNotificationsPermission();
-    } catch (_) {}
+      if (androidImpl == null) return null;
+      return await androidImpl.areNotificationsEnabled();
+    } catch (_) {
+      return null;
+    }
   }
 
-  /// Resyncs all scheduled 24-hour exam and quiz notifications cleanly.
+  /// Requests Android 13+ notification permission if not yet granted and
+  /// returns `true` when notifications are allowed (or not gated by OS prompt).
+  Future<bool> requestPermission() async {
+    if (kIsWeb) return false;
+    try {
+      if (!_initialized) await initialize();
+      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (androidImpl == null) return true;
+      final granted = await androidImpl.requestNotificationsPermission();
+      if (granted != null) return granted;
+      return (await androidImpl.areNotificationsEnabled()) ?? true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Resyncs all scheduled exam and quiz notifications cleanly.
   /// Serialized so overlapping calls can never cancel each other's alarms.
   Future<void> syncReminders({
     required List<ScheduledQuiz> quizzes,
@@ -218,7 +307,17 @@ class ExamNotificationService {
           if (!_initialized) await initialize();
           if (!_initialized) return;
 
-          for (final oldId in _scheduledExamAndQuizIds) {
+          final idsToCancel = <int>{..._scheduledExamAndQuizIds};
+          try {
+            final pending = await _plugin.pendingNotificationRequests();
+            for (final req in pending) {
+              if (req.id >= 1000 && req.id < 1000000) {
+                idsToCancel.add(req.id);
+              }
+            }
+          } catch (_) {}
+
+          for (final oldId in idsToCancel) {
             await _plugin.cancel(oldId);
           }
           _scheduledExamAndQuizIds.clear();
@@ -236,7 +335,7 @@ class ExamNotificationService {
             importance: Importance.high,
             priority: Priority.high,
             color: const Color(0xFF047857),
-            icon: '@mipmap/ic_launcher',
+            icon: smallIconName,
           );
           final details = NotificationDetails(android: androidDetails);
 

@@ -382,6 +382,32 @@ abstract final class CgpaCalculator {
     return enriched.reversed.toList(growable: false);
   }
 
+  static double semesterGpa(List<PlannedCourse> courses) {
+    var totalCredits = 0.0;
+    var totalPoints = 0.0;
+    for (final course in courses) {
+      if (course.credits <= 0) continue;
+      totalCredits += course.credits;
+      totalPoints += course.credits * course.targetGradePoint.clamp(0.0, 4.0);
+    }
+    if (totalCredits <= 0) return 0.0;
+    return totalPoints / totalCredits;
+  }
+
+  static String nearestLetterForGradePoint(double gp) {
+    if (gp <= 0) return 'A';
+    var bestLetter = 'A';
+    var bestDiff = double.infinity;
+    austScale.forEach((letter, value) {
+      final diff = (value - gp).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestLetter = letter;
+      }
+    });
+    return bestLetter;
+  }
+
   static double projectCgpa({
     required double currentCgpa,
     required double completedCredits,

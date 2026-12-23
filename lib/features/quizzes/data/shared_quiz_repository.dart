@@ -312,7 +312,8 @@ class SharedQuizRepository {
     await batch.commit();
   }
 
-  /// Fire-and-forget ping to Cloudflare Worker `/quiz/notify` (retries once).
+  /// Fire-and-forget ping to Cloudflare Worker `/quiz/notify` (retries with
+  /// backoff so Firestore server-timestamp visibility never races the push).
   Future<void> _notifyWorker({
     required String sectionKey,
     required String quizId,
@@ -323,8 +324,12 @@ class SharedQuizRepository {
 
     final endpoint =
         '${_workerBaseUrl.replaceAll(RegExp(r'/+$'), '')}/quiz/notify';
+    const backoff = <Duration>[
+      Duration(seconds: 1),
+      Duration(seconds: 3),
+    ];
 
-    for (var attempt = 0; attempt < 2; attempt++) {
+    for (var attempt = 0; attempt < 3; attempt++) {
       try {
         final idToken = await _auth.currentUser?.getIdToken();
         if (idToken == null || idToken.isEmpty) return;
@@ -344,8 +349,8 @@ class SharedQuizRepository {
         if (res.statusCode == 200) return;
       } catch (_) {}
 
-      if (attempt == 0) {
-        await Future<void>.delayed(const Duration(seconds: 2));
+      if (attempt < backoff.length) {
+        await Future<void>.delayed(backoff[attempt]);
       }
     }
   }

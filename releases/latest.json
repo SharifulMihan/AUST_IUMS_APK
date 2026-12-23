@@ -1,29 +1,29 @@
 {
-  "tag_name": "v2.0.1",
-  "name": "AUST IUMS v2.0.1",
+  "tag_name": "v2.0.2",
+  "name": "AUST IUMS v2.0.2",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-23T17:32:14.127404Z",
-  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v2.0.1",
-  "body": "- Moved Auto-Sync & Notifications into dedicated Settings with cleaner UI\n- Fixed class routine not showing when account is unsynced\n- Moved fingerprint unlock icon below the 0 key on PIN pad\n- Fixed automatic update popup & More tab alert dot\n- Cleaner update and About popups\n\n### SHA-256 Checksums\n\n```\n1abfc2590273bd68bfa59ef90396cdfb6807234d4c2b2907eaa56925a5f7d6ff  app-arm64-v8a-release.apk\n8116bdbd6323747b39643d33ae5036cf593870d21fc59247c4d47b50062fb4a6  app-armeabi-v7a-release.apk\n3f232512af605b8591afd22a9e6d35993134f0e7f85962ae6d9ff2ac27d22527  app-x86_64-release.apk\n```",
+  "published_at": "2026-12-23T18:15:42.093480Z",
+  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v2.0.2",
+  "body": "- Cleaner student header in More with Year & Sem below ID\n- Upgraded What-If to full CGPA Calculator pre-filled from last semester\n- Fixed quiz schedule notifications appearing in phone notification panel\n- Added monochrome notification icon & Android 13+ permission handling\n\n### SHA-256 Checksums\n\n```\n0ece74be7db6e6adbf0d8f84fd46e9c7f3230a7c213a38f4df3dbb7467fae296  app-arm64-v8a-release.apk\nc19e27bb3ea5e5c46e98ec35bc03cdba6dc35e6019530f6495483ccfa2dc19f3  app-armeabi-v7a-release.apk\n09a891cecd214799f4374bc2b96ec7f4e05c8abe47160aef071909aabe75ecfd  app-x86_64-release.apk\n```",
   "assets": [
     {
       "name": "app-arm64-v8a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.0.1/app-arm64-v8a-release.apk",
-      "size": 26234729,
-      "digest": "sha256:1abfc2590273bd68bfa59ef90396cdfb6807234d4c2b2907eaa56925a5f7d6ff"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.0.2/app-arm64-v8a-release.apk",
+      "size": 26235533,
+      "digest": "sha256:0ece74be7db6e6adbf0d8f84fd46e9c7f3230a7c213a38f4df3dbb7467fae296"
     },
     {
       "name": "app-armeabi-v7a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.0.1/app-armeabi-v7a-release.apk",
-      "size": 24264373,
-      "digest": "sha256:8116bdbd6323747b39643d33ae5036cf593870d21fc59247c4d47b50062fb4a6"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.0.2/app-armeabi-v7a-release.apk",
+      "size": 24281561,
+      "digest": "sha256:c19e27bb3ea5e5c46e98ec35bc03cdba6dc35e6019530f6495483ccfa2dc19f3"
     },
     {
       "name": "app-x86_64-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.0.1/app-x86_64-release.apk",
-      "size": 27601549,
-      "digest": "sha256:3f232512af605b8591afd22a9e6d35993134f0e7f85962ae6d9ff2ac27d22527"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.0.2/app-x86_64-release.apk",
+      "size": 27602353,
+      "digest": "sha256:09a891cecd214799f4374bc2b96ec7f4e05c8abe47160aef071909aabe75ecfd"
     }
   ]
 }

@@ -90,7 +90,7 @@ Future<bool> showNotificationPermissionDialog(BuildContext context) async {
         '• Quizzes shared by classmates in your section\n'
         '• Upcoming exam & quiz countdown reminders\n'
         '• Tuition & transport fee due deadlines\n\n'
-        'You can customize or mute any category anytime in More → Notifications.',
+        'You can customize or mute any category anytime in More → Settings → Notifications.',
       ),
       actions: [
         TextButton(

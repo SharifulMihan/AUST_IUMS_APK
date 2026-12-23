@@ -85,11 +85,15 @@ class ExamsScreen extends ConsumerWidget {
       return;
     }
 
+    final notifService = ref.read(examNotificationServiceProvider);
+    final quizzesEnabled = ref.read(notificationPrefsProvider).quizzesEnabled;
+
     if (result.shareToSection &&
         sharedRepo != null &&
         sectionKey != null &&
         result.dateTime != null) {
       try {
+        final granted = await notifService.requestPermission();
         final quizId = await sharedRepo.createSharedQuiz(
           sectionKey: sectionKey,
           subjectName: result.subjectName,
@@ -99,11 +103,23 @@ class ExamsScreen extends ConsumerWidget {
         await ref
             .read(localQuizPersonalProvider.notifier)
             .recordCreatedQuiz(quizId);
+        if (quizzesEnabled) {
+          await notifService.showQuizScheduledNotification(
+            quizId: quizId,
+            subjectName: result.subjectName,
+            dateTime: result.dateTime!,
+            topic: result.topic,
+            isShared: true,
+            sectionLabel: sectionDisplayLabel,
+          );
+        }
         if (context.mounted) {
           messenger.showSnackBar(
             SnackBar(
               content: Text(
-                'Shared "${result.subjectName}" with ${sectionDisplayLabel ?? 'your section'}!',
+                granted
+                    ? 'Shared "${result.subjectName}" with ${sectionDisplayLabel ?? 'your section'}!'
+                    : 'Shared "${result.subjectName}". Enable notifications in Android Settings for alerts.',
               ),
             ),
           );
@@ -119,14 +135,24 @@ class ExamsScreen extends ConsumerWidget {
     }
 
     if (result.privateQuiz != null) {
-      await ref
-          .read(scheduledQuizzesProvider.notifier)
-          .addQuiz(result.privateQuiz!);
+      final quiz = result.privateQuiz!;
+      final granted = await notifService.requestPermission();
+      await ref.read(scheduledQuizzesProvider.notifier).addQuiz(quiz);
+      if (quizzesEnabled) {
+        await notifService.showQuizScheduledNotification(
+          quizId: quiz.id,
+          subjectName: quiz.subjectName,
+          dateTime: quiz.dateTime,
+          topic: quiz.topic,
+        );
+      }
       if (context.mounted) {
         messenger.showSnackBar(
           SnackBar(
             content: Text(
-              'Quiz countdown set for ${result.privateQuiz!.subjectName} · Auto reminder 24h before',
+              granted
+                  ? 'Quiz countdown set for ${quiz.subjectName} · Notification sent'
+                  : 'Quiz countdown set for ${quiz.subjectName}. Enable notifications in Android Settings for alerts.',
             ),
           ),
         );

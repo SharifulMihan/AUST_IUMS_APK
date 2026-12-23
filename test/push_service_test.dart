@@ -193,6 +193,36 @@ void main() {
       );
       expect(prefs.subscribedSectionTopic, isNull);
     });
+
+    test('syncTopics forceResubscribe re-subscribes matching section topic', () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      final transport = _FakeTopicTransport();
+      final service = PushService(
+        notificationService: ExamNotificationService(),
+        prefs: prefs,
+        transport: transport,
+      );
+
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        sectionKey: 'spring2026_cse_2-1_b',
+      );
+      final countBefore = transport.subscribed
+          .where((t) => t == 'sec_spring2026_cse_2-1_b')
+          .length;
+      expect(countBefore, 1);
+
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        sectionKey: 'spring2026_cse_2-1_b',
+        forceResubscribe: true,
+      );
+      final countAfter = transport.subscribed
+          .where((t) => t == 'sec_spring2026_cse_2-1_b')
+          .length;
+      expect(countAfter, 2);
+    });
   });
 
   group('BackgroundTasks fallback notice diffing', () {

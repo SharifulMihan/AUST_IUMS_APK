@@ -17,6 +17,18 @@ import '../../update/presentation/app_update_sheet.dart';
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
 
+  /// Formats `'2nd Year · 1st Semester'` into `'2nd Year 1st Sem'` for the
+  /// compact student card underneath the ID line.
+  static String formatCompactYearSemester(String? raw) {
+    final cleaned = raw?.trim() ?? '';
+    if (cleaned.isEmpty) return 'View Profile';
+    return cleaned
+        .replaceAll(RegExp(r'\s*·\s*'), ' ')
+        .replaceAll(RegExp(r'\bSemester\b', caseSensitive: false), 'Sem')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   void _showAboutDialog(BuildContext context) {
     final primary = context.colors.primary;
     showDialog<void>(
@@ -148,8 +160,17 @@ class MoreScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'ID: ${profile?.id ?? session.studentId ?? 'Portal'} · ${profile?.yearSemester ?? 'View Profile'}',
+                          'ID: ${profile?.id ?? session.studentId ?? 'Portal'}',
                           style: context.textTheme.bodySmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          formatCompactYearSemester(profile?.yearSemester),
+                          style: context.textTheme.bodySmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ],
                     ),

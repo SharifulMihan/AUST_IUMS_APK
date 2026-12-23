@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:aust_iums/app/app.dart';
 import 'package:aust_iums/app/providers.dart';
+import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/security/biometric_auth_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
@@ -11,10 +12,13 @@ import 'package:aust_iums/core/update/app_update_service.dart';
 import 'package:aust_iums/design/components/state_views.dart';
 import 'package:aust_iums/design/components/student_avatar.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
+import 'package:aust_iums/features/exams/presentation/exams_screen.dart';
 import 'package:aust_iums/features/more/presentation/more_screen.dart';
 import 'package:aust_iums/features/profile/presentation/profile_screen.dart';
+import 'package:aust_iums/features/results/presentation/results_screen.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
+import 'package:aust_iums/features/shared/domain/models/result_models.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
@@ -1213,6 +1217,220 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
     expect(switchTheme.trackOutlineColor?.resolve(<WidgetState>{}), isNotNull);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'MoreScreen displays compact year/sem line directly below student ID',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    expect(
+      MoreScreen.formatCompactYearSemester('2nd Year · 1st Semester'),
+      '2nd Year 1st Sem',
+    );
+
+    final app = await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+    );
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+
+    final idFinder = find.text('ID: 20230104088');
+    final semFinder = find.text('3rd Year 2nd Sem');
+    expect(idFinder, findsOneWidget);
+    expect(semFinder, findsOneWidget);
+    expect(find.textContaining('Semester'), findsNothing);
+    expect(
+      tester.getTopLeft(semFinder).dy,
+      greaterThan(tester.getTopLeft(idFinder).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ResultsScreen CGPA Calculator pre-fills last semester courses including 0.75 cr lab, live-updates, and resets at 320x640',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    SharedPreferences.setMockInitialValues(const <String, Object>{});
+    FlutterSecureStorage.setMockInitialValues(const <String, String>{});
+    final prefs = AppPreferences(await SharedPreferences.getInstance());
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          cgpaUnlockedProvider.overrideWith((_) => true),
+          iumsRepositoryProvider
+              .overrideWithValue(const _NineCourseDemoRepository()),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const ResultsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('CGPA Calculator'), findsOneWidget);
+    expect(find.text('What-If'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('CGPA Calculator'));
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(BottomSheet);
+    expect(find.text('9 courses pre-filled from 2-1 · Change grades to update CGPA'), findsOneWidget);
+    expect(find.text('Updated CGPA'), findsOneWidget);
+    expect(find.text('Semester GPA'), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('CSE2101')), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('+0.00')), findsOneWidget);
+
+    // Scroll to bottom of the 9-course list to verify 0.75 cr lab renders cleanly
+    final sheetList = find
+        .descendant(of: sheet, matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(
+      find.descendant(of: sheet, matching: find.text('0.75 cr')),
+      150,
+      scrollable: sheetList,
+    );
+    expect(find.descendant(of: sheet, matching: find.text('0.75 cr')), findsOneWidget);
+
+    // Scroll back up to first course (CSE2101, 3.0 cr, A- -> A+) and verify live update + Reset
+    await tester.drag(sheetList, const Offset(0, 600));
+    await tester.pumpAndSettle();
+
+    final firstGradeDropdown = find.descendant(
+      of: sheet,
+      matching: find.byType(DropdownButton<String>),
+    ).first;
+    await tester.tap(firstGradeDropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('4.00 (A+)').last);
+    await tester.pumpAndSettle();
+
+    // Delta badge turns positive (+1.50 / 60.75 = +0.0247 -> +0.02)
+    expect(find.descendant(of: sheet, matching: find.text('+0.02')), findsOneWidget);
+
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: sheet, matching: find.text('+0.00')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Scheduling a quiz in ExamsScreen requests permission and posts notification',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    SharedPreferences.setMockInitialValues(const <String, Object>{});
+    final prefs = AppPreferences(await SharedPreferences.getInstance());
+    final fakeNotifs = _FakeExamNotificationService();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          examNotificationServiceProvider.overrideWithValue(fakeNotifs),
+          iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const ExamsScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.tap(find.text('Add Quiz'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.enterText(
+      find.byType(TextFormField).first,
+      'CSE 2103 Quiz 1',
+    );
+    await tester.tap(find.text('Save Private Quiz'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(fakeNotifs.permissionRequests, greaterThanOrEqualTo(1));
+    expect(fakeNotifs.scheduledAlerts, hasLength(1));
+    expect(fakeNotifs.scheduledAlerts.first.subjectName, 'CSE 2103 Quiz 1');
+    expect(fakeNotifs.scheduledAlerts.first.isShared, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _NineCourseDemoRepository extends DemoIumsRepository {
+  const _NineCourseDemoRepository();
+
+  @override
+  Future<AcademicResults> fetchResults() async {
+    return const AcademicResults(
+      cgpa: 3.50,
+      completedCredits: 40.5,
+      totalCredits: 160.0,
+      standing: 'Good Academic Standing',
+      semesters: <SemesterResult>[
+        SemesterResult(
+          semesterName: '2nd Year · 1st Semester (Spring 2026)',
+          shortLabel: '2-1',
+          gpa: 3.50,
+          cumulativeCgpa: 3.50,
+          credits: 20.25,
+          courses: <CourseGrade>[
+            CourseGrade(courseCode: 'CSE2101', courseTitle: 'Discrete Math', credits: 3.0, gradeLetter: 'A-', gradePoint: 3.50),
+            CourseGrade(courseCode: 'CSE2103', courseTitle: 'Data Structures', credits: 3.0, gradeLetter: 'A-', gradePoint: 3.50),
+            CourseGrade(courseCode: 'CSE2104', courseTitle: 'Data Structures Lab', credits: 1.5, gradeLetter: 'A-', gradePoint: 3.50),
+            CourseGrade(courseCode: 'CSE2105', courseTitle: 'Digital Logic', credits: 3.0, gradeLetter: 'A-', gradePoint: 3.50),
+            CourseGrade(courseCode: 'CSE2106', courseTitle: 'Digital Logic Lab', credits: 1.5, gradeLetter: 'A-', gradePoint: 3.50),
+            CourseGrade(courseCode: 'MATH2101', courseTitle: 'Mathematics III', credits: 3.0, gradeLetter: 'A-', gradePoint: 3.50),
+            CourseGrade(courseCode: 'EEE2141', courseTitle: 'Electronics', credits: 3.0, gradeLetter: 'A-', gradePoint: 3.50),
+            CourseGrade(courseCode: 'EEE2142', courseTitle: 'Electronics Lab', credits: 1.5, gradeLetter: 'A-', gradePoint: 3.50),
+            CourseGrade(courseCode: 'CSE2100', courseTitle: 'Software Dev II', credits: 0.75, gradeLetter: 'A-', gradePoint: 3.50),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _FakeExamNotificationService extends ExamNotificationService {
+  int permissionRequests = 0;
+  final List<({String quizId, String subjectName, bool isShared})>
+      scheduledAlerts = <({String quizId, String subjectName, bool isShared})>[];
+
+  @override
+  Future<bool> requestPermission() async {
+    permissionRequests++;
+    return true;
+  }
+
+  @override
+  Future<void> showQuizScheduledNotification({
+    required String quizId,
+    required String subjectName,
+    required DateTime dateTime,
+    String topic = '',
+    bool isShared = false,
+    String? sectionLabel,
+  }) async {
+    scheduledAlerts.add((
+      quizId: quizId,
+      subjectName: subjectName,
+      isShared: isShared,
+    ));
+  }
 }
 
 AppUpdateInfo _sampleUpdateInfo() {

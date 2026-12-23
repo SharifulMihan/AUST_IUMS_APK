@@ -107,6 +107,9 @@ class PushService {
 
   StreamSubscription<RemoteMessage>? _onMessageSub;
   StreamSubscription<RemoteMessage>? _onOpenedAppSub;
+  StreamSubscription<String>? _onTokenRefreshSub;
+  String? _lastSectionKey;
+  NotificationPreferences? _lastPrefs;
   bool _initialized = false;
   bool _fcmAvailable = true;
 
@@ -268,6 +271,19 @@ class PushService {
       _onMessageSub = FirebaseMessaging.onMessage.listen(_handleForeground);
       _onOpenedAppSub =
           FirebaseMessaging.onMessageOpenedApp.listen(_handleNotificationTap);
+      // Standard Android FCM registration (matches getToken() above).
+      // ignore: deprecated_member_use
+      _onTokenRefreshSub = messaging.onTokenRefresh.listen((_) {
+        unawaited(
+          syncTopics(
+            prefs: _lastPrefs ??
+                _prefs?.notificationPreferences ??
+                const NotificationPreferences.defaults(),
+            sectionKey: _lastSectionKey,
+            forceResubscribe: true,
+          ),
+        );
+      });
 
       final initial = await messaging.getInitialMessage();
       if (initial != null) {
@@ -279,6 +295,7 @@ class PushService {
       sectionKey: initialSectionKey,
       prefs: _prefs?.notificationPreferences ??
           const NotificationPreferences.defaults(),
+      forceResubscribe: true,
     );
   }
 
@@ -287,7 +304,12 @@ class PushService {
   Future<void> syncTopics({
     required NotificationPreferences prefs,
     String? sectionKey,
+    bool forceResubscribe = false,
   }) async {
+    _lastPrefs = prefs;
+    if (sectionKey != null) {
+      _lastSectionKey = sectionKey;
+    }
     final transport = _resolveTransport();
     if (transport == null) return;
 
@@ -310,7 +332,7 @@ class PushService {
     }
 
     if (desiredSectionTopic != null &&
-        desiredSectionTopic != previousSectionTopic) {
+        (forceResubscribe || desiredSectionTopic != previousSectionTopic)) {
       try {
         await transport.subscribeToTopic(desiredSectionTopic);
         await _prefs?.setSubscribedSectionTopic(desiredSectionTopic);
@@ -373,5 +395,6 @@ class PushService {
   Future<void> dispose() async {
     await _onMessageSub?.cancel();
     await _onOpenedAppSub?.cancel();
+    await _onTokenRefreshSub?.cancel();
   }
 }

@@ -642,6 +642,65 @@ void main() {
       expect(reminders[3].scheduledAt, DateTime(2027, 4, 17, 9, 0));
       expect(reminders[3].title, 'Semester Final Examinations Tomorrow');
     });
+
+    test('uses 15-minute fallback for quizzes under 1 hour away and computes lead labels', () {
+      final now = DateTime(2026, 12, 23, 10, 0);
+      final urgentQuiz = ScheduledQuiz(
+        id: 'quiz_urgent',
+        subjectName: 'MATH 2101 Quiz',
+        dateTime: DateTime(2026, 12, 23, 10, 30),
+        topic: 'Laplace',
+      );
+      final reminders = ExamNotificationPlanner.buildReminders(
+        now: now,
+        quizzes: [urgentQuiz],
+        majorExams: const <AcademicExamEvent>[],
+      );
+      expect(reminders.length, 1);
+      expect(reminders.first.scheduledAt, DateTime(2026, 12, 23, 10, 15));
+      expect(reminders.first.title, 'Quiz in 15 Minutes: MATH 2101 Quiz');
+      expect(
+        ExamNotificationPlanner.reminderLeadLabel(
+          DateTime(2026, 12, 25, 10, 0),
+          now,
+        ),
+        '24h before',
+      );
+      expect(
+        ExamNotificationPlanner.reminderLeadLabel(
+          DateTime(2026, 12, 23, 12, 0),
+          now,
+        ),
+        '1h before',
+      );
+      expect(
+        ExamNotificationPlanner.reminderLeadLabel(
+          DateTime(2026, 12, 23, 10, 30),
+          now,
+        ),
+        '15m before',
+      );
+      expect(
+        ExamNotificationPlanner.reminderLeadLabel(
+          DateTime(2026, 12, 23, 10, 10),
+          now,
+        ),
+        isNull,
+      );
+    });
+
+    test('CgpaCalculator computes semesterGpa and nearestLetterForGradePoint', () {
+      final gpa = CgpaCalculator.semesterGpa(const <PlannedCourse>[
+        PlannedCourse(title: 'A', credits: 3.0, targetGradePoint: 4.0),
+        PlannedCourse(title: 'B', credits: 1.5, targetGradePoint: 3.5),
+      ]);
+      expect(gpa, closeTo((12.0 + 5.25) / 4.5, 0.0001));
+      expect(CgpaCalculator.semesterGpa(const <PlannedCourse>[]), 0.0);
+      expect(CgpaCalculator.nearestLetterForGradePoint(3.75), 'A');
+      expect(CgpaCalculator.nearestLetterForGradePoint(3.68), 'A');
+      expect(CgpaCalculator.nearestLetterForGradePoint(2.2), 'C');
+      expect(CgpaCalculator.nearestLetterForGradePoint(0.0), 'A');
+    });
   });
 
   group('CgpaPinStore (Per-Account 4-Digit PIN)', () {
