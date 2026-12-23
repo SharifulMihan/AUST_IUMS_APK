@@ -164,6 +164,7 @@ void main() {
 
     final pinStore = CgpaPinStore(useMemoryFallbackForTest: true);
     await pinStore.savePin('20230104088', '1234');
+    await pinStore.setBiometricEnabled('20230104088', true);
 
     final boundaryMain = GlobalKey();
     await tester.pumpWidget(
@@ -218,7 +219,7 @@ void main() {
     await tester.tap(find.text('Unlock Results'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.textContaining('Use Fingerprint'));
+    await tester.tap(find.byTooltip('Unlock with Fingerprint'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
     await _saveScreenshot(

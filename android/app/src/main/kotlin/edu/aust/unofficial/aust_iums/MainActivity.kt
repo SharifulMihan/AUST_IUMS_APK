@@ -22,6 +22,7 @@ import java.util.Locale
 class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val UPDATE_CHANNEL = "edu.aust.unofficial.aust_iums/app_updater"
+        private const val SECURITY_CHANNEL = "edu.aust.unofficial.aust_iums/security"
         private const val UPDATES_SUBDIR = "apk_updates"
     }
 
@@ -31,6 +32,20 @@ class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATE_CHANNEL)
             .setMethodCallHandler(::handleUpdateMethodCall)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SECURITY_CHANNEL)
+            .setMethodCallHandler(::handleSecurityMethodCall)
+    }
+
+    private fun handleSecurityMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "hasFingerprintHardware" -> {
+                val hasFingerprint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                    packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+                result.success(hasFingerprint)
+            }
+
+            else -> result.notImplemented()
+        }
     }
 
     private fun handleUpdateMethodCall(call: MethodCall, result: MethodChannel.Result) {

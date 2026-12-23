@@ -7,13 +7,14 @@ import '../../../core/storage/cgpa_pin_store.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/tokens/app_tokens.dart';
 
-/// Shows a banking-grade privacy unlock / setup flow for CGPA & Results.
+/// Shows a privacy-first setup / unlock flow for CGPA & Results.
 ///
-/// - If the device has enrolled fingerprint biometrics AND the student already
-///   opted in, invokes Android's native BiometricPrompt immediately.
-/// - On first-time setup on a fingerprint-capable phone, recommends Fingerprint
-///   first with an instant option to set a 4-digit PIN instead.
-/// - On phones without biometrics, uses the 4-digit PIN setup / unlock keypad.
+/// - New users always set and confirm a 4-digit PIN first. Only after the PIN
+///   is saved — and only on phones with actual fingerprint hardware and
+///   enrolled biometrics — does the app offer to enable fingerprint unlock.
+/// - Returning users always see the 4-digit PIN entry sheet on every app open,
+///   with a fingerprint icon button right beside the PIN boxes if fingerprint
+///   unlock is supported and enabled on the device.
 BuildContext? _activeCgpaPinHostContext;
 int _activeCgpaPinToken = 0;
 
@@ -33,16 +34,11 @@ Future<bool> showCgpaPinModal({
   try {
     final hasExistingPin = await store.hasPin(studentId);
     final hasBiometrics = await biometrics.hasEnrolledBiometrics();
-    final biometricPreferred = await store.isBiometricEnabled(studentId);
-
-    // Instant 1-touch native fingerprint unlock when already opted in
-    if (hasBiometrics && biometricPreferred) {
-      final authed = await biometrics.authenticate();
-      if (authed) return true;
-    }
+    final biometricEnabled = await store.isBiometricEnabled(studentId);
 
     if (!context.mounted) return false;
 
+    var pinCreatedInSession = false;
     final result = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -57,16 +53,20 @@ Future<bool> showCgpaPinModal({
         studentId: studentId,
         hasBiometrics: hasBiometrics,
         hasExistingPin: hasExistingPin,
+        biometricEnabled: biometricEnabled,
+        onPinCreated: () => pinCreatedInSession = true,
         onForgotPinReset: onForgotPinReset,
       ),
     );
-    return result ?? false;
+    return (result ?? false) || pinCreatedInSession;
   } finally {
     if (_activeCgpaPinToken == token) {
       _activeCgpaPinHostContext = null;
     }
   }
 }
+
+enum _CgpaSheetStage { setupPin, offerFingerprint, unlockPin }
 
 class _CgpaPinSheet extends StatefulWidget {
   const _CgpaPinSheet({
@@ -75,6 +75,8 @@ class _CgpaPinSheet extends StatefulWidget {
     required this.studentId,
     required this.hasBiometrics,
     required this.hasExistingPin,
+    required this.biometricEnabled,
+    this.onPinCreated,
     this.onForgotPinReset,
   });
 
@@ -83,6 +85,8 @@ class _CgpaPinSheet extends StatefulWidget {
   final String studentId;
   final bool hasBiometrics;
   final bool hasExistingPin;
+  final bool biometricEnabled;
+  final VoidCallback? onPinCreated;
   final Future<void> Function()? onForgotPinReset;
 
   @override
@@ -92,19 +96,20 @@ class _CgpaPinSheet extends StatefulWidget {
 class _CgpaPinSheetState extends State<_CgpaPinSheet>
     with SingleTickerProviderStateMixin {
   late final AnimationController _shakeController;
+  late _CgpaSheetStage _stage;
 
-  /// When phone has fingerprint enrolled and no PIN exists yet, show the
-  /// Fingerprint Recommended chooser first unless the user picks PIN.
-  late bool _showBiometricChooser;
   String _entered = '';
   String? _firstSetupPin;
   String? _errorText;
   bool _busy = false;
+  bool _biometricBusy = false;
 
   @override
   void initState() {
     super.initState();
-    _showBiometricChooser = widget.hasBiometrics && !widget.hasExistingPin;
+    _stage = widget.hasExistingPin
+        ? _CgpaSheetStage.unlockPin
+        : _CgpaSheetStage.setupPin;
     _shakeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 360),
@@ -117,14 +122,17 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     super.dispose();
   }
 
-  Future<void> _authenticateWithBiometric() async {
+  Future<void> _enableFingerprintAfterSetup() async {
     if (_busy) return;
     setState(() {
       _busy = true;
+      _biometricBusy = true;
       _errorText = null;
     });
 
-    final ok = await widget.biometrics.authenticate();
+    final ok = await widget.biometrics.authenticate(
+      reason: 'Verify your fingerprint to enable faster CGPA unlock',
+    );
     if (!mounted) return;
 
     if (ok) {
@@ -136,7 +144,45 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     } else {
       setState(() {
         _busy = false;
-        _errorText = 'Fingerprint not recognized. Try again or use a 4-digit PIN.';
+        _biometricBusy = false;
+        _errorText =
+            'Fingerprint not recognized. Try again or tap Not Now to continue.';
+      });
+    }
+  }
+
+  Future<void> _skipFingerprintAfterSetup() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _errorText = null;
+    });
+    try {
+      await widget.store.setBiometricEnabled(widget.studentId, false);
+    } catch (_) {}
+    if (!mounted) return;
+    Navigator.of(context).pop(true);
+  }
+
+  Future<void> _authenticateWithBiometric() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _biometricBusy = true;
+      _errorText = null;
+    });
+
+    final ok = await widget.biometrics.authenticate();
+    if (!mounted) return;
+
+    if (ok) {
+      Navigator.of(context).pop(true);
+    } else {
+      setState(() {
+        _busy = false;
+        _biometricBusy = false;
+        _errorText =
+            'Fingerprint not recognized. Try again or enter your 4-digit PIN.';
       });
     }
   }
@@ -181,9 +227,10 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
 
   Future<void> _handleFourDigits(String pin) async {
     setState(() => _busy = true);
+    final isSetupStage = _stage == _CgpaSheetStage.setupPin;
 
     try {
-      if (!widget.hasExistingPin) {
+      if (isSetupStage) {
         if (_firstSetupPin == null) {
           await Future<void>.delayed(const Duration(milliseconds: 120));
           if (!mounted) return;
@@ -206,8 +253,19 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
         }
 
         await widget.store.savePin(widget.studentId, pin);
+        widget.onPinCreated?.call();
         if (!mounted) return;
-        Navigator.of(context).pop(true);
+
+        if (widget.hasBiometrics && !widget.biometricEnabled) {
+          setState(() {
+            _stage = _CgpaSheetStage.offerFingerprint;
+            _entered = '';
+            _errorText = null;
+            _busy = false;
+          });
+        } else {
+          Navigator.of(context).pop(true);
+        }
         return;
       }
 
@@ -238,7 +296,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     } on CgpaPinPersistenceException catch (error) {
       if (!mounted) return;
       setState(() {
-        if (!widget.hasExistingPin) {
+        if (isSetupStage) {
           _firstSetupPin = null;
         }
         _busy = false;
@@ -247,13 +305,13 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        if (!widget.hasExistingPin) {
+        if (isSetupStage) {
           _firstSetupPin = null;
         }
         _busy = false;
       });
       await _triggerError(
-        !widget.hasExistingPin
+        isSetupStage
             ? 'Could not save PIN. Please try again.'
             : 'Could not verify PIN. Please try again.',
       );
@@ -293,7 +351,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     final semantic = context.semantic;
     final primary = context.colors.primary;
 
-    if (_showBiometricChooser) {
+    if (_stage == _CgpaSheetStage.offerFingerprint) {
       return SafeArea(
         top: false,
         child: SingleChildScrollView(
@@ -332,7 +390,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
                     borderRadius: BorderRadius.circular(AppRadius.pill),
                   ),
                   child: Text(
-                    'RECOMMENDED',
+                    'FASTER UNLOCK',
                     style: context.textTheme.labelSmall?.copyWith(
                       color: primary,
                       fontWeight: FontWeight.w800,
@@ -343,7 +401,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
               ),
               const SizedBox(height: AppSpacing.xs + 2),
               Text(
-                'Protect CGPA with Fingerprint',
+                'Set Up Fingerprint Unlock',
                 style: context.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w800,
                 ),
@@ -351,7 +409,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
               ),
               const SizedBox(height: 6),
               Text(
-                'Your phone supports biometric fingerprint lock. Use your fingerprint for fast, private access to CGPA & Results.',
+                'Your 4-digit PIN is saved. Add your fingerprint so you can unlock CGPA faster next time.',
                 style: context.textTheme.bodySmall,
                 textAlign: TextAlign.center,
               ),
@@ -368,20 +426,16 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
               ],
               const SizedBox(height: AppSpacing.lg),
               FilledButton.icon(
-                onPressed: _busy ? null : _authenticateWithBiometric,
+                onPressed: _busy ? null : _enableFingerprintAfterSetup,
                 icon: const Icon(Icons.fingerprint_rounded),
-                label: Text(_busy ? 'Verifying...' : 'Use Fingerprint'),
+                label: Text(
+                  _biometricBusy ? 'Verifying...' : 'Enable Fingerprint',
+                ),
               ),
               const SizedBox(height: AppSpacing.xs + 2),
-              OutlinedButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() {
-                          _showBiometricChooser = false;
-                          _errorText = null;
-                        }),
-                icon: const Icon(Icons.pin_outlined, size: 19),
-                label: const Text('Use 4-Digit PIN Instead'),
+              OutlinedButton(
+                onPressed: _busy ? null : _skipFingerprintAfterSetup,
+                child: const Text('Not Now'),
               ),
             ],
           ),
@@ -389,20 +443,26 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
       );
     }
 
-    final isSetupMode = !widget.hasExistingPin;
+    final isSetupMode = _stage == _CgpaSheetStage.setupPin;
+    final showFingerprintBesidePin =
+        !isSetupMode && widget.hasBiometrics && widget.biometricEnabled;
+
     final String title;
     final String subtitle;
     if (isSetupMode) {
       if (_firstSetupPin == null) {
         title = 'Set 4-Digit CGPA PIN';
-        subtitle = 'Keep your CGPA & Results private from anyone nearby.';
+        subtitle =
+            'Create a 4-digit password to keep your CGPA & Results private.';
       } else {
         title = 'Confirm Your PIN';
-        subtitle = 'Re-enter the same 4 digits to finish setup.';
+        subtitle = 'Re-enter the same 4 digits to confirm your password.';
       }
     } else {
       title = 'Unlock CGPA & Results';
-      subtitle = 'Enter your 4-digit PIN to view your academic scores.';
+      subtitle = showFingerprintBesidePin
+          ? 'Enter your 4-digit PIN or tap fingerprint to unlock.'
+          : 'Enter your 4-digit PIN to view your academic scores.';
     }
 
     return SafeArea(
@@ -446,85 +506,99 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
               style: context.textTheme.bodySmall,
               textAlign: TextAlign.center,
             ),
-            if (widget.hasBiometrics) ...[
-              const SizedBox(height: AppSpacing.sm),
-              FilledButton.tonalIcon(
-                onPressed: _busy ? null : _authenticateWithBiometric,
-                icon: const Icon(Icons.fingerprint_rounded, size: 20),
-                label: const Text('Use Fingerprint (Recommended)'),
-              ),
-            ],
             const SizedBox(height: AppSpacing.md),
 
-            // 4 sculpted PIN indicator slots with shake animation on error
-            AnimatedBuilder(
-              animation: _shakeController,
-              builder: (_, child) {
-                final offset = math.sin(_shakeController.value * math.pi * 4) *
-                    (1.0 - _shakeController.value) *
-                    10.0;
-                return Transform.translate(
-                  offset: Offset(offset, 0),
-                  child: child,
-                );
-              },
+            // 4 sculpted PIN boxes with optional fingerprint unlock icon beside them
+            FittedBox(
+              fit: BoxFit.scaleDown,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
-                children: List<Widget>.generate(4, (i) {
-                  final filled = i < _entered.length;
-                  final isError = _errorText != null;
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    margin: const EdgeInsets.symmetric(horizontal: 6),
-                    width: 46,
-                    height: 52,
-                    decoration: BoxDecoration(
-                      color: isError
-                          ? semantic.dangerContainer.withValues(alpha: 0.45)
-                          : (filled
-                              ? semantic.successContainer.withValues(alpha: 0.55)
-                              : semantic.subtleSurface),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: isError
-                            ? semantic.danger
-                            : (filled ? primary : semantic.cardBorder),
-                        width: filled || isError ? 1.8 : 1.1,
-                      ),
-                    ),
-                    child: Center(
-                      child: AnimatedScale(
-                        scale: filled ? 1.0 : 0.0,
-                        duration: const Duration(milliseconds: 140),
-                        child: Container(
-                          width: 13,
-                          height: 13,
+                children: [
+                  AnimatedBuilder(
+                    animation: _shakeController,
+                    builder: (_, child) {
+                      final offset =
+                          math.sin(_shakeController.value * math.pi * 4) *
+                              (1.0 - _shakeController.value) *
+                              10.0;
+                      return Transform.translate(
+                        offset: Offset(offset, 0),
+                        child: child,
+                      );
+                    },
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: List<Widget>.generate(4, (i) {
+                        final filled = i < _entered.length;
+                        final isError = _errorText != null;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          margin: EdgeInsets.only(right: i < 3 ? 8 : 0),
+                          width: 44,
+                          height: 52,
                           decoration: BoxDecoration(
-                            color: primary,
-                            shape: BoxShape.circle,
+                            color: isError
+                                ? semantic.dangerContainer
+                                    .withValues(alpha: 0.45)
+                                : (filled
+                                    ? semantic.successContainer
+                                        .withValues(alpha: 0.55)
+                                    : semantic.subtleSurface),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isError
+                                  ? semantic.danger
+                                  : (filled ? primary : semantic.cardBorder),
+                              width: filled || isError ? 1.8 : 1.1,
+                            ),
                           ),
-                        ),
-                      ),
+                          child: Center(
+                            child: AnimatedScale(
+                              scale: filled ? 1.0 : 0.0,
+                              duration: const Duration(milliseconds: 140),
+                              child: Container(
+                                width: 13,
+                                height: 13,
+                                decoration: BoxDecoration(
+                                  color: primary,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
                     ),
-                  );
-                }),
+                  ),
+                  if (showFingerprintBesidePin) ...[
+                    const SizedBox(width: 12),
+                    _FingerprintUnlockButton(
+                      busy: _biometricBusy,
+                      onTap: _busy ? null : _authenticateWithBiometric,
+                    ),
+                  ],
+                ],
               ),
             ),
 
-            SizedBox(
-              height: 30,
-              child: Center(
-                child: _errorText != null
-                    ? Text(
-                        _errorText!,
-                        style: context.textTheme.labelSmall?.copyWith(
-                          color: semantic.danger,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        textAlign: TextAlign.center,
-                      )
-                    : null,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 30),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Center(
+                  child: _errorText != null
+                      ? Text(
+                          _errorText!,
+                          style: context.textTheme.labelSmall?.copyWith(
+                            color: semantic.danger,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          textAlign: TextAlign.center,
+                        )
+                      : null,
+                ),
               ),
             ),
 
@@ -574,6 +648,65 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FingerprintUnlockButton extends StatelessWidget {
+  const _FingerprintUnlockButton({
+    required this.busy,
+    required this.onTap,
+  });
+
+  final bool busy;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final primary = context.colors.primary;
+
+    return Tooltip(
+      message: 'Unlock with Fingerprint',
+      child: Semantics(
+        button: true,
+        label: 'Unlock with Fingerprint',
+        child: Material(
+          key: const Key('cgpa_fingerprint_unlock_button'),
+          color: semantic.successContainer,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: primary.withValues(alpha: 0.45),
+              width: 1.4,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              width: 52,
+              height: 52,
+              child: Center(
+                child: busy
+                    ? SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: primary,
+                        ),
+                      )
+                    : Icon(
+                        Icons.fingerprint_rounded,
+                        size: 28,
+                        color: primary,
+                      ),
+              ),
+            ),
+          ),
         ),
       ),
     );

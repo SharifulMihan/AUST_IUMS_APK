@@ -76,7 +76,7 @@ Future<void> _tapPinDigits(WidgetTester tester, String digits) async {
 
 void main() {
   testWidgets(
-      'SplashScreen waits 3 seconds with logo motion graphics and transitions to clean LoginScreen',
+      'SplashScreen waits 2 seconds with logo motion graphics and transitions to clean LoginScreen',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -88,10 +88,10 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 2000));
+    await tester.pump(const Duration(milliseconds: 1500));
     expect(find.text('Sign in with IUMS'), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 1200));
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
 
     expect(find.text('Sign in with IUMS'), findsOneWidget);
@@ -101,7 +101,7 @@ void main() {
   });
 
   testWidgets(
-      'Biometric-capable phone recommends Fingerprint and unlocks both Results tab and Home CGPA',
+      'Biometric-capable phone sets PIN first, then offers Fingerprint, and later shows fingerprint icon beside PIN boxes',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -122,16 +122,30 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Results Protected'), findsOneWidget);
     expect(find.text('Cumulative GPA'), findsNothing);
+    expect(find.byIcon(Icons.fingerprint_rounded), findsNothing);
 
-    // Tap Unlock Results -> recommends Fingerprint
+    // 1st time tap Unlock Results -> shows ONLY 4-digit PIN setup (no fingerprint yet)
     await tester.tap(find.text('Unlock Results'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('RECOMMENDED'), findsOneWidget);
-    expect(find.text('Protect CGPA with Fingerprint'), findsOneWidget);
-    expect(find.text('Use Fingerprint'), findsOneWidget);
+    expect(find.text('Set 4-Digit CGPA PIN'), findsOneWidget);
+    expect(find.text('RECOMMENDED'), findsNothing);
+    expect(find.text('Set Up Fingerprint Unlock'), findsNothing);
+    expect(find.byIcon(Icons.fingerprint_rounded), findsNothing);
 
-    await tester.tap(find.text('Use Fingerprint'));
+    await _tapPinDigits(tester, '1234');
+    expect(find.text('Confirm Your PIN'), findsOneWidget);
+    expect(find.byIcon(Icons.fingerprint_rounded), findsNothing);
+    await _tapPinDigits(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // After PIN is set, offers fingerprint for faster unlock
+    expect(find.text('FASTER UNLOCK'), findsOneWidget);
+    expect(find.text('Set Up Fingerprint Unlock'), findsOneWidget);
+    expect(find.text('Enable Fingerprint'), findsOneWidget);
+    expect(find.text('Not Now'), findsOneWidget);
+
+    await tester.tap(find.text('Enable Fingerprint'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
@@ -144,6 +158,25 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('3.74'), findsAtLeastNWidgets(1));
+
+    // Re-lock and reopen -> shows 4-digit PIN sheet WITH fingerprint icon beside it
+    await tester.tap(find.byTooltip('Hide CGPA'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('3.74'), findsNothing);
+
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Unlock CGPA & Results'), findsOneWidget);
+    expect(
+      find.byKey(const Key('cgpa_fingerprint_unlock_button')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('cgpa_fingerprint_unlock_button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('3.74'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -168,18 +201,24 @@ void main() {
     expect(find.text('• • • •'), findsOneWidget);
     expect(find.text('3.74'), findsNothing);
 
-    // 1st time tap opens 4-digit PIN setup
+    // 1st time tap opens 4-digit PIN setup with zero fingerprint UI
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Set 4-Digit CGPA PIN'), findsOneWidget);
+    expect(find.byIcon(Icons.fingerprint_rounded), findsNothing);
+    expect(find.textContaining('Fingerprint'), findsNothing);
     await _tapPinDigits(tester, '1234');
     expect(find.text('Confirm Your PIN'), findsOneWidget);
+    expect(find.byIcon(Icons.fingerprint_rounded), findsNothing);
     await _tapPinDigits(tester, '1234');
     await tester.pump(const Duration(milliseconds: 300));
+    // Directly unlocked without fingerprint offer
+    expect(find.text('Set Up Fingerprint Unlock'), findsNothing);
+    expect(find.byIcon(Icons.fingerprint_rounded), findsNothing);
     expect(find.text('3.74'), findsOneWidget);
 
-    // Re-lock & test wrong PIN -> right PIN
+    // Re-lock & test wrong PIN -> right PIN with zero fingerprint icon
     await tester.tap(find.byTooltip('Hide CGPA'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('3.74'), findsNothing);
@@ -188,6 +227,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Unlock CGPA & Results'), findsOneWidget);
+    expect(
+      find.byKey(const Key('cgpa_fingerprint_unlock_button')),
+      findsNothing,
+    );
+    expect(find.byIcon(Icons.fingerprint_rounded), findsNothing);
+    expect(find.textContaining('Fingerprint'), findsNothing);
     await _tapPinDigits(tester, '0000');
     expect(find.textContaining('Incorrect 4-digit PIN'), findsOneWidget);
     await _tapPinDigits(tester, '1234');
@@ -420,11 +465,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(tester.takeException(), isNull);
 
-    // Unlock CGPA via fingerprint
+    // First-time setup: PIN first, then enable fingerprint
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    await tester.tap(find.text('Use Fingerprint'));
+    await _tapPinDigits(tester, '1234');
+    await _tapPinDigits(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Set Up Fingerprint Unlock'), findsOneWidget);
+    await tester.tap(find.text('Enable Fingerprint'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('3.74'), findsOneWidget);
@@ -436,6 +485,204 @@ void main() {
     await tester.pump();
     expect(find.text('• • • •'), findsOneWidget);
     expect(find.text('3.74'), findsNothing);
+
+    // Unlock sheet renders 4-digit PIN boxes + side-by-side fingerprint icon with zero overflow
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Unlock CGPA & Results'), findsOneWidget);
+    expect(
+      find.byKey(const Key('cgpa_fingerprint_unlock_button')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const Key('cgpa_fingerprint_unlock_button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('3.74'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Biometric phone user declining fingerprint with Not Now unlocks and keeps unlock PIN-only',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final app = await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+      biometricAvailable: true,
+      biometricSucceeds: true,
+    );
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Set 4-Digit CGPA PIN'), findsOneWidget);
+    await _tapPinDigits(tester, '1234');
+    await _tapPinDigits(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Set Up Fingerprint Unlock'), findsOneWidget);
+    await tester.tap(find.text('Not Now'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('3.74'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Hide CGPA'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Unlock CGPA & Results'), findsOneWidget);
+    expect(
+      find.byKey(const Key('cgpa_fingerprint_unlock_button')),
+      findsNothing,
+    );
+    await _tapPinDigits(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('3.74'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Biometric phone user failing fingerprint during post-PIN setup can continue with Not Now',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final app = await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+      biometricAvailable: true,
+      biometricSucceeds: false,
+    );
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await _tapPinDigits(tester, '4321');
+    await _tapPinDigits(tester, '4321');
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('Set Up Fingerprint Unlock'), findsOneWidget);
+    await tester.tap(find.text('Enable Fingerprint'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(
+      find.textContaining('Fingerprint not recognized'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Not Now'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('3.74'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Cold restart preserves PIN and fingerprint button beside password box even when FlutterSecureStorage fails',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    SharedPreferences.setMockInitialValues(const <String, Object>{});
+    final sp = await SharedPreferences.getInstance();
+    final prefs = AppPreferences(sp);
+    final rawCatalog = File('assets/data/aust_routines.json').readAsStringSync();
+    final catalog = RoutineCatalog.fromJsonString(rawCatalog);
+
+    ProviderScope buildRestartableApp() {
+      return ProviderScope(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          skipSplashProvider.overrideWithValue(true),
+          routineCatalogProvider.overrideWith((_) async => catalog),
+          cgpaPinStoreProvider.overrideWithValue(
+            CgpaPinStore(
+              storage: const _FailingWidgetSecureStorage(),
+              prefs: sp,
+            ),
+          ),
+          biometricAuthServiceProvider.overrideWithValue(
+            BiometricAuthService(
+              overrideBiometricAvailable: true,
+              overrideAuthResult: true,
+            ),
+          ),
+          webViewSessionCleanerProvider.overrideWithValue(() async {}),
+          initialAccessTokenProvider.overrideWithValue('test_live_token'),
+          iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+        ],
+        child: const IumsApp(),
+      );
+    }
+
+    // Launch 1: set PIN 1234 and enable fingerprint
+    await tester.pumpWidget(
+      KeyedSubtree(key: const ValueKey<int>(1), child: buildRestartableApp()),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await _tapPinDigits(tester, '1234');
+    await _tapPinDigits(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.text('Enable Fingerprint'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('3.74'), findsOneWidget);
+
+    // Simulate process kill / swipe-close
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+
+    // Launch 2: fresh ProviderScope & CgpaPinStore reusing persisted prefs
+    await tester.pumpWidget(
+      KeyedSubtree(key: const ValueKey<int>(2), child: buildRestartableApp()),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('• • • •'), findsOneWidget);
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Unlock CGPA & Results'), findsOneWidget);
+    expect(
+      find.byKey(const Key('cgpa_fingerprint_unlock_button')),
+      findsOneWidget,
+    );
+
+    // Unlock via fingerprint button
+    await tester.tap(find.byKey(const Key('cgpa_fingerprint_unlock_button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('3.74'), findsOneWidget);
+
+    // Re-lock and also unlock via 4-digit PIN
+    await tester.tap(find.byTooltip('Hide CGPA'));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.text('CGPA'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Unlock CGPA & Results'), findsOneWidget);
+    await _tapPinDigits(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('3.74'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

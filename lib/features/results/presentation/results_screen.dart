@@ -25,6 +25,43 @@ class ResultsScreen extends ConsumerStatefulWidget {
 class _ResultsScreenState extends ConsumerState<ResultsScreen> {
   final Set<int> _expandedSemesters = <int>{0};
   bool _unlocking = false;
+  bool _fingerprintUnlockAvailable = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshFingerprintHint();
+  }
+
+  Future<void> _refreshFingerprintHint() async {
+    final biometrics = ref.read(biometricAuthServiceProvider);
+    final hasBiometrics = await biometrics.hasEnrolledBiometrics();
+    if (!mounted) return;
+    if (!hasBiometrics) {
+      if (_fingerprintUnlockAvailable) {
+        setState(() => _fingerprintUnlockAvailable = false);
+      }
+      return;
+    }
+
+    final knownId =
+        normalizeStudentAccountId(ref.read(profileProvider).valueOrNull?.id) ??
+            normalizeStudentAccountId(ref.read(appSessionProvider).studentId) ??
+            normalizeStudentAccountId(
+              ref.read(appPreferencesProvider)?.lastStudentId,
+            );
+    var enabled = false;
+    if (knownId != null) {
+      final store = ref.read(cgpaPinStoreProvider);
+      if (await store.hasPin(knownId)) {
+        enabled = await store.isBiometricEnabled(knownId);
+      }
+    }
+    if (!mounted) return;
+    if (_fingerprintUnlockAvailable != enabled) {
+      setState(() => _fingerprintUnlockAvailable = enabled);
+    }
+  }
 
   void _openWhatIfSheet(BuildContext context, AcademicResults results) {
     showModalBottomSheet<void>(
@@ -67,6 +104,9 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
       }
     } finally {
       _unlocking = false;
+      if (mounted) {
+        _refreshFingerprintHint();
+      }
     }
   }
 
@@ -82,14 +122,19 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
           if (isUnlocked)
             IconButton(
               tooltip: 'Lock Results',
-              onPressed: () =>
-                  ref.read(cgpaUnlockedProvider.notifier).state = false,
+              onPressed: () {
+                ref.read(cgpaUnlockedProvider.notifier).state = false;
+                _refreshFingerprintHint();
+              },
               icon: const Icon(Icons.lock_outline_rounded),
             ),
         ],
       ),
       body: !isUnlocked
-          ? _LockedResultsView(onUnlock: () => _unlockResults(context))
+          ? _LockedResultsView(
+              fingerprintEnabled: _fingerprintUnlockAvailable,
+              onUnlock: () => _unlockResults(context),
+            )
           : resultsAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (err, _) => ErrorStateView(
@@ -668,9 +713,13 @@ class _EditableCourse {
 }
 
 class _LockedResultsView extends StatelessWidget {
-  const _LockedResultsView({required this.onUnlock});
+  const _LockedResultsView({
+    required this.onUnlock,
+    this.fingerprintEnabled = false,
+  });
 
   final VoidCallback onUnlock;
+  final bool fingerprintEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -708,7 +757,9 @@ class _LockedResultsView extends StatelessWidget {
               ),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                'Unlock with Fingerprint or your 4-digit PIN to view your CGPA and semester grades.',
+                fingerprintEnabled
+                    ? 'Unlock with your 4-digit PIN or Fingerprint to view your CGPA and semester grades.'
+                    : 'Unlock with your 4-digit PIN to view your CGPA and semester grades.',
                 style: context.textTheme.bodyMedium?.copyWith(
                   color: context.textTheme.bodySmall?.color,
                 ),
@@ -717,7 +768,7 @@ class _LockedResultsView extends StatelessWidget {
               const SizedBox(height: AppSpacing.lg),
               FilledButton.icon(
                 onPressed: onUnlock,
-                icon: const Icon(Icons.fingerprint_rounded),
+                icon: const Icon(Icons.lock_open_rounded),
                 label: const Text('Unlock Results'),
               ),
             ],

@@ -17,7 +17,7 @@ import 'spring26_cse_routine.dart';
 
 /// Live repository connected to AUST's `/ums-webservice-academic/` JSON endpoints,
 /// official public notices on `https://aust.edu/notice`, and the bundled
-/// 5-department routine database (`assets/data/aust_routines.json`).
+/// 6-department routine database (`assets/data/aust_routines.json`).
 class LiveIumsRepository implements IumsRepository {
   LiveIumsRepository(
     this._client, {
@@ -381,7 +381,7 @@ class LiveIumsRepository implements IumsRepository {
     }
 
     // Check the live student routine first; if it already contains current
-    // year/semester courses use it, otherwise serve the verified 5-department
+    // year/semester courses use it, otherwise serve the verified 6-department
     // Spring 2026 routine catalog matched by Department + Semester + Section.
     List<RoutineClass> serverSlots = const <RoutineClass>[];
     try {

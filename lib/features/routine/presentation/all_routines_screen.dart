@@ -11,7 +11,7 @@ import '../../../design/tokens/app_tokens.dart';
 import '../../shared/data/routine_catalog_service.dart';
 import '../../shared/domain/models/routine_models.dart';
 
-/// Filterable explorer for all 5 AUST department routines (Department ->
+/// Filterable explorer for all 6 AUST department routines (Department ->
 /// Semester -> Section -> Day).
 class AllRoutinesScreen extends ConsumerStatefulWidget {
   const AllRoutinesScreen({super.key});

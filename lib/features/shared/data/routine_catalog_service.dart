@@ -55,10 +55,20 @@ class RoutineCatalog {
     return null;
   }
 
-  /// Detects a student's department code (`BBA`, `CE`, `CSE`, `EEE`, `IPE`)
-  /// from their IUMS profile department/program text.
+  /// Detects a student's department code (`BBA`, `CE`, `CSE`, `EEE`, `IPE`, `ME`)
+  /// from their IUMS profile program/department text.
+  ///
+  /// Checks `program` before `department` so both ME and IPE students under
+  /// the shared Department of Mechanical and Production Engineering (MPE)
+  /// resolve accurately.
   static String? detectDepartmentCode(StudentProfile profile) {
-    final text = '${profile.department} ${profile.program}'.toUpperCase();
+    final programMatch = _matchDeptText(profile.program.toUpperCase());
+    if (programMatch != null) return programMatch;
+    return _matchDeptText(profile.department.toUpperCase());
+  }
+
+  static String? _matchDeptText(String text) {
+    if (text.trim().isEmpty) return null;
     if (text.contains('COMPUTER SCIENCE') || RegExp(r'\bCSE\b').hasMatch(text)) {
       return 'CSE';
     }
@@ -68,10 +78,16 @@ class RoutineCatalog {
     if (text.contains('CIVIL') || RegExp(r'\bCE\b').hasMatch(text)) {
       return 'CE';
     }
-    if (text.contains('INDUSTRIAL') ||
+    final hasIndustrial = text.contains('INDUSTRIAL') ||
         text.contains('PRODUCTION') ||
-        RegExp(r'\bIPE\b').hasMatch(text)) {
+        RegExp(r'\bIPE\b').hasMatch(text);
+    final hasMechanical =
+        text.contains('MECHANICAL') || RegExp(r'\bME\b').hasMatch(text);
+    if (hasIndustrial && !hasMechanical) {
       return 'IPE';
+    }
+    if (hasMechanical && !hasIndustrial) {
+      return 'ME';
     }
     if (text.contains('BUSINESS') || RegExp(r'\bBBA\b').hasMatch(text)) {
       return 'BBA';
@@ -227,12 +243,15 @@ class SemesterSchedule {
       if (normalizedGroup == null || normalizedGroup.isEmpty) return true;
       final tag = s.groupTag.trim().toUpperCase();
       if (tag.isEmpty) return true;
-      // Shared group like "B1/B2" or section-wide tag like "B" -> include
+      // Shared group like "B1/B2" or section-wide tag like "B" -> include.
+      // If a source schedule lists another section's alternating group tag
+      // (e.g. ME 4/2 B listing "A1/A2"), keep it visible instead of dropping it.
       if (tag.contains('/')) {
-        return tag
-            .split('/')
-            .map((p) => p.trim())
-            .contains(normalizedGroup);
+        final parts = tag.split('/').map((p) => p.trim()).toList();
+        final sameSection = parts.any(
+          (p) => p.isNotEmpty && p[0] == normalizedGroup[0],
+        );
+        return !sameSection || parts.contains(normalizedGroup);
       }
       if (subGroupRe.hasMatch(tag)) {
         return tag == normalizedGroup;

@@ -27,8 +27,8 @@ Click your device architecture below to start downloading the release APK immedi
 ## Key Features
 
 - **Live IUMS Integration (Option 1 Hybrid Sync):** Signs in through the official IUMS portal in-app, captures the session token encrypted in Android Keystore, and syncs live Student Profile, Gradesheets, Payments, and Notices.
-- **5-Department Class Routine & Explorer:** Structured offline-first routine database (`assets/data/aust_routines.json`) covering **BBA, CE, CSE, EEE & IPE**, with a dedicated **All Department Routines** filter explorer (`tool/convert_routines.dart` to update each semester).
-- **CGPA Privacy Lock:** Hides CGPA on Home and locks the Results tab on every launch, recommending native **Fingerprint** biometrics when enrolled with a **4-digit PIN** fallback stored locally in Android Keystore.
+- **6-Department Class Routine & Explorer:** Structured offline-first routine database (`assets/data/aust_routines.json`) covering **BBA, CE, CSE, EEE, IPE & ME** (`ME` Spring 2026 included), with a dedicated **All Department Routines** filter explorer (`tool/convert_routines.dart` and `tool/update_me_routine.dart` to update each semester).
+- **CGPA Privacy Lock:** Hides CGPA on Home and locks the Results tab on every launch. New users set a **4-digit PIN** first (stored hashed locally), then devices with real fingerprint hardware offer optional **Fingerprint** unlock shown right beside the PIN box on every unlock.
 - **Spring 2026 Exam Countdown & Local Quiz Scheduler:** Live countdowns for Midterm & Semester Final exams plus custom per-account local quiz timers with automatic **24-hour-before** Android push notifications.
 - **Official Notices & 2027 Holidays:** Live official notice scraping from `aust.edu/notice` with persistent read state, plus the official 2027 AUST holiday calendar.
 - **Tablet & Phone Responsive:** Adaptive bottom navigation with 3D kinetic tab transitions on phones and a `NavigationRail` + 2-column grids on tablets.

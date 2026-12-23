@@ -5,6 +5,7 @@ import 'package:aust_iums/core/network/aust_notice_service.dart';
 import 'package:aust_iums/core/network/feedback_service.dart';
 import 'package:aust_iums/core/network/iums_endpoints.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
+import 'package:aust_iums/core/security/biometric_auth_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/core/update/app_update_models.dart';
@@ -23,6 +24,7 @@ import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -389,16 +391,23 @@ void main() {
     });
   });
 
-  group('RoutineCatalog (5-Department Database)', () {
-    test('loads all 5 departments and resolves profiles by dept, semester & section',
+  group('RoutineCatalog (6-Department Database)', () {
+    test('loads all 6 departments and resolves profiles by dept, semester & section',
         () {
       final raw = File('assets/data/aust_routines.json').readAsStringSync();
       final catalog = RoutineCatalog.fromJsonString(raw);
 
       expect(
         catalog.departments.map((d) => d.code).toList(),
-        containsAll(<String>['BBA', 'CE', 'CSE', 'EEE', 'IPE']),
+        containsAll(<String>['BBA', 'CE', 'CSE', 'EEE', 'IPE', 'ME']),
       );
+
+      final meDept = catalog.findDepartment('ME')!;
+      expect(meDept.term, 'Spring 2026');
+      expect(meDept.semesters.length, 8);
+      for (final sem in meDept.semesters) {
+        expect(sem.sectionNames, <String>['A', 'B']);
+      }
 
       final cseProfile = StudentProfile.fromJson(<String, dynamic>{
         'id': '00725105101069',
@@ -425,6 +434,86 @@ void main() {
       final eeeSlots = catalog.findRoutineForProfile(eeeProfile);
       expect(eeeSlots, isNotNull);
       expect(eeeSlots, isNotEmpty);
+
+      // MPE disambiguation: ME student resolves to ME (not IPE)
+      final me11A1 = StudentProfile.fromJson(<String, dynamic>{
+        'id': '20260108001',
+        'fullName': 'ME Student',
+        'departmentName': 'Department of Mechanical and Production Engineering',
+        'programName': 'B.Sc. in Mechanical Engineering',
+        'year': 1,
+        'academicSemester': 1,
+        'theorySection': 'A',
+        'sessionalSection': 'A1',
+      });
+      expect(RoutineCatalog.detectDepartmentCode(me11A1), 'ME');
+      final me11A1Slots = catalog.findRoutineForProfile(me11A1)!;
+      expect(me11A1Slots.any((s) => s.courseCode == 'PHY 1181'), isTrue);
+      expect(
+        me11A1Slots.any(
+          (s) => s.courseCode == 'CHEM 1182 (A1)' && s.room == 'Room 5B01',
+        ),
+        isTrue,
+      );
+      expect(
+        me11A1Slots.any((s) => s.courseCode.contains('(A2)')),
+        isFalse,
+      );
+
+      // MPE disambiguation: IPE student still resolves to IPE
+      final ipeProfile = StudentProfile.fromJson(<String, dynamic>{
+        'id': '20260107001',
+        'fullName': 'IPE Student',
+        'departmentName': 'Department of Mechanical and Production Engineering',
+        'programName': 'B.Sc. in Industrial and Production Engineering',
+        'year': 1,
+        'academicSemester': 1,
+        'theorySection': 'A',
+      });
+      expect(RoutineCatalog.detectDepartmentCode(ipeProfile), 'IPE');
+
+      // ME 4/2 B source lists ME 4202 A1/A2; B1 student must still see it
+      final me42B1 = StudentProfile.fromJson(<String, dynamic>{
+        'id': '20220108002',
+        'fullName': 'ME Senior',
+        'departmentName': 'Department of Mechanical and Production Engineering',
+        'programName': 'B.Sc. in Mechanical Engineering',
+        'year': 4,
+        'academicSemester': 2,
+        'theorySection': 'B',
+        'sessionalSection': 'B1',
+      });
+      final me42B1Slots = catalog.findRoutineForProfile(me42B1)!;
+      expect(
+        me42B1Slots.any(
+          (s) => s.dayIndex == 5 && s.courseCode.startsWith('ME 4202'),
+        ),
+        isTrue,
+      );
+
+      // ME 4/1 A keeps both concurrent elective choices
+      final me41A = meDept.findSemester(4, 1)!.slotsForSection('A');
+      expect(me41A.any((s) => s.courseCode == 'ME 4059'), isTrue);
+      expect(me41A.any((s) => s.courseCode == 'ME 4051'), isTrue);
+
+      // ME 3/1 A preserves teacher note and ME 3/2 B expands BM/AM notes
+      final me31A = meDept.findSemester(3, 1)!.slotsForSection('A');
+      expect(
+        me31A.any(
+          (s) =>
+              s.courseCode == 'IPE 3181' && s.instructor == 'Prattusha Mam',
+        ),
+        isTrue,
+      );
+      final me32B = meDept.findSemester(3, 2)!.slotsForSection('B');
+      expect(
+        me32B.any((s) => s.instructor == 'Before Mid (BM)'),
+        isTrue,
+      );
+      expect(
+        me32B.any((s) => s.instructor == 'After Mid (AM)'),
+        isTrue,
+      );
     });
   });
 
@@ -1388,6 +1477,45 @@ void main() {
       final none = await service.checkForUpdate(force: true, now: t0.add(const Duration(hours: 26)));
       expect(none.status, AppUpdateCheckStatus.upToDate);
       expect(apiHits, 5);
+    });
+  });
+
+  group('BiometricAuthService fingerprint capability checks', () {
+    test('respects explicit overrideBiometricAvailable and overrideAuthResult',
+        () async {
+      final unavailable = BiometricAuthService(
+        overrideBiometricAvailable: false,
+        overrideAuthResult: false,
+      );
+      expect(await unavailable.hasEnrolledBiometrics(), isFalse);
+      expect(await unavailable.authenticate(), isFalse);
+
+      final available = BiometricAuthService(
+        overrideBiometricAvailable: true,
+        overrideAuthResult: true,
+      );
+      expect(await available.hasEnrolledBiometrics(), isTrue);
+      expect(await available.authenticate(), isTrue);
+    });
+
+    test(
+        'Android device without fingerprint hardware reports unavailable even if checker returns false',
+        () async {
+      final previous = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        var checkedHardware = false;
+        final service = BiometricAuthService(
+          fingerprintHardwareChecker: () async {
+            checkedHardware = true;
+            return false;
+          },
+        );
+        expect(await service.hasEnrolledBiometrics(), isFalse);
+        expect(checkedHardware, isTrue);
+      } finally {
+        debugDefaultTargetPlatformOverride = previous;
+      }
     });
   });
 }

@@ -14,7 +14,7 @@ const Color _austEmeraldDeep = Color(0xFF064E3B);
 
 /// Studio-crafted logo motion graphics splash screen for AUST IUMS.
 ///
-/// Choreography (2350ms, no generic loading bar):
+/// Choreography (2000ms, no generic loading bar):
 /// 1. Dual precision emerald arcs draw and converge around center
 /// 2. AUST shield emblem enters with 3D perspective turn + spring overshoot
 /// 3. Staggered double sonar ripples radiate outward on lock-in
@@ -55,7 +55,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 3000),
+      duration: const Duration(milliseconds: 2000),
     );
 
     _arcDraw = CurvedAnimation(
@@ -147,7 +147,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
     _controller.forward();
 
-    _navTimer = Timer(const Duration(milliseconds: 2980), () {
+    _navTimer = Timer(const Duration(milliseconds: 1980), () {
       if (!mounted) return;
       final session = ref.read(appSessionProvider);
       context.go(session.isAuthenticated ? '/home' : '/login');

@@ -75,6 +75,12 @@ class ClassTimelineTile extends StatelessWidget {
 
     final (startClock, startPeriod) = _splitClock(startTime);
     final cleanRoom = _cleanRoom(room);
+    final normalizedTitle = courseTitle.trim().toUpperCase();
+    final normalizedCode = courseCode.trim().toUpperCase();
+    final baseCodeOnly = normalizedCode.split('(').first.trim();
+    final hasDistinctTitle = normalizedTitle.isNotEmpty &&
+        normalizedTitle != normalizedCode &&
+        normalizedTitle != baseCodeOnly;
 
     return Opacity(
       opacity: isDone ? 0.66 : 1.0,
@@ -228,15 +234,17 @@ class ClassTimelineTile extends StatelessWidget {
                                         crossAxisAlignment:
                                             WrapCrossAlignment.center,
                                         children: [
-                                          Text(
-                                            courseCode,
-                                            style: context.textTheme.labelMedium
-                                                ?.copyWith(
-                                              color: highlightTint,
-                                              fontWeight: FontWeight.w800,
-                                              letterSpacing: 0.3,
+                                          if (hasDistinctTitle)
+                                            Text(
+                                              courseCode,
+                                              style: context
+                                                  .textTheme.labelMedium
+                                                  ?.copyWith(
+                                                color: highlightTint,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: 0.3,
+                                              ),
                                             ),
-                                          ),
                                           Container(
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 6,
@@ -278,7 +286,7 @@ class ClassTimelineTile extends StatelessWidget {
                                 const SizedBox(height: 6),
 
                                 Text(
-                                  courseTitle,
+                                  hasDistinctTitle ? courseTitle : courseCode,
                                   style:
                                       context.textTheme.titleSmall?.copyWith(
                                     color: Colors.white,
