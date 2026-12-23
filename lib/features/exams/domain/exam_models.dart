@@ -83,20 +83,41 @@ class AcademicExamEvent {
   }
 }
 
-/// A student's manually scheduled quiz countdown stored strictly in local device
-/// storage per student account.
+/// Origin of a quiz item displayed in the countdown timeline.
+enum QuizSource { private, shared, pinned }
+
+/// A student's scheduled quiz countdown — either private (local only),
+/// shared with their AUST section via Firestore, or a locally pinned snapshot.
 class ScheduledQuiz {
   const ScheduledQuiz({
     required this.id,
     required this.subjectName,
     required this.dateTime,
     this.topic = '',
+    this.source = QuizSource.private,
+    this.remoteId,
+    this.sectionKey,
+    this.isMine = true,
+    this.reportCount = 0,
+    this.isPinned = false,
+    this.wasRemovedByPoster = false,
+    this.isPendingUpload = false,
   });
 
   final String id;
   final String subjectName;
   final DateTime dateTime;
   final String topic;
+  final QuizSource source;
+  final String? remoteId;
+  final String? sectionKey;
+  final bool isMine;
+  final int reportCount;
+  final bool isPinned;
+  final bool wasRemovedByPoster;
+  final bool isPendingUpload;
+
+  bool get isShared => source != QuizSource.private;
 
   bool isUpcomingAt(DateTime now) => dateTime.isAfter(now);
 
@@ -105,20 +126,80 @@ class ScheduledQuiz {
     return diff.isNegative ? Duration.zero : diff;
   }
 
+  ScheduledQuiz copyWith({
+    String? id,
+    String? subjectName,
+    DateTime? dateTime,
+    String? topic,
+    QuizSource? source,
+    String? remoteId,
+    String? sectionKey,
+    bool? isMine,
+    int? reportCount,
+    bool? isPinned,
+    bool? wasRemovedByPoster,
+    bool? isPendingUpload,
+  }) {
+    return ScheduledQuiz(
+      id: id ?? this.id,
+      subjectName: subjectName ?? this.subjectName,
+      dateTime: dateTime ?? this.dateTime,
+      topic: topic ?? this.topic,
+      source: source ?? this.source,
+      remoteId: remoteId ?? this.remoteId,
+      sectionKey: sectionKey ?? this.sectionKey,
+      isMine: isMine ?? this.isMine,
+      reportCount: reportCount ?? this.reportCount,
+      isPinned: isPinned ?? this.isPinned,
+      wasRemovedByPoster: wasRemovedByPoster ?? this.wasRemovedByPoster,
+      isPendingUpload: isPendingUpload ?? this.isPendingUpload,
+    );
+  }
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'subjectName': subjectName,
         'dateTime': dateTime.toIso8601String(),
         'topic': topic,
+        'source': source.name,
+        if (remoteId != null) 'remoteId': remoteId,
+        if (sectionKey != null) 'sectionKey': sectionKey,
+        'isMine': isMine,
+        'reportCount': reportCount,
+        'isPinned': isPinned,
+        'wasRemovedByPoster': wasRemovedByPoster,
       };
 
+  static QuizSource _parseSource(Object? raw) {
+    final value = raw?.toString().trim().toLowerCase() ?? '';
+    return switch (value) {
+      'shared' => QuizSource.shared,
+      'pinned' => QuizSource.pinned,
+      _ => QuizSource.private,
+    };
+  }
+
   factory ScheduledQuiz.fromJson(Map<String, dynamic> json) {
+    final source = _parseSource(json['source']);
     return ScheduledQuiz(
       id: (json['id'] as String?) ?? '',
       subjectName: (json['subjectName'] as String?) ?? 'Quiz',
       dateTime: DateTime.tryParse((json['dateTime'] as String?) ?? '') ??
           DateTime.now(),
       topic: (json['topic'] as String?) ?? '',
+      source: source,
+      remoteId: (json['remoteId'] as String?)?.trim().isNotEmpty == true
+          ? (json['remoteId'] as String).trim()
+          : null,
+      sectionKey: (json['sectionKey'] as String?)?.trim().isNotEmpty == true
+          ? (json['sectionKey'] as String).trim()
+          : null,
+      isMine: json.containsKey('isMine')
+          ? json['isMine'] == true
+          : source == QuizSource.private,
+      reportCount: json['reportCount'] is int ? json['reportCount'] as int : 0,
+      isPinned: json['isPinned'] == true || source == QuizSource.pinned,
+      wasRemovedByPoster: json['wasRemovedByPoster'] == true,
     );
   }
 

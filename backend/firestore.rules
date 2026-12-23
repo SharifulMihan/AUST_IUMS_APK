@@ -4,18 +4,217 @@ rules_version = '2';
 // Assumed Data Model
 // ===============================================================
 //
-// Initial production-mode deny-all baseline for provisioning the
-// `aust-iums-companion` Firestore database `(default)` in `asia-south1`.
+// Collection: users
+// Document ID: {uid} (Firebase Auth Anonymous UID)
+// Fields (no PII — never stores student ID, name, or email):
+//   - sectionKey: string (required, matches ^[a-z0-9_-]{5,40}$)
+//   - quizCreatesToday: int (required, 0..10)
+//   - quizCreateDay: string (required, matches ^[0-9]{4}-[0-9]{2}-[0-9]{2}$)
 //
-// No collections or documents are accessible under this baseline.
-// Phase 5.2 replaces these rules with the shared-quiz data model,
-// validators, and scoped access controls.
+// Collection: sections/{sectionKey}/quizzes
+// Document ID: {quizId} (UUID)
+// Fields:
+//   - subjectName: string (required, length 1..60, immutable)
+//   - topic: string (required, length 0..120, immutable)
+//   - dateTime: timestamp (required, future < 120 days on create, immutable)
+//   - createdByUid: string (required, == request.auth.uid, immutable)
+//   - createdAt: timestamp (required, == request.time on create, immutable)
+//   - status: string (required, 'active' on create; 'active' -> 'withdrawn' by creator)
+//   - withdrawnAt: timestamp (optional, only set to request.time on creator withdraw)
+//   - reportCount: int (required, 0 on create; +1 per unique classmate report)
+//
+// Collection: sections/{sectionKey}/quizzes/{quizId}/reports
+// Document ID: {uid} (reporter's Firebase Auth UID; max 1 report per student)
+// Fields:
+//   - reason: string (required, 'wrong_date' | 'duplicate' | 'fake' | 'other')
+//   - createdAt: timestamp (required, == request.time)
 //
 // ===============================================================
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default deny: reject all reads and writes across the entire database.
+
+    // ── Helper Functions ────────────────────────────────────────────────────
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function isValidSectionKey(key) {
+      return key is string && key.matches('^[a-z0-9_-]{5,40}$');
+    }
+
+    function isValidDayString(day) {
+      return day is string && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function hasOnlyAllowedFields(data, allowed) {
+      return data.keys().hasOnly(allowed);
+    }
+
+    function hasRequiredFields(data, required) {
+      return data.keys().hasAll(required);
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function quizDocPath(sectionKey, quizId) {
+      return /databases/$(database)/documents/sections/$(sectionKey)/quizzes/$(quizId);
+    }
+
+    function userBelongsToSection(sectionKey) {
+      return isAuthenticated() &&
+        exists(userDocPath(request.auth.uid)) &&
+        get(userDocPath(request.auth.uid)).data.sectionKey == sectionKey;
+    }
+
+    function userAfterBelongsToSection(sectionKey) {
+      return isAuthenticated() &&
+        existsAfter(userDocPath(request.auth.uid)) &&
+        getAfter(userDocPath(request.auth.uid)).data.sectionKey == sectionKey;
+    }
+
+    // ── Domain Validators (used in both create and update) ──────────────────
+
+    function isValidUserDoc(data) {
+      return hasOnlyAllowedFields(data, ['sectionKey', 'quizCreatesToday', 'quizCreateDay']) &&
+        hasRequiredFields(data, ['sectionKey', 'quizCreatesToday', 'quizCreateDay']) &&
+        isValidSectionKey(data.sectionKey) &&
+        data.quizCreatesToday is int &&
+        data.quizCreatesToday >= 0 &&
+        data.quizCreatesToday <= 10 &&
+        isValidDayString(data.quizCreateDay);
+    }
+
+    function isValidQuizBase(data) {
+      return hasOnlyAllowedFields(data, [
+          'subjectName',
+          'topic',
+          'dateTime',
+          'createdByUid',
+          'createdAt',
+          'status',
+          'withdrawnAt',
+          'reportCount'
+        ]) &&
+        hasRequiredFields(data, [
+          'subjectName',
+          'topic',
+          'dateTime',
+          'createdByUid',
+          'createdAt',
+          'status',
+          'reportCount'
+        ]) &&
+        data.subjectName is string &&
+        data.subjectName.size() >= 1 &&
+        data.subjectName.size() <= 60 &&
+        data.topic is string &&
+        data.topic.size() <= 120 &&
+        data.dateTime is timestamp &&
+        data.createdByUid is string &&
+        data.createdAt is timestamp &&
+        data.status in ['active', 'withdrawn'] &&
+        data.reportCount is int &&
+        data.reportCount >= 0 &&
+        (!('withdrawnAt' in data) || data.withdrawnAt == null || data.withdrawnAt is timestamp);
+    }
+
+    function isValidQuizCreate(data, sectionKey) {
+      return isValidQuizBase(data) &&
+        data.createdByUid == request.auth.uid &&
+        data.createdAt == request.time &&
+        data.status == 'active' &&
+        data.reportCount == 0 &&
+        (!('withdrawnAt' in data) || data.withdrawnAt == null) &&
+        data.dateTime > request.time &&
+        data.dateTime < request.time + duration.value(120, 'd') &&
+        userAfterBelongsToSection(sectionKey) &&
+        getAfter(userDocPath(request.auth.uid)).data.quizCreatesToday >= 1 &&
+        getAfter(userDocPath(request.auth.uid)).data.quizCreatesToday <= 10 &&
+        (
+          !exists(userDocPath(request.auth.uid)) ||
+          getAfter(userDocPath(request.auth.uid)).data.quizCreateDay !=
+            get(userDocPath(request.auth.uid)).data.quizCreateDay ||
+          getAfter(userDocPath(request.auth.uid)).data.quizCreatesToday ==
+            get(userDocPath(request.auth.uid)).data.quizCreatesToday + 1
+        );
+    }
+
+    function isValidCreatorWithdraw(next, prev) {
+      return isValidQuizBase(next) &&
+        prev.createdByUid == request.auth.uid &&
+        prev.status == 'active' &&
+        next.status == 'withdrawn' &&
+        next.withdrawnAt == request.time &&
+        next.diff(prev).affectedKeys().hasOnly(['status', 'withdrawnAt']);
+    }
+
+    function isValidClassmateReportUpdate(next, prev, sectionKey, quizId) {
+      let reportPath = /databases/$(database)/documents/sections/$(sectionKey)/quizzes/$(quizId)/reports/$(request.auth.uid);
+      return isValidQuizBase(next) &&
+        userBelongsToSection(sectionKey) &&
+        prev.createdByUid != request.auth.uid &&
+        prev.status == 'active' &&
+        next.reportCount == prev.reportCount + 1 &&
+        next.diff(prev).affectedKeys().hasOnly(['reportCount']) &&
+        !exists(reportPath) &&
+        existsAfter(reportPath);
+    }
+
+    function isValidReportDoc(data) {
+      return hasOnlyAllowedFields(data, ['reason', 'createdAt']) &&
+        hasRequiredFields(data, ['reason', 'createdAt']) &&
+        data.reason in ['wrong_date', 'duplicate', 'fake', 'other'] &&
+        data.createdAt == request.time;
+    }
+
+    // ── Collection Rules ────────────────────────────────────────────────────
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidUserDoc(request.resource.data);
+      allow update: if isOwner(uid) && isValidUserDoc(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /sections/{sectionKey}/quizzes/{quizId} {
+      allow read: if isValidSectionKey(sectionKey) && userBelongsToSection(sectionKey);
+
+      allow create: if isAuthenticated() &&
+        isValidSectionKey(sectionKey) &&
+        isValidQuizCreate(request.resource.data, sectionKey);
+
+      allow update: if isAuthenticated() &&
+        isValidSectionKey(sectionKey) &&
+        (
+          isValidCreatorWithdraw(request.resource.data, resource.data) ||
+          isValidClassmateReportUpdate(request.resource.data, resource.data, sectionKey, quizId)
+        );
+
+      allow delete: if false;
+
+      match /reports/{uid} {
+        allow read: if isOwner(uid) && userBelongsToSection(sectionKey);
+        allow create: if isOwner(uid) &&
+          isValidSectionKey(sectionKey) &&
+          userBelongsToSection(sectionKey) &&
+          isValidReportDoc(request.resource.data) &&
+          exists(quizDocPath(sectionKey, quizId)) &&
+          get(quizDocPath(sectionKey, quizId)).data.status == 'active' &&
+          get(quizDocPath(sectionKey, quizId)).data.createdByUid != request.auth.uid;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // Default deny everything else.
     match /{document=**} {
       allow read, write: if false;
     }
