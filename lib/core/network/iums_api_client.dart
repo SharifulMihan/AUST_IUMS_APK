@@ -18,6 +18,36 @@ typedef CredentialReader = Future<({String studentId, String password})?>
 
 typedef SilentLoginAuthFailureHandler = Future<void> Function(int statusCode);
 
+/// Outcome categories for interactive credential sign-in against IUMS.
+enum IumsLoginStatus {
+  success,
+  invalidCredentials,
+  captchaOrLocked,
+  networkError,
+  serverError,
+  unexpected,
+}
+
+/// Result returned by [IumsApiClient.loginWithCredentials].
+class IumsLoginResult {
+  const IumsLoginResult({
+    required this.status,
+    this.accessToken,
+    this.rawTokenJson,
+    this.statusCode,
+  });
+
+  final IumsLoginStatus status;
+  final String? accessToken;
+  final String? rawTokenJson;
+  final int? statusCode;
+
+  bool get isSuccess =>
+      status == IumsLoginStatus.success &&
+      accessToken != null &&
+      accessToken!.trim().isNotEmpty;
+}
+
 /// Safe HTTPS-only Dio client for AUST's `/ums-webservice-academic/` API.
 class IumsApiClient {
   IumsApiClient({
@@ -149,6 +179,155 @@ class IumsApiClient {
       return _validateResponse(response);
     } on DioException catch (error) {
       throw _mapDioError(error);
+    }
+  }
+
+  /// Performs an interactive direct login against
+  /// `https://iums.aust.edu/ums-webservice-academic/login`.
+  ///
+  /// Does not invoke [onSilentLoginAuthFailed] (reserved for background silent
+  /// login). Only aborts on `loginAttemptCount >= 3` when the server returns a
+  /// valid HTTP 200 integer; otherwise proceeds to `/login`.
+  Future<IumsLoginResult> loginWithCredentials({
+    required String studentId,
+    required String password,
+  }) async {
+    final id = studentId.trim();
+    if (id.isEmpty || password.isEmpty) {
+      return const IumsLoginResult(status: IumsLoginStatus.invalidCredentials);
+    }
+
+    try {
+      // Soft pre-check: abort only when the server clearly reports >= 3 failed
+      // attempts (where IUMS may require reCAPTCHA).
+      try {
+        final attemptRes = await _dio.get<dynamic>(
+          IumsEndpoints.loginAttemptCount,
+          queryParameters: <String, dynamic>{'username': id},
+          options: Options(
+            extra: const <String, dynamic>{_skipTokenHeaderKey: true},
+            headers: const <String, String>{'Accept': 'application/json'},
+          ),
+        );
+        if (attemptRes.statusCode == 200) {
+          final attemptCount = _parseAttemptCount(attemptRes.data);
+          if (attemptCount != null && attemptCount >= 3) {
+            return IumsLoginResult(
+              status: IumsLoginStatus.captchaOrLocked,
+              statusCode: attemptRes.statusCode,
+            );
+          }
+        }
+      } on DioException catch (error) {
+        final status = error.response?.statusCode;
+        if (status != null && status >= 500) {
+          return IumsLoginResult(
+            status: IumsLoginStatus.serverError,
+            statusCode: status,
+          );
+        }
+        // Network/non-5xx errors during soft pre-check fall through to /login
+        // or get classified cleanly by the /login call below.
+      } catch (_) {}
+
+      final basic = 'Basic ${base64Encode(utf8.encode('$id:$password'))}';
+      final loginRes = await _dio.get<dynamic>(
+        IumsEndpoints.login,
+        queryParameters: <String, dynamic>{
+          'userId': id,
+          'captchaResponse': '',
+        },
+        options: Options(
+          extra: const <String, dynamic>{_skipTokenHeaderKey: true},
+          headers: <String, String>{
+            'Authorization': basic,
+            'Accept': 'application/json',
+          },
+        ),
+      );
+
+      final status = loginRes.statusCode ?? 0;
+      final bodyText = _stringifyBody(loginRes.data).toLowerCase();
+
+      if (status == 200) {
+        final parsed = _extractAccessToken(loginRes.data);
+        if (parsed != null) {
+          _accessToken = parsed.accessToken;
+          _silentLoginPaused = false;
+          await onTokenRefreshed?.call(parsed.accessToken, parsed.rawJson);
+          return IumsLoginResult(
+            status: IumsLoginStatus.success,
+            accessToken: parsed.accessToken,
+            rawTokenJson: parsed.rawJson,
+            statusCode: status,
+          );
+        }
+        if (bodyText.contains('captcha')) {
+          return IumsLoginResult(
+            status: IumsLoginStatus.captchaOrLocked,
+            statusCode: status,
+          );
+        }
+        return IumsLoginResult(
+          status: IumsLoginStatus.unexpected,
+          statusCode: status,
+        );
+      }
+
+      if (status == 401 || status == 403) {
+        if (bodyText.contains('captcha') || bodyText.contains('locked')) {
+          return IumsLoginResult(
+            status: IumsLoginStatus.captchaOrLocked,
+            statusCode: status,
+          );
+        }
+        return IumsLoginResult(
+          status: IumsLoginStatus.invalidCredentials,
+          statusCode: status,
+        );
+      }
+
+      if (status >= 500) {
+        return IumsLoginResult(
+          status: IumsLoginStatus.serverError,
+          statusCode: status,
+        );
+      }
+
+      return IumsLoginResult(
+        status: IumsLoginStatus.unexpected,
+        statusCode: status,
+      );
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (status != null && status >= 500) {
+        return IumsLoginResult(
+          status: IumsLoginStatus.serverError,
+          statusCode: status,
+        );
+      }
+      if (status == 401 || status == 403) {
+        return IumsLoginResult(
+          status: IumsLoginStatus.invalidCredentials,
+          statusCode: status,
+        );
+      }
+      return IumsLoginResult(
+        status: IumsLoginStatus.networkError,
+        statusCode: status,
+      );
+    } catch (_) {
+      return const IumsLoginResult(status: IumsLoginStatus.unexpected);
+    }
+  }
+
+  static String _stringifyBody(dynamic data) {
+    if (data == null) return '';
+    if (data is String) return data;
+    try {
+      return jsonEncode(data);
+    } catch (_) {
+      return data.toString();
     }
   }
 

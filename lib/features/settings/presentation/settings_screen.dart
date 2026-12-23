@@ -54,21 +54,42 @@ class _AutoSyncTile extends ConsumerStatefulWidget {
 
 class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
   bool _busy = false;
+  bool _confirmingDisable = false;
 
   Future<void> _onToggle(bool nextValue) async {
-    if (_busy) return;
+    if (_busy || _confirmingDisable) return;
     final messenger = ScaffoldMessenger.of(context);
 
     if (!nextValue) {
+      _confirmingDisable = true;
+      final bool confirmed;
+      try {
+        confirmed = await _showDisableConfirmationDialog();
+      } finally {
+        _confirmingDisable = false;
+      }
+      if (!confirmed || !mounted) return;
+
       setState(() => _busy = true);
-      await ref.read(autoSyncEnabledProvider.notifier).setEnabled(false);
-      if (mounted) {
-        setState(() => _busy = false);
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Auto-sync disabled.'),
-          ),
-        );
+      try {
+        await ref.read(autoSyncEnabledProvider.notifier).setEnabled(false);
+        if (mounted) {
+          messenger.showSnackBar(
+            const SnackBar(
+              content: Text('Auto-sync disabled.'),
+            ),
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          messenger.showSnackBar(
+            const SnackBar(
+              content: Text('Could not disable Auto-sync. Please try again.'),
+            ),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
       }
       return;
     }
@@ -211,6 +232,50 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
         ),
       ),
     );
+  }
+
+  Future<bool> _showDisableConfirmationDialog() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(
+          Icons.sync_disabled_rounded,
+          color: ctx.colors.error,
+          size: 28,
+        ),
+        title: const Text('Disable Auto-Sync?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Are you sure to disable auto sync with your IUMS account?',
+              style: ctx.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              'Your saved encrypted credentials will be removed from this device.',
+              style: ctx.textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: ctx.colors.error,
+              foregroundColor: ctx.colors.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Sure'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
   }
 
   @override

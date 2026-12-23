@@ -184,6 +184,222 @@ void main() {
     });
   });
 
+  group('IumsApiClient.loginWithCredentials', () {
+    test('returns success, sets token, and calls onTokenRefreshed on 200 OK',
+        () async {
+      String? savedToken;
+      String? savedRaw;
+
+      final adapter = _MockAdapter((options) async {
+        if (options.path == IumsEndpoints.loginAttemptCount) {
+          return _jsonResponse(0);
+        }
+        if (options.path == IumsEndpoints.login) {
+          final expectedBasic =
+              'Basic ${base64Encode(utf8.encode('20230104088:secret123'))}';
+          expect(options.headers['Authorization'], expectedBasic);
+          expect(options.queryParameters['userId'], '20230104088');
+          expect(options.queryParameters['captchaResponse'], '');
+          return _jsonResponse(<String, dynamic>{
+            'access_token': 'Bearer interactive-token-123',
+            'expires_in': 1800,
+          });
+        }
+        return _jsonResponse(<String, dynamic>{}, statusCode: 404);
+      });
+
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      )..httpClientAdapter = adapter;
+
+      final client = IumsApiClient(
+        dioOverride: dio,
+        onTokenRefreshed: (token, raw) async {
+          savedToken = token;
+          savedRaw = raw;
+        },
+      );
+
+      final result = await client.loginWithCredentials(
+        studentId: ' 20230104088 ',
+        password: 'secret123',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.status, IumsLoginStatus.success);
+      expect(result.accessToken, 'Bearer interactive-token-123');
+      expect(client.accessToken, 'Bearer interactive-token-123');
+      expect(savedToken, 'Bearer interactive-token-123');
+      expect(savedRaw, isNotNull);
+    });
+
+    test('returns invalidCredentials on 401 without calling onSilentLoginAuthFailed',
+        () async {
+      var failureCallbackCalled = false;
+
+      final adapter = _MockAdapter((options) async {
+        if (options.path == IumsEndpoints.loginAttemptCount) {
+          return _jsonResponse(0);
+        }
+        if (options.path == IumsEndpoints.login) {
+          return _jsonResponse('Invalid credentials', statusCode: 401);
+        }
+        return _jsonResponse(<String, dynamic>{}, statusCode: 404);
+      });
+
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      )..httpClientAdapter = adapter;
+
+      final client = IumsApiClient(
+        dioOverride: dio,
+        onSilentLoginAuthFailed: (_) async => failureCallbackCalled = true,
+      );
+
+      final result = await client.loginWithCredentials(
+        studentId: '20230104088',
+        password: 'wrong',
+      );
+      expect(result.isSuccess, isFalse);
+      expect(result.status, IumsLoginStatus.invalidCredentials);
+      expect(result.statusCode, 401);
+      expect(failureCallbackCalled, isFalse);
+    });
+
+    test('returns captchaOrLocked when loginAttemptCount >= 3 without calling /login',
+        () async {
+      final adapter = _MockAdapter((options) async {
+        if (options.path == IumsEndpoints.loginAttemptCount) {
+          return _jsonResponse(3);
+        }
+        fail('Should not call ${options.path} when attemptCount >= 3');
+      });
+
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      )..httpClientAdapter = adapter;
+
+      final client = IumsApiClient(dioOverride: dio);
+      final result = await client.loginWithCredentials(
+        studentId: '20230104088',
+        password: 'secret',
+      );
+      expect(result.status, IumsLoginStatus.captchaOrLocked);
+      expect(
+        adapter.requests.map((r) => r.path),
+        [IumsEndpoints.loginAttemptCount],
+      );
+    });
+
+    test('proceeds to /login when loginAttemptCount returns unparseable response',
+        () async {
+      final adapter = _MockAdapter((options) async {
+        if (options.path == IumsEndpoints.loginAttemptCount) {
+          return _jsonResponse('not-a-number', statusCode: 200);
+        }
+        if (options.path == IumsEndpoints.login) {
+          return _jsonResponse(<String, dynamic>{
+            'access_token': 'Bearer fallback-ok',
+          });
+        }
+        return _jsonResponse(<String, dynamic>{}, statusCode: 404);
+      });
+
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      )..httpClientAdapter = adapter;
+
+      final client = IumsApiClient(dioOverride: dio);
+      final result = await client.loginWithCredentials(
+        studentId: '20230104088',
+        password: 'secret',
+      );
+      expect(result.isSuccess, isTrue);
+      expect(result.accessToken, 'Bearer fallback-ok');
+    });
+
+    test('maps 500, DioException network error, and HTML/captcha bodies cleanly',
+        () async {
+      // 500 -> serverError
+      final serverDio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      )..httpClientAdapter = _MockAdapter((options) async {
+          if (options.path == IumsEndpoints.loginAttemptCount) {
+            return _jsonResponse(0);
+          }
+          return _jsonResponse('boom', statusCode: 503);
+        });
+      final serverResult = await IumsApiClient(dioOverride: serverDio)
+          .loginWithCredentials(studentId: '20230104088', password: 'pw');
+      expect(serverResult.status, IumsLoginStatus.serverError);
+
+      // DioException -> networkError
+      final netDio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      )..httpClientAdapter = _MockAdapter((options) async {
+          throw DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionError,
+          );
+        });
+      final netResult = await IumsApiClient(dioOverride: netDio)
+          .loginWithCredentials(studentId: '20230104088', password: 'pw');
+      expect(netResult.status, IumsLoginStatus.networkError);
+
+      // 200 HTML captcha body -> captchaOrLocked
+      final captchaDio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      )..httpClientAdapter = _MockAdapter((options) async {
+          if (options.path == IumsEndpoints.loginAttemptCount) {
+            return _jsonResponse(0);
+          }
+          return ResponseBody.fromString(
+            '<html><body>Please verify reCAPTCHA</body></html>',
+            200,
+          );
+        });
+      final captchaResult = await IumsApiClient(dioOverride: captchaDio)
+          .loginWithCredentials(studentId: '20230104088', password: 'pw');
+      expect(captchaResult.status, IumsLoginStatus.captchaOrLocked);
+
+      // 200 unparseable body without captcha -> unexpected
+      final unexpectedDio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      )..httpClientAdapter = _MockAdapter((options) async {
+          if (options.path == IumsEndpoints.loginAttemptCount) {
+            return _jsonResponse(0);
+          }
+          return _jsonResponse(<String, dynamic>{'message': 'unknown'});
+        });
+      final unexpectedResult = await IumsApiClient(dioOverride: unexpectedDio)
+          .loginWithCredentials(studentId: '20230104088', password: 'pw');
+      expect(unexpectedResult.status, IumsLoginStatus.unexpected);
+    });
+  });
+
   group('SyncStatusChip', () {
     test('formats relative timestamps cleanly', () {
       final now = DateTime.utc(2026, 12, 23, 12, 0);

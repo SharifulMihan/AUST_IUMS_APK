@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../shared/data/cached_iums_repository.dart';
 import '../../../design/components/app_card.dart';
+import '../../../design/components/collapsible_section.dart';
 import '../../../design/components/hero_metric_card.dart';
 import '../../../design/components/section_header.dart';
 import '../../../design/components/state_views.dart';
@@ -27,10 +28,17 @@ class PaymentsScreen extends ConsumerStatefulWidget {
 
 class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
   _PaymentFilter _filter = _PaymentFilter.all;
-  final Set<String> _collapsedSemesters = <String>{};
+  final Set<String> _expandedSemesters = <String>{};
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(appSessionProvider.select((s) => s.sessionRevision),
+        (prev, next) {
+      if (prev != next && _expandedSemesters.isNotEmpty) {
+        setState(_expandedSemesters.clear);
+      }
+    });
+
     final paymentsAsync = ref.watch(paymentsProvider);
     final currencyFmt = NumberFormat('#,##0', 'en_US');
     final semantic = context.semantic;
@@ -164,21 +172,21 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
                     _SemesterTransactionGroup(
                       group: semesterGroups[g],
                       currencyFmt: currencyFmt,
-                      expanded: !_collapsedSemesters
+                      expanded: _expandedSemesters
                           .contains(semesterGroups[g].semester),
                       onToggle: () {
                         setState(() {
                           final key = semesterGroups[g].semester;
-                          if (_collapsedSemesters.contains(key)) {
-                            _collapsedSemesters.remove(key);
+                          if (_expandedSemesters.contains(key)) {
+                            _expandedSemesters.remove(key);
                           } else {
-                            _collapsedSemesters.add(key);
+                            _expandedSemesters.add(key);
                           }
                         });
                       },
                     ),
                     if (g < semesterGroups.length - 1)
-                      const SizedBox(height: AppSpacing.md),
+                      const SizedBox(height: AppSpacing.sm),
                   ],
               ],
             ),
@@ -206,6 +214,7 @@ class _SemesterTransactionGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
+    final hasRecords = group.records.isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -216,7 +225,7 @@ class _SemesterTransactionGroup extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppRadius.md),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: onToggle,
+            onTap: hasRecords ? onToggle : null,
             child: Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.md,
@@ -226,76 +235,88 @@ class _SemesterTransactionGroup extends StatelessWidget {
                 border: Border.all(color: semantic.cardBorder),
                 borderRadius: BorderRadius.circular(AppRadius.md),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.school_outlined,
-                    size: 18,
-                    color: context.colors.primary,
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          group.semester,
-                          style: context.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: context.colors.primary,
-                          ),
-                        ),
-                        Text(
-                          '${group.records.length} ${group.records.length == 1 ? 'transaction' : 'transactions'}',
-                          style: context.textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                  Row(
                     children: [
-                      Text(
-                        '৳${currencyFmt.format(group.totalAmountBdt)}',
-                        style: AppTheme.tabularNumbersStyle(
-                          context.textTheme.titleSmall!.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
+                      Icon(
+                        Icons.school_outlined,
+                        size: 18,
+                        color: context.colors.primary,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              group.semester,
+                              style: context.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: context.colors.primary,
+                              ),
+                            ),
+                            Text(
+                              '${group.records.length} ${group.records.length == 1 ? 'transaction' : 'transactions'}',
+                              style: context.textTheme.bodySmall,
+                            ),
+                          ],
                         ),
                       ),
-                      if (group.dueAmountBdt > 0)
-                        Text(
-                          'Due ৳${currencyFmt.format(group.dueAmountBdt)}',
-                          style: context.textTheme.labelSmall?.copyWith(
-                            color: semantic.warning,
-                            fontWeight: FontWeight.w700,
+                      const SizedBox(width: AppSpacing.sm),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '৳${currencyFmt.format(group.totalAmountBdt)}',
+                            style: AppTheme.tabularNumbersStyle(
+                              context.textTheme.titleSmall!.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
                           ),
-                        ),
+                          if (group.dueAmountBdt > 0)
+                            Text(
+                              'Due ৳${currencyFmt.format(group.dueAmountBdt)}',
+                              style: context.textTheme.labelSmall?.copyWith(
+                                color: semantic.warning,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                        ],
+                      ),
                     ],
                   ),
-                  const SizedBox(width: AppSpacing.xxs),
-                  Icon(
-                    expanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    color: context.colors.primary,
-                  ),
+                  if (hasRecords) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    DetailTogglePill(expanded: expanded),
+                  ],
                 ],
               ),
             ),
           ),
         ),
-        if (expanded) ...[
-          const SizedBox(height: AppSpacing.xs),
-          for (var i = 0; i < group.records.length; i++) ...[
-            _PaymentRecordCard(
-              record: group.records[i],
-              currencyFmt: currencyFmt,
+        if (hasRecords)
+          CollapsibleSection(
+            expanded: expanded,
+            builder: (context) => Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < group.records.length; i++) ...[
+                    _PaymentRecordCard(
+                      record: group.records[i],
+                      currencyFmt: currencyFmt,
+                    ),
+                    if (i < group.records.length - 1)
+                      const SizedBox(height: AppSpacing.xs),
+                  ],
+                ],
+              ),
             ),
-            if (i < group.records.length - 1)
-              const SizedBox(height: AppSpacing.xs),
-          ],
-        ],
+          ),
       ],
     );
   }

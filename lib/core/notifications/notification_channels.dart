@@ -83,14 +83,10 @@ Future<bool> showNotificationPermissionDialog(BuildContext context) async {
     context: context,
     builder: (ctx) => AlertDialog(
       icon: const Icon(Icons.notifications_active_outlined, size: 32),
-      title: const Text('Stay Updated Automatically'),
+      title: const Text('Enable Notifications'),
       content: const Text(
-        'Allow notifications so AUST IUMS can alert you about:\n\n'
-        '• Official AUST notices\n'
-        '• Quizzes shared by classmates in your section\n'
-        '• Upcoming exam & quiz countdown reminders\n'
-        '• Tuition & transport fee due deadlines\n\n'
-        'You can customize or mute any category anytime in More → Settings → Notifications.',
+        'Get alerts for AUST notices, shared quizzes, exam reminders, and fee deadlines. '
+        'You can change this anytime in Settings.',
       ),
       actions: [
         TextButton(
@@ -99,7 +95,7 @@ Future<bool> showNotificationPermissionDialog(BuildContext context) async {
         ),
         FilledButton(
           onPressed: () => Navigator.of(ctx).pop(true),
-          child: const Text('Allow Notifications'),
+          child: const Text('Allow'),
         ),
       ],
     ),

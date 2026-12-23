@@ -93,12 +93,14 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
 
     await tester.pump(const Duration(milliseconds: 1500));
-    expect(find.text('Sign in with IUMS'), findsNothing);
+    expect(find.text('Sign in with your IUMS Id'), findsNothing);
 
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
 
-    expect(find.text('Sign in with IUMS'), findsOneWidget);
+    expect(find.text('Sign in with your IUMS Id'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('Sign in via web portal'), findsNothing);
     expect(find.textContaining('Demo'), findsNothing);
     expect(find.textContaining('Unofficial'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -437,7 +439,7 @@ void main() {
     await tester.tap(find.text('Sign Out'));
     await tester.pumpAndSettle();
     expect(webViewCleared, isTrue);
-    expect(find.text('Sign in with IUMS'), findsOneWidget);
+    expect(find.text('Sign in with your IUMS Id'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Wide tablet viewport (isWideTablet == true)

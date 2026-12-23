@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../app/providers.dart';
 import '../../shared/data/cached_iums_repository.dart';
 import '../../../design/components/app_card.dart';
+import '../../../design/components/collapsible_section.dart';
 import '../../../design/components/grade_badge.dart';
 import '../../../design/components/section_header.dart';
 import '../../../design/components/state_views.dart';
@@ -24,9 +25,16 @@ class ResultsScreen extends ConsumerStatefulWidget {
 }
 
 class _ResultsScreenState extends ConsumerState<ResultsScreen> {
-  final Set<int> _expandedSemesters = <int>{0};
+  final Set<String> _expandedSemesters = <String>{};
   bool _unlocking = false;
   bool _fingerprintUnlockAvailable = false;
+
+  String _semesterKey(SemesterResult semester, int index) {
+    if (semester.semesterIdNumber > 0) {
+      return 'id:${semester.semesterIdNumber}';
+    }
+    return '${semester.semesterName}#$index';
+  }
 
   @override
   void initState() {
@@ -110,6 +118,18 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(cgpaUnlockedProvider, (_, next) {
+      if (!next && _expandedSemesters.isNotEmpty) {
+        setState(_expandedSemesters.clear);
+      }
+    });
+    ref.listen<int>(appSessionProvider.select((s) => s.sessionRevision),
+        (prev, next) {
+      if (prev != next && _expandedSemesters.isNotEmpty) {
+        setState(_expandedSemesters.clear);
+      }
+    });
+
     final isUnlocked = ref.watch(cgpaUnlockedProvider);
     final resultsAsync = ref.watch(resultsProvider);
 
@@ -121,6 +141,9 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
             IconButton(
               tooltip: 'Lock Results',
               onPressed: () {
+                if (_expandedSemesters.isNotEmpty) {
+                  setState(_expandedSemesters.clear);
+                }
                 ref.read(cgpaUnlockedProvider.notifier).state = false;
                 _refreshFingerprintHint();
               },
@@ -270,17 +293,22 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                 const SizedBox(height: AppSpacing.xs),
 
                 for (var i = 0; i < results.semesters.length; i++) ...[
-                  _SemesterCard(
-                    semester: results.semesters[i],
-                    expanded: _expandedSemesters.contains(i),
-                    onToggle: () {
-                      setState(() {
-                        if (_expandedSemesters.contains(i)) {
-                          _expandedSemesters.remove(i);
-                        } else {
-                          _expandedSemesters.add(i);
-                        }
-                      });
+                  Builder(
+                    builder: (_) {
+                      final key = _semesterKey(results.semesters[i], i);
+                      return _SemesterCard(
+                        semester: results.semesters[i],
+                        expanded: _expandedSemesters.contains(key),
+                        onToggle: () {
+                          setState(() {
+                            if (_expandedSemesters.contains(key)) {
+                              _expandedSemesters.remove(key);
+                            } else {
+                              _expandedSemesters.add(key);
+                            }
+                          });
+                        },
+                      );
                     },
                   ),
                   if (i < results.semesters.length - 1)
@@ -425,114 +453,127 @@ class _SemesterCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
+    final hasCourses = semester.courses.isNotEmpty;
     return AppCard(
       padding: EdgeInsets.zero,
       child: Column(
         children: [
           InkWell(
-            onTap: onToggle,
+            onTap: hasCourses ? onToggle : null,
             child: Padding(
               padding: const EdgeInsets.all(AppSpacing.md),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          semester.semesterName,
-                          style: context.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${semester.courses.length} courses · ${semester.credits.toStringAsFixed(1)} credits'
-                          '${semester.isCalculatedLocally ? ' · Auto-calculated' : ''}',
-                          style: context.textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'GPA ${semester.gpa.toStringAsFixed(2)}',
-                        style: AppTheme.tabularNumbersStyle(
-                          context.textTheme.titleSmall!.copyWith(
-                            color: context.colors.primary,
-                            fontWeight: FontWeight.w800,
-                          ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              semester.semesterName,
+                              style: context.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${semester.courses.length} ${semester.courses.length == 1 ? 'course' : 'courses'} · ${semester.credits.toStringAsFixed(1)} credits'
+                              '${semester.isCalculatedLocally ? ' · Auto-calculated' : ''}',
+                              style: context.textTheme.bodySmall,
+                            ),
+                          ],
                         ),
                       ),
-                      Text(
-                        'CGPA ${semester.cumulativeCgpa.toStringAsFixed(2)}',
-                        style: AppTheme.tabularNumbersStyle(
-                          context.textTheme.bodySmall!,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Icon(
-                    expanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (expanded) ...[
-            Divider(color: semantic.cardBorder),
-            for (var i = 0; i < semester.courses.length; i++) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.md,
-                  vertical: AppSpacing.sm,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(width: AppSpacing.sm),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(
-                            semester.courses[i].courseCode,
-                            style: context.textTheme.labelMedium?.copyWith(
-                              color: context.colors.primary,
-                              fontWeight: FontWeight.w700,
+                            'GPA ${semester.gpa.toStringAsFixed(2)}',
+                            style: AppTheme.tabularNumbersStyle(
+                              context.textTheme.titleSmall!.copyWith(
+                                color: context.colors.primary,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
-                          const SizedBox(height: 2),
                           Text(
-                            semester.courses[i].courseTitle,
-                            style: context.textTheme.bodyMedium,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${semester.courses[i].credits.toStringAsFixed(1)} cr · GP ${semester.courses[i].gradePoint.toStringAsFixed(2)}',
+                            'CGPA ${semester.cumulativeCgpa.toStringAsFixed(2)}',
                             style: AppTheme.tabularNumbersStyle(
                               context.textTheme.bodySmall!,
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    GradeBadge(grade: semester.courses[i].gradeLetter),
+                    ],
+                  ),
+                  if (hasCourses) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    DetailTogglePill(expanded: expanded),
                   ],
-                ),
+                ],
               ),
-              if (i < semester.courses.length - 1)
-                Divider(
-                  color: semantic.cardBorder.withValues(alpha: 0.6),
-                  indent: AppSpacing.md,
-                  endIndent: AppSpacing.md,
-                ),
-            ],
-          ],
+            ),
+          ),
+          if (hasCourses)
+            CollapsibleSection(
+              expanded: expanded,
+              builder: (context) => Column(
+                children: [
+                  Divider(color: semantic.cardBorder),
+                  for (var i = 0; i < semester.courses.length; i++) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  semester.courses[i].courseCode,
+                                  style:
+                                      context.textTheme.labelMedium?.copyWith(
+                                    color: context.colors.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  semester.courses[i].courseTitle,
+                                  style: context.textTheme.bodyMedium,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${semester.courses[i].credits.toStringAsFixed(1)} cr · GP ${semester.courses[i].gradePoint.toStringAsFixed(2)}',
+                                  style: AppTheme.tabularNumbersStyle(
+                                    context.textTheme.bodySmall!,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          GradeBadge(grade: semester.courses[i].gradeLetter),
+                        ],
+                      ),
+                    ),
+                    if (i < semester.courses.length - 1)
+                      Divider(
+                        color: semantic.cardBorder.withValues(alpha: 0.6),
+                        indent: AppSpacing.md,
+                        endIndent: AppSpacing.md,
+                      ),
+                  ],
+                ],
+              ),
+            ),
         ],
       ),
     );
