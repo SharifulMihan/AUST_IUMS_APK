@@ -434,19 +434,29 @@ class _AnimatedColon extends StatelessWidget {
   }
 }
 
+enum _SharedQuizMenuAction { pin, hide, report, withdraw }
+
 /// Highlighted sapphire-blue quiz countdown banner so manually scheduled
-/// quizzes stand out distinctly on the white & emerald Home screen.
+/// and section-shared quizzes stand out distinctly on Home & Exams screens.
 class QuizCountdownCard extends StatefulWidget {
   const QuizCountdownCard({
     required this.quiz,
     super.key,
     this.onTap,
     this.onDelete,
+    this.onTogglePin,
+    this.onHide,
+    this.onReport,
+    this.onWithdraw,
   });
 
   final ScheduledQuiz quiz;
   final VoidCallback? onTap;
   final VoidCallback? onDelete;
+  final VoidCallback? onTogglePin;
+  final VoidCallback? onHide;
+  final VoidCallback? onReport;
+  final VoidCallback? onWithdraw;
 
   @override
   State<QuizCountdownCard> createState() => _QuizCountdownCardState();
@@ -617,6 +627,43 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ],
+                          if (quiz.isShared) ...[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                _SharedQuizHintChip(
+                                  icon: quiz.wasRemovedByPoster
+                                      ? Icons.push_pin_rounded
+                                      : quiz.isMine
+                                          ? Icons.person_outline_rounded
+                                          : Icons.groups_rounded,
+                                  label: quiz.wasRemovedByPoster
+                                      ? 'Removed by the original poster · kept because you pinned it'
+                                      : quiz.isMine
+                                          ? 'Added by you'
+                                          : 'Added by a classmate from your section',
+                                ),
+                                if (quiz.isPinned && !quiz.wasRemovedByPoster)
+                                  const _SharedQuizHintChip(
+                                    icon: Icons.push_pin_rounded,
+                                    label: 'Pinned',
+                                  ),
+                                if (quiz.isPendingUpload)
+                                  const _SharedQuizHintChip(
+                                    icon: Icons.cloud_upload_outlined,
+                                    label: 'Pending upload',
+                                  ),
+                                if (quiz.isMine && quiz.reportCount >= 3)
+                                  const _SharedQuizHintChip(
+                                    icon: Icons.flag_outlined,
+                                    label: 'Reported by classmates, please verify',
+                                    warning: true,
+                                  ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -668,7 +715,116 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
                         ],
                       ),
                     ),
-                    if (widget.onDelete != null) ...[
+                    if (quiz.isShared &&
+                        (widget.onTogglePin != null ||
+                            widget.onHide != null ||
+                            widget.onReport != null ||
+                            widget.onWithdraw != null))
+                      PopupMenuButton<_SharedQuizMenuAction>(
+                        tooltip: 'Quiz options',
+                        icon: const Icon(
+                          Icons.more_vert_rounded,
+                          size: 20,
+                          color: Color(0xFFDBEAFE),
+                        ),
+                        onSelected: (action) {
+                          switch (action) {
+                            case _SharedQuizMenuAction.pin:
+                              widget.onTogglePin?.call();
+                            case _SharedQuizMenuAction.hide:
+                              widget.onHide?.call();
+                            case _SharedQuizMenuAction.report:
+                              widget.onReport?.call();
+                            case _SharedQuizMenuAction.withdraw:
+                              widget.onWithdraw?.call();
+                          }
+                        },
+                        itemBuilder: (ctx) => <PopupMenuEntry<_SharedQuizMenuAction>>[
+                          if (widget.onTogglePin != null)
+                            PopupMenuItem<_SharedQuizMenuAction>(
+                              value: _SharedQuizMenuAction.pin,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    quiz.isPinned
+                                        ? Icons.push_pin_outlined
+                                        : Icons.push_pin_rounded,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      quiz.isPinned ? 'Unpin' : 'Pin',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (widget.onHide != null)
+                            const PopupMenuItem<_SharedQuizMenuAction>(
+                              value: _SharedQuizMenuAction.hide,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.visibility_off_outlined, size: 18),
+                                  SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      'Hide from my home',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (widget.onReport != null &&
+                              !quiz.isMine &&
+                              !quiz.wasRemovedByPoster)
+                            const PopupMenuItem<_SharedQuizMenuAction>(
+                              value: _SharedQuizMenuAction.report,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.flag_outlined, size: 18),
+                                  SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      'Report…',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (widget.onWithdraw != null &&
+                              quiz.isMine &&
+                              !quiz.wasRemovedByPoster)
+                            const PopupMenuItem<_SharedQuizMenuAction>(
+                              value: _SharedQuizMenuAction.withdraw,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.delete_forever_outlined,
+                                    size: 18,
+                                    color: Color(0xFFDC2626),
+                                  ),
+                                  SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      'Remove for everyone',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: Color(0xFFDC2626)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      )
+                    else if (!quiz.isShared && widget.onDelete != null) ...[
                       const SizedBox(width: 2),
                       IconButton(
                         tooltip: 'Remove quiz',
@@ -686,6 +842,61 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SharedQuizHintChip extends StatelessWidget {
+  const _SharedQuizHintChip({
+    required this.icon,
+    required this.label,
+    this.warning = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: warning
+            ? const Color(0xFFF59E0B).withValues(alpha: 0.28)
+            : Colors.white.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(
+          color: warning
+              ? const Color(0xFFFCD34D).withValues(alpha: 0.55)
+              : Colors.white.withValues(alpha: 0.20),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            icon,
+            size: 12,
+            color: warning ? const Color(0xFFFEF08A) : const Color(0xFFBAE6FD),
+          ),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: context.textTheme.labelSmall?.copyWith(
+                fontSize: 10,
+                color: warning
+                    ? const Color(0xFFFEF08A)
+                    : const Color(0xFFE0F2FE),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

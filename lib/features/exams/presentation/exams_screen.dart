@@ -3,19 +3,40 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/identity/section_key.dart';
 import '../../../design/components/app_card.dart';
 import '../../../design/components/section_header.dart';
 import '../../../design/components/state_views.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/tokens/app_tokens.dart';
+import '../../quizzes/domain/shared_quiz.dart';
+import '../../quizzes/presentation/shared_quiz_actions.dart';
 import '../../shared/domain/models/routine_models.dart';
 import '../domain/exam_models.dart';
 import 'exam_countdown_card.dart';
 
+class _QuizSheetResult {
+  const _QuizSheetResult({
+    this.privateQuiz,
+    this.shareToSection = false,
+    this.subjectName = '',
+    this.topic = '',
+    this.dateTime,
+    this.pinExistingQuiz,
+  });
+
+  final ScheduledQuiz? privateQuiz;
+  final bool shareToSection;
+  final String subjectName;
+  final String topic;
+  final DateTime? dateTime;
+  final ScheduledQuiz? pinExistingQuiz;
+}
+
 /// Dedicated screen displaying all upcoming major exams (Midterm & Semester
-/// Final), official Spring 2026 academic calendar milestones, and a per-account
-/// local Quiz Countdown scheduler.
+/// Final), official academic calendar milestones, and both section-shared &
+/// private Quiz Countdowns.
 class ExamsScreen extends ConsumerWidget {
   const ExamsScreen({super.key});
 
@@ -23,30 +44,89 @@ class ExamsScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
   ) async {
-    final routine = ref.read(routineProvider).valueOrNull ?? const <RoutineClass>[];
+    final routine =
+        ref.read(routineProvider).valueOrNull ?? const <RoutineClass>[];
     final suggestions = <String>{
       for (final slot in routine)
         slot.courseCode.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim(),
     }.where((c) => c.isNotEmpty).toList()
       ..sort();
 
-    final created = await showModalBottomSheet<ScheduledQuiz>(
+    final identity = ref.read(appIdentityProvider);
+    final sectionKey = ref.read(sectionKeyProvider);
+    final sharedRepo = ref.read(sharedQuizRepositoryProvider);
+    final canShare = sharedRepo != null &&
+        sectionKey != null &&
+        sectionKey.isNotEmpty;
+    final sectionDisplayLabel =
+        identity != null ? SectionKey.displayLabel(identity) : null;
+    final existingQuizzes = ref.read(homeQuizzesProvider);
+
+    final result = await showModalBottomSheet<_QuizSheetResult>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
       ),
-      builder: (_) => _ScheduleQuizSheet(courseSuggestions: suggestions),
+      builder: (_) => _ScheduleQuizSheet(
+        courseSuggestions: suggestions,
+        canShareWithSection: canShare,
+        sectionDisplayLabel: sectionDisplayLabel,
+        existingSharedQuizzes: existingQuizzes,
+      ),
     );
 
-    if (created != null) {
-      await ref.read(scheduledQuizzesProvider.notifier).addQuiz(created);
+    if (result == null || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+
+    if (result.pinExistingQuiz != null) {
+      await SharedQuizActions.togglePin(context, ref, result.pinExistingQuiz!);
+      return;
+    }
+
+    if (result.shareToSection &&
+        sharedRepo != null &&
+        sectionKey != null &&
+        result.dateTime != null) {
+      try {
+        final quizId = await sharedRepo.createSharedQuiz(
+          sectionKey: sectionKey,
+          subjectName: result.subjectName,
+          topic: result.topic,
+          dateTime: result.dateTime!,
+        );
+        await ref
+            .read(localQuizPersonalProvider.notifier)
+            .recordCreatedQuiz(quizId);
+        if (context.mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                'Shared "${result.subjectName}" with ${sectionDisplayLabel ?? 'your section'}!',
+              ),
+            ),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) {
+          messenger.showSnackBar(
+            SnackBar(content: Text('Could not share quiz: $e')),
+          );
+        }
+      }
+      return;
+    }
+
+    if (result.privateQuiz != null) {
+      await ref
+          .read(scheduledQuizzesProvider.notifier)
+          .addQuiz(result.privateQuiz!);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           SnackBar(
             content: Text(
-              'Quiz countdown set for ${created.subjectName} · Auto reminder 24h before',
+              'Quiz countdown set for ${result.privateQuiz!.subjectName} · Auto reminder 24h before',
             ),
           ),
         );
@@ -60,12 +140,13 @@ class ExamsScreen extends ConsumerWidget {
     final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
         AustAcademicCalendar.defaultCalendar;
     final majorExams = calendar.activeAndUpcomingMajorExams(now);
-    final quizzes = ref.watch(scheduledQuizzesProvider);
+    final quizzes = ref.watch(homeQuizzesProvider);
+    final privateQuizzes = ref.watch(scheduledQuizzesProvider);
     final upcomingQuizzes = quizzes
         .where((q) => q.isUpcomingAt(now))
         .toList(growable: false)
       ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
-    final pastQuizzes = quizzes
+    final pastPrivateQuizzes = privateQuizzes
         .where((q) => !q.isUpcomingAt(now))
         .toList(growable: false);
     final semantic = context.semantic;
@@ -126,15 +207,47 @@ class ExamsScreen extends ConsumerWidget {
             for (var i = 0; i < upcomingQuizzes.length; i++) ...[
               QuizCountdownCard(
                 quiz: upcomingQuizzes[i],
-                onDelete: () => ref
-                    .read(scheduledQuizzesProvider.notifier)
-                    .removeQuiz(upcomingQuizzes[i].id),
+                onDelete: upcomingQuizzes[i].isShared
+                    ? null
+                    : () => ref
+                        .read(scheduledQuizzesProvider.notifier)
+                        .removeQuiz(upcomingQuizzes[i].id),
+                onTogglePin: upcomingQuizzes[i].isShared
+                    ? () => SharedQuizActions.togglePin(
+                          context,
+                          ref,
+                          upcomingQuizzes[i],
+                        )
+                    : null,
+                onHide: upcomingQuizzes[i].isShared
+                    ? () => SharedQuizActions.hideWithUndo(
+                          context,
+                          ref,
+                          upcomingQuizzes[i],
+                        )
+                    : null,
+                onReport: upcomingQuizzes[i].isShared &&
+                        !upcomingQuizzes[i].isMine
+                    ? () => SharedQuizActions.reportQuiz(
+                          context,
+                          ref,
+                          upcomingQuizzes[i],
+                        )
+                    : null,
+                onWithdraw: upcomingQuizzes[i].isShared &&
+                        upcomingQuizzes[i].isMine
+                    ? () => SharedQuizActions.withdrawForEveryone(
+                          context,
+                          ref,
+                          upcomingQuizzes[i],
+                        )
+                    : null,
               ),
               if (i < upcomingQuizzes.length - 1)
                 const SizedBox(height: AppSpacing.xs),
             ],
           ],
-          if (pastQuizzes.isNotEmpty) ...[
+          if (pastPrivateQuizzes.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.sm),
             Align(
               alignment: Alignment.centerRight,
@@ -143,7 +256,7 @@ class ExamsScreen extends ConsumerWidget {
                     .read(scheduledQuizzesProvider.notifier)
                     .clearExpired(now),
                 icon: const Icon(Icons.cleaning_services_outlined, size: 16),
-                label: Text('Clear ${pastQuizzes.length} past quiz(zes)'),
+                label: Text('Clear ${pastPrivateQuizzes.length} past quiz(zes)'),
               ),
             ),
           ],
@@ -261,9 +374,17 @@ class _CalendarMilestoneRow extends StatelessWidget {
 }
 
 class _ScheduleQuizSheet extends StatefulWidget {
-  const _ScheduleQuizSheet({required this.courseSuggestions});
+  const _ScheduleQuizSheet({
+    required this.courseSuggestions,
+    required this.canShareWithSection,
+    required this.existingSharedQuizzes,
+    this.sectionDisplayLabel,
+  });
 
   final List<String> courseSuggestions;
+  final bool canShareWithSection;
+  final String? sectionDisplayLabel;
+  final List<ScheduledQuiz> existingSharedQuizzes;
 
   @override
   State<_ScheduleQuizSheet> createState() => _ScheduleQuizSheetState();
@@ -276,19 +397,46 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
 
   late DateTime _selectedDate;
   TimeOfDay _selectedTime = const TimeOfDay(hour: 10, minute: 30);
+  late bool _shareWithSection;
 
   @override
   void initState() {
     super.initState();
     final tomorrow = DateTime.now().add(const Duration(days: 1));
     _selectedDate = DateTime(tomorrow.year, tomorrow.month, tomorrow.day);
+    // Default to "Share with my section" when available (§6 #4).
+    _shareWithSection = widget.canShareWithSection;
+    _subjectController.addListener(_onFormChanged);
+  }
+
+  void _onFormChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _subjectController.dispose();
+    _subjectController
+      ..removeListener(_onFormChanged)
+      ..dispose();
     _topicController.dispose();
     super.dispose();
+  }
+
+  DateTime get _combinedDateTime => DateTime(
+        _selectedDate.year,
+        _selectedDate.month,
+        _selectedDate.day,
+        _selectedTime.hour,
+        _selectedTime.minute,
+      );
+
+  ScheduledQuiz? get _potentialDuplicate {
+    if (!_shareWithSection) return null;
+    return QuizListMerger.findPotentialDuplicate(
+      subjectName: _subjectController.text,
+      dateTime: _combinedDateTime,
+      existingShared: widget.existingSharedQuizzes,
+    );
   }
 
   Future<void> _pickDate() async {
@@ -316,13 +464,7 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
 
   void _save() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    final dt = DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _selectedTime.hour,
-      _selectedTime.minute,
-    );
+    final dt = _combinedDateTime;
     if (!dt.isAfter(DateTime.now())) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -332,19 +474,36 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
       return;
     }
 
+    final subject = _subjectController.text.trim();
+    final topic = _topicController.text.trim();
+
+    if (_shareWithSection && widget.canShareWithSection) {
+      Navigator.of(context).pop(
+        _QuizSheetResult(
+          shareToSection: true,
+          subjectName: subject,
+          topic: topic,
+          dateTime: dt,
+        ),
+      );
+      return;
+    }
+
     final quiz = ScheduledQuiz(
       id: 'quiz_${DateTime.now().microsecondsSinceEpoch}',
-      subjectName: _subjectController.text.trim(),
-      topic: _topicController.text.trim(),
+      subjectName: subject,
+      topic: topic,
       dateTime: dt,
     );
-    Navigator.of(context).pop(quiz);
+    Navigator.of(context).pop(_QuizSheetResult(privateQuiz: quiz));
   }
 
   @override
   Widget build(BuildContext context) {
     final dateFmt = DateFormat('EEE, d MMM yyyy');
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final duplicate = _potentialDuplicate;
+    final semantic = context.semantic;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -372,6 +531,88 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
                 style: context.textTheme.bodySmall,
               ),
               const SizedBox(height: AppSpacing.md),
+
+              // Visibility segmented toggle (Share with my section vs Only me)
+              SegmentedButton<bool>(
+                segments: <ButtonSegment<bool>>[
+                  ButtonSegment<bool>(
+                    value: true,
+                    enabled: widget.canShareWithSection,
+                    icon: const Icon(Icons.groups_outlined, size: 18),
+                    label: const Text('Share with section'),
+                  ),
+                  const ButtonSegment<bool>(
+                    value: false,
+                    icon: Icon(Icons.lock_outline_rounded, size: 18),
+                    label: Text('Only me'),
+                  ),
+                ],
+                selected: <bool>{_shareWithSection},
+                onSelectionChanged: (selection) {
+                  setState(() => _shareWithSection = selection.first);
+                },
+              ),
+              if (_shareWithSection && widget.sectionDisplayLabel != null) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.verified_outlined,
+                      size: 15,
+                      color: context.colors.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Target section: ${widget.sectionDisplayLabel} (read-only)',
+                      style: context.textTheme.labelSmall?.copyWith(
+                        color: context.colors.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: AppSpacing.md),
+
+              if (duplicate != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: semantic.warningContainer,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    border: Border.all(
+                      color: semantic.warning.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 18,
+                        color: semantic.warning,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Text(
+                          'Already added by a classmate (${duplicate.subjectName}). Pin it instead?',
+                          style: context.textTheme.bodySmall?.copyWith(
+                            color: semantic.warning,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(
+                          _QuizSheetResult(pinExistingQuiz: duplicate),
+                        ),
+                        child: const Text('Pin'),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+              ],
+
               if (widget.courseSuggestions.isNotEmpty) ...[
                 Text(
                   'Quick Select Subject',
@@ -399,6 +640,7 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
               ],
               TextFormField(
                 controller: _subjectController,
+                maxLength: 60,
                 textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(
                   labelText: 'Subject Name',
@@ -412,9 +654,10 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
                   return null;
                 },
               ),
-              const SizedBox(height: AppSpacing.sm),
+              const SizedBox(height: AppSpacing.xs),
               TextFormField(
                 controller: _topicController,
+                maxLength: 120,
                 textInputAction: TextInputAction.done,
                 decoration: const InputDecoration(
                   labelText: 'Syllabus / Note (Optional)',
@@ -422,7 +665,7 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
                   prefixIcon: Icon(Icons.notes_rounded),
                 ),
               ),
-              const SizedBox(height: AppSpacing.md),
+              const SizedBox(height: AppSpacing.sm),
               Row(
                 children: [
                   Expanded(
@@ -445,8 +688,16 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
               const SizedBox(height: AppSpacing.lg),
               FilledButton.icon(
                 onPressed: _save,
-                icon: const Icon(Icons.alarm_add_rounded),
-                label: const Text('Save Quiz Countdown'),
+                icon: Icon(
+                  _shareWithSection
+                      ? Icons.groups_rounded
+                      : Icons.alarm_add_rounded,
+                ),
+                label: Text(
+                  _shareWithSection
+                      ? 'Share Quiz with Section'
+                      : 'Save Private Quiz',
+                ),
               ),
             ],
           ),

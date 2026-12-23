@@ -19,6 +19,7 @@ import '../../../design/tokens/app_tokens.dart';
 import '../../exams/domain/exam_models.dart';
 import '../../exams/presentation/exam_countdown_card.dart';
 import '../../portal/presentation/iums_portal_screen.dart';
+import '../../quizzes/presentation/shared_quiz_actions.dart';
 import '../../shared/data/cached_iums_repository.dart';
 import '../../shared/domain/models/student_profile.dart';
 import '../../update/presentation/app_update_sheet.dart';
@@ -159,7 +160,7 @@ class HomeScreen extends ConsumerWidget {
     final photoBytes = ref.watch(profilePhotoProvider).valueOrNull;
     final paymentsAsync = ref.watch(paymentsProvider);
     final unreadCount = ref.watch(unreadNoticeCountProvider);
-    final scheduledQuizzes = ref.watch(scheduledQuizzesProvider);
+    final scheduledQuizzes = ref.watch(homeQuizzesProvider);
     final isCgpaUnlocked = ref.watch(cgpaUnlockedProvider);
     final availableUpdate = ref.watch(availableAppUpdateProvider);
     final session = ref.watch(appSessionProvider);
@@ -361,6 +362,34 @@ class HomeScreen extends ConsumerWidget {
                         QuizCountdownItem(:final quiz) => QuizCountdownCard(
                             quiz: quiz,
                             onTap: () => context.push('/exams'),
+                            onTogglePin: quiz.isShared
+                                ? () => SharedQuizActions.togglePin(
+                                      context,
+                                      ref,
+                                      quiz,
+                                    )
+                                : null,
+                            onHide: quiz.isShared
+                                ? () => SharedQuizActions.hideWithUndo(
+                                      context,
+                                      ref,
+                                      quiz,
+                                    )
+                                : null,
+                            onReport: quiz.isShared && !quiz.isMine
+                                ? () => SharedQuizActions.reportQuiz(
+                                      context,
+                                      ref,
+                                      quiz,
+                                    )
+                                : null,
+                            onWithdraw: quiz.isShared && quiz.isMine
+                                ? () => SharedQuizActions.withdrawForEveryone(
+                                      context,
+                                      ref,
+                                      quiz,
+                                    )
+                                : null,
                           ),
                       },
                       if (i < countdownTimeline.length - 1)

@@ -384,7 +384,7 @@ Rules must enforce:
 - [x] 4.3 Cloudflare Worker (notices cron, quiz notify, admin data push, cleanup)
 - [x] 5.1–5.2 Firestore model + rules + rule tests
 - [x] 5.3 SharedQuizRepository + merged provider
-- [ ] 5.4 Quiz UI (share, pin, hide, report, remove for everyone)
+- [x] 5.4 Quiz UI (share, pin, hide, report, remove for everyone)
 - [ ] 6.1–6.3 Payment parsing, reminders (D-7/3/1), red dot
 - [ ] 7 Security / QA / migration / release
 - [ ] 8 Optional hardening
