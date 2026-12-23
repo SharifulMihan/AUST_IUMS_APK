@@ -15,7 +15,6 @@ import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
 import 'package:aust_iums/features/portal/presentation/iums_portal_screen.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
-import 'package:aust_iums/features/shared/data/spring26_cse_routine.dart';
 import 'package:aust_iums/features/shared/domain/models/attendance_models.dart';
 import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
 import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
@@ -351,44 +350,6 @@ void main() {
         colorIndex: 4,
       );
       expect(att.classesNeededFor75Percent, 7);
-    });
-  });
-
-  group('Spring26CseRoutine', () {
-    test('matches CSE 2nd Year 1st Sem Section B and filters B1/B2 labs accurately',
-        () {
-      final profileB1 = StudentProfile.fromJson(<String, dynamic>{
-        'id': '00725105101069',
-        'fullName': 'Shariful Islam Mihan',
-        'departmentName': 'Department of Computer Science and Engineering',
-        'programName': 'B.Sc. in CSE',
-        'year': 2,
-        'academicSemester': 1,
-        'theorySection': 'B',
-        'sessionalSection': 'B1',
-      });
-
-      expect(Spring26CseRoutine.matches(profileB1), isTrue);
-
-      final b1Slots = Spring26CseRoutine.forProfile(profileB1);
-      expect(Spring26CseRoutine.hasYear2Sem1Courses(b1Slots), isTrue);
-      // Sat & Fri are off days
-      expect(b1Slots.where((s) => s.dayIndex == 0), isEmpty);
-      expect(b1Slots.where((s) => s.dayIndex == 6), isEmpty);
-      // B1 gets B1 + B1/B2 labs and never B2-only labs
-      expect(b1Slots.any((s) => s.courseCode == 'CSE 2104 (B1)'), isTrue);
-      expect(b1Slots.any((s) => s.courseCode == 'CSE 2106 (B1)'), isTrue);
-      expect(b1Slots.any((s) => s.courseCode == 'EEE 2142 (B1)'), isTrue);
-      expect(b1Slots.any((s) => s.courseCode == 'CSE 2100 (B1/B2)'), isTrue);
-      expect(b1Slots.any((s) => s.courseCode.contains('(B2)')), isFalse);
-
-      // B2 gets B2 + B1/B2 labs and never B1-only labs
-      final b2Slots = Spring26CseRoutine.forLabGroup('B2');
-      expect(b2Slots.any((s) => s.courseCode == 'CSE 2104 (B2)'), isTrue);
-      expect(b2Slots.any((s) => s.courseCode == 'CSE 2106 (B2)'), isTrue);
-      expect(b2Slots.any((s) => s.courseCode == 'EEE 2142 (B2)'), isTrue);
-      expect(b2Slots.any((s) => s.courseCode == 'CSE 2100 (B1/B2)'), isTrue);
-      expect(b2Slots.any((s) => s.courseCode.contains('(B1)')), isFalse);
     });
   });
 

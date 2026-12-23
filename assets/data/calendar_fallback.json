@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "termId": "spring2026",
+  "termLabel": "Spring 2026",
+  "officeOrderRef": "No. AUST/A-20 (Pt-2)/R-2429",
+  "events": [
+    {
+      "id": "spring26_midterm_break",
+      "title": "Midterm Break",
+      "shortTitle": "Midterm Break",
+      "dateRangeLabel": "22 Jan – 30 Jan 2027",
+      "details": "1 Week · Before Midterm Examinations",
+      "startDate": "2027-01-22T00:00:00",
+      "endDate": "2027-01-30T23:59:59",
+      "isMajorExam": false
+    },
+    {
+      "id": "spring26_midterm",
+      "title": "Midterm Examinations",
+      "shortTitle": "Midterm Exam",
+      "dateRangeLabel": "31 Jan – 06 Feb 2027",
+      "details": "5 working days + Saturday · Spring 2026 Semester",
+      "startDate": "2027-01-31T09:00:00",
+      "endDate": "2027-02-06T23:59:59",
+      "isMajorExam": true
+    },
+    {
+      "id": "spring26_prep_leave",
+      "title": "Preparatory Leave (PL)",
+      "shortTitle": "Prep Leave",
+      "dateRangeLabel": "02 Apr – 17 Apr 2027",
+      "details": "2 Weeks · Study leave before Semester Final",
+      "startDate": "2027-04-02T00:00:00",
+      "endDate": "2027-04-17T23:59:59",
+      "isMajorExam": false
+    },
+    {
+      "id": "spring26_final",
+      "title": "Semester Final Examinations",
+      "shortTitle": "Final Exam",
+      "dateRangeLabel": "18 Apr – 11 May 2027",
+      "details": "18 working days · All Undergraduate Programs",
+      "startDate": "2027-04-18T09:00:00",
+      "endDate": "2027-05-11T23:59:59",
+      "isMajorExam": true
+    },
+    {
+      "id": "spring26_result_pub",
+      "title": "Final Result Publication",
+      "shortTitle": "Result Publication",
+      "dateRangeLabel": "Up to 24 May 2027",
+      "details": "Publication of Spring 2026 Final Examination Results",
+      "startDate": "2027-05-24T09:00:00",
+      "endDate": "2027-05-24T23:59:59",
+      "isMajorExam": false
+    },
+    {
+      "id": "fall26_classes_start",
+      "title": "Fall 2026 Classes Begin",
+      "shortTitle": "Fall 2026 Start",
+      "dateRangeLabel": "06 Jun 2027 (Sunday)",
+      "details": "Next semester regular classes commence",
+      "startDate": "2027-06-06T08:00:00",
+      "endDate": "2027-06-06T23:59:59",
+      "isMajorExam": false
+    }
+  ]
+}

@@ -1,0 +1,228 @@
+{
+  "schemaVersion": 1,
+  "year": 2027,
+  "title": "AUST Holidays 2027",
+  "officeOrderRef": "Ref: AUST/H-01 (PT-4)/R-2430",
+  "holidays": [
+    {
+      "id": "h27_01",
+      "name": "Shab-e-Meraj",
+      "startDate": "2027-01-06",
+      "endDate": "2027-01-06",
+      "dateLabel": "06 January 2027",
+      "dayLabel": "Wednesday",
+      "monthShort": "JAN",
+      "dayBadge": "06",
+      "subjectToMoon": true
+    },
+    {
+      "id": "h27_02",
+      "name": "Shab-e-Barat",
+      "startDate": "2027-01-24",
+      "endDate": "2027-01-24",
+      "dateLabel": "24 January 2027",
+      "dayLabel": "Sunday",
+      "monthShort": "JAN",
+      "dayBadge": "24",
+      "subjectToMoon": true
+    },
+    {
+      "id": "h27_03",
+      "name": "Sharaswati Puja",
+      "startDate": "2027-02-11",
+      "endDate": "2027-02-11",
+      "dateLabel": "11 February 2027",
+      "dayLabel": "Thursday",
+      "monthShort": "FEB",
+      "dayBadge": "11",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_04",
+      "name": "Martyr Day & International Mother Language Day",
+      "startDate": "2027-02-21",
+      "endDate": "2027-02-21",
+      "dateLabel": "21 February 2027",
+      "dayLabel": "Sunday",
+      "monthShort": "FEB",
+      "dayBadge": "21",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_05",
+      "name": "Jumatul Bidah",
+      "startDate": "2027-03-05",
+      "endDate": "2027-03-05",
+      "dateLabel": "05 March 2027",
+      "dayLabel": "Friday",
+      "monthShort": "MAR",
+      "dayBadge": "05",
+      "subjectToMoon": true
+    },
+    {
+      "id": "h27_06",
+      "name": "Shab-e-Quadar",
+      "startDate": "2027-03-07",
+      "endDate": "2027-03-07",
+      "dateLabel": "07 March 2027",
+      "dayLabel": "Sunday",
+      "monthShort": "MAR",
+      "dayBadge": "07",
+      "subjectToMoon": true
+    },
+    {
+      "id": "h27_07",
+      "name": "Eid-ul-Fitr",
+      "startDate": "2027-03-08",
+      "endDate": "2027-03-14",
+      "dateLabel": "08 – 14 March 2027",
+      "dayLabel": "Monday – Sunday",
+      "monthShort": "MAR",
+      "dayBadge": "08-14",
+      "subjectToMoon": true
+    },
+    {
+      "id": "h27_08",
+      "name": "Independence and National Day",
+      "startDate": "2027-03-26",
+      "endDate": "2027-03-26",
+      "dateLabel": "26 March 2027",
+      "dayLabel": "Friday",
+      "monthShort": "MAR",
+      "dayBadge": "26",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_09",
+      "name": "Bengali New Year's Day",
+      "startDate": "2027-04-14",
+      "endDate": "2027-04-14",
+      "dateLabel": "14 April 2027",
+      "dayLabel": "Wednesday",
+      "monthShort": "APR",
+      "dayBadge": "14",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_10",
+      "name": "May Day",
+      "startDate": "2027-05-01",
+      "endDate": "2027-05-01",
+      "dateLabel": "01 May 2027",
+      "dayLabel": "Saturday",
+      "monthShort": "MAY",
+      "dayBadge": "01",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_11",
+      "name": "Eid-ul-Azha & Bouddha Purnima",
+      "startDate": "2027-05-16",
+      "endDate": "2027-05-20",
+      "dateLabel": "16 – 20 May 2027",
+      "dayLabel": "Sunday – Thursday",
+      "monthShort": "MAY",
+      "dayBadge": "16-20",
+      "subjectToMoon": true
+    },
+    {
+      "id": "h27_12",
+      "name": "Ashura",
+      "startDate": "2027-06-16",
+      "endDate": "2027-06-16",
+      "dateLabel": "16 June 2027",
+      "dayLabel": "Wednesday",
+      "monthShort": "JUN",
+      "dayBadge": "16",
+      "subjectToMoon": true
+    },
+    {
+      "id": "h27_13",
+      "name": "July Mass Uprising Day (জুলাই গণঅভ্যুত্থান দিবস)",
+      "startDate": "2027-08-05",
+      "endDate": "2027-08-05",
+      "dateLabel": "05 August 2027",
+      "dayLabel": "Thursday",
+      "monthShort": "AUG",
+      "dayBadge": "05",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_14",
+      "name": "Eid-e-Miladunnabi",
+      "startDate": "2027-08-15",
+      "endDate": "2027-08-15",
+      "dateLabel": "15 August 2027",
+      "dayLabel": "Sunday",
+      "monthShort": "AUG",
+      "dayBadge": "15",
+      "subjectToMoon": true
+    },
+    {
+      "id": "h27_15",
+      "name": "Janmastami",
+      "startDate": "2027-08-25",
+      "endDate": "2027-08-25",
+      "dateLabel": "25 August 2027",
+      "dayLabel": "Wednesday",
+      "monthShort": "AUG",
+      "dayBadge": "25",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_16",
+      "name": "Durga Puja",
+      "startDate": "2027-10-10",
+      "endDate": "2027-10-12",
+      "dateLabel": "10 – 12 October 2027",
+      "dayLabel": "Sunday – Tuesday",
+      "monthShort": "OCT",
+      "dayBadge": "10-12",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_17",
+      "name": "National Revolution and Solidarity Day (জাতীয় বিপ্লব ও সংহতি দিবস)",
+      "startDate": "2027-11-07",
+      "endDate": "2027-11-07",
+      "dateLabel": "07 November 2027",
+      "dayLabel": "Sunday",
+      "monthShort": "NOV",
+      "dayBadge": "07",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_18",
+      "name": "Victory Day",
+      "startDate": "2027-12-16",
+      "endDate": "2027-12-16",
+      "dateLabel": "16 December 2027",
+      "dayLabel": "Thursday",
+      "monthShort": "DEC",
+      "dayBadge": "16",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_19",
+      "name": "Christmas Day",
+      "startDate": "2027-12-25",
+      "endDate": "2027-12-25",
+      "dateLabel": "25 December 2027",
+      "dayLabel": "Saturday",
+      "monthShort": "DEC",
+      "dayBadge": "25",
+      "subjectToMoon": false
+    },
+    {
+      "id": "h27_20",
+      "name": "Shab-e-Meraj",
+      "startDate": "2027-12-26",
+      "endDate": "2027-12-26",
+      "dateLabel": "26 December 2027",
+      "dayLabel": "Sunday",
+      "monthShort": "DEC",
+      "dayBadge": "26",
+      "subjectToMoon": true
+    }
+  ]
+}

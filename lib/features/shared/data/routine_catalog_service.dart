@@ -5,24 +5,58 @@ import 'package:flutter/services.dart';
 import '../domain/models/routine_models.dart';
 import '../domain/models/student_profile.dart';
 
-/// Structured offline-first database of AUST department-wise class routines
-/// loaded from `assets/data/aust_routines.json`.
+typedef RoutineRemoteDataSource = Future<String?> Function();
+
+/// Structured offline-first database of AUST department-wise class routines.
 ///
-/// To update routines in a future semester, regenerate `assets/data/aust_routines.json`
-/// with `dart run tool/convert_routines.dart <new_markdown_file>`.
+/// Resolution order: **downloaded remote cache → bundled asset
+/// (`assets/data/aust_routines.json`) → empty catalog**.
 class RoutineCatalogService {
-  RoutineCatalogService({AssetBundle? bundle}) : _bundle = bundle ?? rootBundle;
+  RoutineCatalogService({
+    AssetBundle? bundle,
+    this._remoteDataSource,
+  }) : _bundle = bundle ?? rootBundle;
 
   static const String assetPath = 'assets/data/aust_routines.json';
 
   final AssetBundle _bundle;
+  final RoutineRemoteDataSource? _remoteDataSource;
   RoutineCatalog? _cache;
 
-  Future<RoutineCatalog> loadCatalog() async {
-    if (_cache != null) return _cache!;
-    final raw = await _bundle.loadString(assetPath);
-    _cache = RoutineCatalog.fromJsonString(raw);
-    return _cache!;
+  void clearMemoryCache() {
+    _cache = null;
+  }
+
+  Future<RoutineCatalog> loadCatalog({
+    RoutineRemoteDataSource? dataSource,
+    bool forceReload = false,
+  }) async {
+    if (_cache != null && !forceReload) return _cache!;
+
+    final source = dataSource ?? _remoteDataSource;
+    if (source != null) {
+      try {
+        final remoteRaw = await source();
+        if (remoteRaw != null && remoteRaw.trim().isNotEmpty) {
+          final parsed = RoutineCatalog.fromJsonString(remoteRaw);
+          if (parsed.departments.isNotEmpty) {
+            _cache = parsed;
+            return parsed;
+          }
+        }
+      } catch (_) {}
+    }
+
+    try {
+      final raw = await _bundle.loadString(assetPath);
+      _cache = RoutineCatalog.fromJsonString(raw);
+      return _cache!;
+    } catch (_) {
+      return const RoutineCatalog(
+        updatedAt: '',
+        departments: <DepartmentRoutine>[],
+      );
+    }
   }
 }
 

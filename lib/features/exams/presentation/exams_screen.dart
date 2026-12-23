@@ -57,7 +57,9 @@ class ExamsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
-    final majorExams = AustAcademicCalendar.activeAndUpcomingMajorExams(now);
+    final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
+        AustAcademicCalendar.defaultCalendar;
+    final majorExams = calendar.activeAndUpcomingMajorExams(now);
     final quizzes = ref.watch(scheduledQuizzesProvider);
     final upcomingQuizzes = quizzes
         .where((q) => q.isUpcomingAt(now))
@@ -147,22 +149,19 @@ class ExamsScreen extends ConsumerWidget {
           ],
           const SizedBox(height: AppSpacing.lg),
 
-          // Official Spring 2026 Academic Calendar reference
-          const SectionHeader(title: 'Spring 2026 Academic Calendar'),
+          // Official Academic Calendar reference
+          SectionHeader(title: '${calendar.termLabel} Academic Calendar'),
           const SizedBox(height: AppSpacing.xs),
           AppCard(
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (var i = 0;
-                    i < AustAcademicCalendar.spring2026Milestones.length;
-                    i++) ...[
+                for (var i = 0; i < calendar.milestones.length; i++) ...[
                   _CalendarMilestoneRow(
-                    event: AustAcademicCalendar.spring2026Milestones[i],
+                    event: calendar.milestones[i],
                     now: now,
                   ),
-                  if (i < AustAcademicCalendar.spring2026Milestones.length - 1)
-                    const Divider(),
+                  if (i < calendar.milestones.length - 1) const Divider(),
                 ],
               ],
             ),

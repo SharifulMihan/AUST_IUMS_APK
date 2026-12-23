@@ -47,6 +47,40 @@ class AcademicExamEvent {
     final endDay = DateTime(endDate.year, endDate.month, endDate.day);
     return endDay.difference(startDay).inDays + 1;
   }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'title': title,
+        'shortTitle': shortTitle,
+        'dateRangeLabel': dateRangeLabel,
+        'details': details,
+        'startDate': startDate.toIso8601String(),
+        'endDate': endDate.toIso8601String(),
+        'isMajorExam': isMajorExam,
+      };
+
+  factory AcademicExamEvent.fromJson(Map<String, dynamic> json) {
+    final start = DateTime.tryParse((json['startDate'] ?? '').toString());
+    final end = DateTime.tryParse((json['endDate'] ?? '').toString());
+    if (start == null || end == null) {
+      throw const FormatException('Invalid AcademicExamEvent date');
+    }
+    final id = (json['id'] ?? '').toString().trim();
+    final title = (json['title'] ?? '').toString().trim();
+    if (id.isEmpty || title.isEmpty) {
+      throw const FormatException('Missing AcademicExamEvent id/title');
+    }
+    return AcademicExamEvent(
+      id: id,
+      title: title,
+      shortTitle: ((json['shortTitle'] ?? title).toString()).trim(),
+      dateRangeLabel: (json['dateRangeLabel'] ?? '').toString().trim(),
+      details: (json['details'] ?? '').toString().trim(),
+      startDate: start,
+      endDate: end,
+      isMajorExam: json['isMajorExam'] == true,
+    );
+  }
 }
 
 /// A student's manually scheduled quiz countdown stored strictly in local device
@@ -128,7 +162,104 @@ class QuizCountdownItem extends HomeCountdownItem {
   final ScheduledQuiz quiz;
 }
 
-/// Official AUST Spring 2026 Academic Calendar (`No. AUST/A-20 (Pt-2)/R-2429`).
+/// Parsed academic calendar loaded from remote GitHub Pages JSON or the
+/// bundled `assets/data/calendar_fallback.json` asset.
+class AcademicCalendar {
+  const AcademicCalendar({
+    required this.termId,
+    required this.termLabel,
+    required this.events,
+    this.officeOrderRef = '',
+  });
+
+  static const AcademicCalendar empty = AcademicCalendar(
+    termId: '',
+    termLabel: 'Academic Calendar',
+    events: <AcademicExamEvent>[],
+  );
+
+  final String termId;
+  final String termLabel;
+  final String officeOrderRef;
+  final List<AcademicExamEvent> events;
+
+  List<AcademicExamEvent> get majorExams =>
+      events.where((e) => e.isMajorExam).toList(growable: false);
+
+  List<AcademicExamEvent> get milestones => events;
+
+  AcademicExamEvent? nextMajorExam(DateTime now) {
+    for (final exam in majorExams) {
+      final status = exam.statusAt(now);
+      if (status == ExamStatus.ongoing || status == ExamStatus.upcoming) {
+        return exam;
+      }
+    }
+    return null;
+  }
+
+  List<AcademicExamEvent> activeAndUpcomingMajorExams(DateTime now) {
+    return majorExams
+        .where((e) => e.statusAt(now) != ExamStatus.completed)
+        .toList(growable: false);
+  }
+
+  List<HomeCountdownItem> buildHomeTimeline({
+    required DateTime now,
+    required List<ScheduledQuiz> quizzes,
+  }) {
+    final items = <HomeCountdownItem>[];
+    final nextExam = nextMajorExam(now);
+    if (nextExam != null) {
+      items.add(MajorExamCountdownItem(nextExam));
+    }
+    for (final quiz in quizzes) {
+      if (quiz.isUpcomingAt(now)) {
+        items.add(QuizCountdownItem(quiz));
+      }
+    }
+    items.sort((a, b) => a.sortDate.compareTo(b.sortDate));
+    return items;
+  }
+
+  factory AcademicCalendar.fromJson(Map<String, dynamic> json) {
+    final rawEvents = json['events'];
+    if (rawEvents is! List) {
+      throw const FormatException('AcademicCalendar missing events list');
+    }
+    final parsedEvents = rawEvents
+        .whereType<Map>()
+        .map(
+          (e) => AcademicExamEvent.fromJson(
+            e.map((k, v) => MapEntry(k.toString(), v)),
+          ),
+        )
+        .toList(growable: false);
+    if (parsedEvents.isEmpty) {
+      throw const FormatException('AcademicCalendar events list is empty');
+    }
+    return AcademicCalendar(
+      termId: (json['termId'] ?? '').toString().trim(),
+      termLabel: (json['termLabel'] ?? 'Academic Calendar').toString().trim(),
+      officeOrderRef: (json['officeOrderRef'] ?? '').toString().trim(),
+      events: parsedEvents,
+    );
+  }
+
+  factory AcademicCalendar.fromJsonString(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const FormatException('AcademicCalendar JSON must be an object');
+    }
+    return AcademicCalendar.fromJson(
+      decoded.map((k, v) => MapEntry(k.toString(), v)),
+    );
+  }
+}
+
+/// Official AUST Spring 2026 Academic Calendar (`No. AUST/A-20 (Pt-2)/R-2429`),
+/// kept as the synchronous in-memory default while [academicCalendarProvider]
+/// resolves the remote/bundled JSON.
 abstract final class AustAcademicCalendar {
   static final List<AcademicExamEvent> spring2026MajorExams =
       <AcademicExamEvent>[
@@ -199,44 +330,22 @@ abstract final class AustAcademicCalendar {
     ),
   ];
 
-  /// Returns the currently ongoing major exam, or otherwise the nearest
-  /// upcoming major exam (Midterm -> then Semester Final).
-  static AcademicExamEvent? nextMajorExam(DateTime now) {
-    for (final exam in spring2026MajorExams) {
-      final status = exam.statusAt(now);
-      if (status == ExamStatus.ongoing || status == ExamStatus.upcoming) {
-        return exam;
-      }
-    }
-    return null;
-  }
+  static final AcademicCalendar defaultCalendar = AcademicCalendar(
+    termId: 'spring2026',
+    termLabel: 'Spring 2026',
+    officeOrderRef: 'No. AUST/A-20 (Pt-2)/R-2429',
+    events: spring2026Milestones,
+  );
 
-  /// Returns all ongoing or upcoming major exams in chronological order.
-  static List<AcademicExamEvent> activeAndUpcomingMajorExams(DateTime now) {
-    return spring2026MajorExams
-        .where((e) => e.statusAt(now) != ExamStatus.completed)
-        .toList(growable: false);
-  }
+  static AcademicExamEvent? nextMajorExam(DateTime now) =>
+      defaultCalendar.nextMajorExam(now);
 
-  /// Builds the chronologically sorted Home countdown feed:
-  /// - Quizzes before the next major exam appear ABOVE it
-  /// - Quizzes after the next major exam appear BELOW it
-  /// - Past quizzes (already elapsed) are omitted from Home automatically
+  static List<AcademicExamEvent> activeAndUpcomingMajorExams(DateTime now) =>
+      defaultCalendar.activeAndUpcomingMajorExams(now);
+
   static List<HomeCountdownItem> buildHomeTimeline({
     required DateTime now,
     required List<ScheduledQuiz> quizzes,
-  }) {
-    final items = <HomeCountdownItem>[];
-    final nextExam = nextMajorExam(now);
-    if (nextExam != null) {
-      items.add(MajorExamCountdownItem(nextExam));
-    }
-    for (final quiz in quizzes) {
-      if (quiz.isUpcomingAt(now)) {
-        items.add(QuizCountdownItem(quiz));
-      }
-    }
-    items.sort((a, b) => a.sortDate.compareTo(b.sortDate));
-    return items;
-  }
+  }) =>
+      defaultCalendar.buildHomeTimeline(now: now, quizzes: quizzes);
 }

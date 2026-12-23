@@ -1,5 +1,7 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/providers.dart';
 import '../../../design/components/app_card.dart';
 import '../../../design/components/section_header.dart';
 import '../../../design/layout/responsive_layout.dart';
@@ -10,26 +12,29 @@ import '../domain/holiday_models.dart';
 
 enum _HolidayFilter { upcoming, all }
 
-class HolidaysScreen extends StatefulWidget {
+class HolidaysScreen extends ConsumerStatefulWidget {
   const HolidaysScreen({super.key});
 
   @override
-  State<HolidaysScreen> createState() => _HolidaysScreenState();
+  ConsumerState<HolidaysScreen> createState() => _HolidaysScreenState();
 }
 
-class _HolidaysScreenState extends State<HolidaysScreen> {
+class _HolidaysScreenState extends ConsumerState<HolidaysScreen> {
   _HolidayFilter _filter = _HolidayFilter.upcoming;
 
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final next = AustHolidayCalendar.nextHoliday(now);
-    final items = _filter == _HolidayFilter.upcoming
-        ? AustHolidayCalendar.upcoming(now)
-        : AustHolidayCalendar.holidays2027;
+    final calendar = ref.watch(holidaysProvider).valueOrNull ??
+        AustHolidayCalendar.defaultCalendar;
+    final upcoming = calendar.upcoming(now);
+    final next = calendar.nextHoliday(now);
+    final items =
+        _filter == _HolidayFilter.upcoming ? upcoming : calendar.holidays;
+    final yearSuffix = calendar.year > 0 ? ' ${calendar.year}' : '';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('AUST Holidays 2027')),
+      appBar: AppBar(title: Text(calendar.title)),
       body: AdaptiveContent(
         maxWidth: 920,
         child: ListView(
@@ -51,17 +56,13 @@ class _HolidaysScreenState extends State<HolidaysScreen> {
               spacing: AppSpacing.xs,
               children: [
                 ChoiceChip(
-                  label: Text(
-                    'Upcoming (${AustHolidayCalendar.upcoming(now).length})',
-                  ),
+                  label: Text('Upcoming (${upcoming.length})'),
                   selected: _filter == _HolidayFilter.upcoming,
                   onSelected: (_) =>
                       setState(() => _filter = _HolidayFilter.upcoming),
                 ),
                 ChoiceChip(
-                  label: Text(
-                    'All 2027 (${AustHolidayCalendar.holidays2027.length})',
-                  ),
+                  label: Text('All$yearSuffix (${calendar.holidays.length})'),
                   selected: _filter == _HolidayFilter.all,
                   onSelected: (_) =>
                       setState(() => _filter = _HolidayFilter.all),

@@ -202,7 +202,10 @@ class HomeScreen extends ConsumerWidget {
             },
             data: (profile) {
               final payments = paymentsAsync.valueOrNull;
-              final countdownTimeline = AustAcademicCalendar.buildHomeTimeline(
+              final academicCalendar =
+                  ref.watch(academicCalendarProvider).valueOrNull ??
+                      AustAcademicCalendar.defaultCalendar;
+              final countdownTimeline = academicCalendar.buildHomeTimeline(
                 now: now,
                 quizzes: scheduledQuizzes,
               );

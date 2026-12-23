@@ -12,6 +12,7 @@ import '../core/identity/section_key.dart';
 import '../core/network/feedback_service.dart';
 import '../core/network/iums_api_client.dart';
 import '../core/notifications/exam_notification_service.dart';
+import '../core/remote_config/data_manifest_service.dart';
 import '../core/security/biometric_auth_service.dart';
 import '../core/storage/app_preferences.dart';
 import '../core/storage/cgpa_pin_store.dart';
@@ -20,6 +21,7 @@ import '../core/update/app_update_models.dart';
 import '../core/update/app_update_platform.dart';
 import '../core/update/app_update_service.dart';
 import '../features/exams/domain/exam_models.dart';
+import '../features/holidays/domain/holiday_models.dart';
 import '../features/shared/data/cached_iums_repository.dart';
 import '../features/shared/data/demo_iums_repository.dart';
 import '../features/shared/data/iums_repository.dart';
@@ -104,6 +106,19 @@ final lastSyncedAtProvider = StateProvider<DateTime?>((ref) => null);
 /// Active sync windows from the remote data manifest (populated in Phase 3).
 final syncWindowsProvider = StateProvider<List<SyncWindow>>(
   (ref) => const <SyncWindow>[],
+);
+
+/// Current academic term ID from the remote data manifest (e.g. `spring2026`).
+final currentTermIdProvider = StateProvider<String?>((ref) => null);
+
+/// Incremented whenever [DataManifestService.refresh] downloads an updated
+/// routine, academic calendar, or holiday dataset.
+final remoteDataRevisionProvider = StateProvider<int>((ref) => 0);
+
+final dataManifestServiceProvider = Provider<DataManifestService>(
+  (ref) => DataManifestService(
+    prefs: ref.watch(appPreferencesProvider),
+  ),
 );
 
 /// Marks cached repository scopes to bypass the 24h auto-sync cooldown on the
@@ -467,7 +482,8 @@ final appIdentityProvider = Provider<AppIdentity?>((ref) {
 final sectionKeyProvider = Provider<String?>((ref) {
   final identity = ref.watch(appIdentityProvider);
   if (identity == null || !identity.isValid) return null;
-  return SectionKey.from(identity);
+  final manifestTermId = ref.watch(currentTermIdProvider);
+  return SectionKey.from(identity, manifestTermId);
 });
 
 String? normalizeStudentAccountId(String? raw) {
@@ -603,12 +619,29 @@ final unreadNoticeCountProvider = Provider<int>((ref) {
       .length;
 });
 
-final routineCatalogServiceProvider = Provider<RoutineCatalogService>(
-  (ref) => RoutineCatalogService(),
-);
+final routineCatalogServiceProvider = Provider<RoutineCatalogService>((ref) {
+  final manifestService = ref.watch(dataManifestServiceProvider);
+  return RoutineCatalogService(
+    remoteDataSource: () =>
+        manifestService.readCachedJson(DataManifestService.keyRoutine),
+  );
+});
 
 final routineCatalogProvider = FutureProvider<RoutineCatalog>((ref) {
-  return ref.watch(routineCatalogServiceProvider).loadCatalog();
+  ref.watch(remoteDataRevisionProvider);
+  return ref
+      .watch(routineCatalogServiceProvider)
+      .loadCatalog(forceReload: true);
+});
+
+final academicCalendarProvider = FutureProvider<AcademicCalendar>((ref) {
+  ref.watch(remoteDataRevisionProvider);
+  return ref.watch(dataManifestServiceProvider).loadAcademicCalendar();
+});
+
+final holidaysProvider = FutureProvider<HolidayCalendar>((ref) {
+  ref.watch(remoteDataRevisionProvider);
+  return ref.watch(dataManifestServiceProvider).loadHolidayCalendar();
 });
 
 /// Per-student-account local quiz countdown store.
@@ -643,8 +676,12 @@ class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
     // Avoid wiping real quiz alarms with an empty 'guest' sync before the
     // authenticated student ID has resolved on initial load.
     if (!(session.isAuthenticated && resolvedId == 'guest')) {
+      final majorExams = ref.read(academicCalendarProvider).valueOrNull?.majorExams;
       unawaited(
-        ref.read(examNotificationServiceProvider).syncReminders(quizzes: list),
+        ref.read(examNotificationServiceProvider).syncReminders(
+              quizzes: list,
+              majorExams: majorExams,
+            ),
       );
     }
     return list;
@@ -661,9 +698,11 @@ class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
         ScheduledQuiz.encodeList(sorted),
       );
     }
-    await ref
-        .read(examNotificationServiceProvider)
-        .syncReminders(quizzes: sorted);
+    final majorExams = ref.read(academicCalendarProvider).valueOrNull?.majorExams;
+    await ref.read(examNotificationServiceProvider).syncReminders(
+          quizzes: sorted,
+          majorExams: majorExams,
+        );
   }
 
   Future<void> addQuiz(ScheduledQuiz quiz) async {

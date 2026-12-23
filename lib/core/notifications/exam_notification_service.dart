@@ -40,14 +40,15 @@ abstract final class ExamNotificationPlanner {
   static List<PlannedExamNotification> buildReminders({
     required DateTime now,
     required List<ScheduledQuiz> quizzes,
+    List<AcademicExamEvent>? majorExams,
   }) {
     final reminders = <PlannedExamNotification>[];
     final timeFmt = DateFormat('EEE, d MMM · h:mm a');
 
     // 1. Official Major Exams (Midterm, Semester Final) -> 24 hours before start
-    final majorExams = AustAcademicCalendar.spring2026MajorExams;
-    for (var i = 0; i < majorExams.length; i++) {
-      final exam = majorExams[i];
+    final exams = majorExams ?? AustAcademicCalendar.spring2026MajorExams;
+    for (var i = 0; i < exams.length; i++) {
+      final exam = exams[i];
       final triggerAt = exam.startDate.subtract(const Duration(hours: 24));
       if (triggerAt.isAfter(now)) {
         reminders.add(
@@ -170,6 +171,7 @@ class ExamNotificationService {
   /// Serialized so overlapping calls can never cancel each other's alarms.
   Future<void> syncReminders({
     required List<ScheduledQuiz> quizzes,
+    List<AcademicExamEvent>? majorExams,
   }) =>
       _enqueue(() async {
         if (kIsWeb) return;
@@ -182,6 +184,7 @@ class ExamNotificationService {
           final reminders = ExamNotificationPlanner.buildReminders(
             now: DateTime.now(),
             quizzes: quizzes,
+            majorExams: majorExams,
           );
 
           const androidDetails = AndroidNotificationDetails(

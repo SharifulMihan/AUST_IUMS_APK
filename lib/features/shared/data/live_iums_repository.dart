@@ -13,7 +13,6 @@ import '../domain/models/routine_models.dart';
 import '../domain/models/student_profile.dart';
 import 'iums_repository.dart';
 import 'routine_catalog_service.dart';
-import 'spring26_cse_routine.dart';
 
 /// Live repository connected to AUST's `/ums-webservice-academic/` JSON endpoints,
 /// official public notices on `https://aust.edu/notice`, and the bundled
@@ -408,10 +407,6 @@ class LiveIumsRepository implements IumsRepository {
           return catalogSlots;
         }
       } catch (_) {}
-
-      if (Spring26CseRoutine.matches(profile)) {
-        return Spring26CseRoutine.forProfile(profile);
-      }
     }
 
     return serverSlots;

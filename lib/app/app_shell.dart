@@ -39,7 +39,57 @@ class _AppShellState extends ConsumerState<AppShell> {
       if (!mounted || _startupUpdateCheckRan) return;
       _startupUpdateCheckRan = true;
       unawaited(_runStartupUpdateCheck());
+      unawaited(_runStartupRemoteDataRefresh());
     });
+  }
+
+  Future<void> _runStartupRemoteDataRefresh() async {
+    if (ref.read(appSessionProvider).isDemo) return;
+    final manifestService = ref.read(dataManifestServiceProvider);
+    final updateService = ref.read(appUpdateServiceProvider);
+
+    String? currentVersion;
+    try {
+      final platform = ref.read(appUpdatePlatformProvider);
+      if (platform.isSupported) {
+        final env = await platform.getEnvironment();
+        currentVersion =
+            '${env.appVersion.major}.${env.appVersion.minor}.${env.appVersion.patch}';
+      }
+    } catch (_) {}
+
+    final result = await manifestService.refresh(
+      force: false,
+      currentAppVersion: currentVersion,
+    );
+    if (!mounted) return;
+
+    final manifest = result.manifest;
+    if (manifest != null) {
+      if (manifest.currentTermId.isNotEmpty) {
+        ref.read(currentTermIdProvider.notifier).state = manifest.currentTermId;
+      }
+      ref.read(syncWindowsProvider.notifier).state = manifest.syncWindows;
+    }
+
+    if (result.updatedKeys.isNotEmpty) {
+      ref.read(remoteDataRevisionProvider.notifier).state++;
+    }
+
+    if (result.requiresAppUpdate && updateService.isSupportedPlatform) {
+      final updateCheck = await updateService.checkForUpdate(force: true);
+      if (!mounted) return;
+      if (updateCheck.status == AppUpdateCheckStatus.updateAvailable &&
+          updateCheck.update != null) {
+        ref.read(availableAppUpdateProvider.notifier).state =
+            updateCheck.update;
+        await showAppUpdateSheet(
+          context: context,
+          service: updateService,
+          update: updateCheck.update!,
+        );
+      }
+    }
   }
 
   Future<void> _runStartupUpdateCheck() async {

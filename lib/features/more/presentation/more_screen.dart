@@ -47,7 +47,9 @@ class MoreScreen extends ConsumerWidget {
     final payments = ref.watch(paymentsProvider).valueOrNull;
 
     final now = DateTime.now();
-    final nextHoliday = AustHolidayCalendar.nextHoliday(now);
+    final holidayCalendar = ref.watch(holidaysProvider).valueOrNull ??
+        AustHolidayCalendar.defaultCalendar;
+    final nextHoliday = holidayCalendar.nextHoliday(now);
     final currencyFmt = NumberFormat('#,##0', 'en_US');
     final semantic = context.semantic;
     final primary = context.colors.primary;

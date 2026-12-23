@@ -21,6 +21,7 @@ class AppPreferences {
   static const String _keyLastUpdateCheckMs = 'last_update_check_ms_v1';
   static const String _keySnoozedUpdateTag = 'snoozed_update_tag_v1';
   static const String _keySnoozedUpdateAtMs = 'snoozed_update_at_ms_v1';
+  static const String _keyLastManifestFetchMs = 'last_manifest_fetch_ms_v1';
 
   final SharedPreferences _prefs;
 
@@ -190,5 +191,20 @@ class AppPreferences {
   Future<void> clearSnoozedUpdate() async {
     await _prefs.remove(_keySnoozedUpdateTag);
     await _prefs.remove(_keySnoozedUpdateAtMs);
+  }
+
+  // ── Remote Data Manifest Throttle ─────────────────────────────────────────
+
+  DateTime? get lastManifestFetchAt {
+    final ms = _prefs.getInt(_keyLastManifestFetchMs);
+    if (ms == null || ms <= 0) return null;
+    return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+  }
+
+  Future<void> setLastManifestFetchAt(DateTime at) async {
+    await _prefs.setInt(
+      _keyLastManifestFetchMs,
+      at.toUtc().millisecondsSinceEpoch,
+    );
   }
 }
