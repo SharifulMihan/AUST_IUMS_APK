@@ -378,6 +378,15 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('3rd Year · 2nd Semester'), findsOneWidget);
+    // Verify the semester label is minimalistic with no green status dot
+    final greenDots = find.byWidgetPredicate(
+      (w) =>
+          w is Container &&
+          w.decoration is BoxDecoration &&
+          (w.decoration! as BoxDecoration).shape == BoxShape.circle &&
+          (w.decoration! as BoxDecoration).color == const Color(0xFF34D399),
+    );
+    expect(greenDots, findsNothing);
     expect(tester.takeException(), isNull);
 
     // Tapping Notices bell opens Notice Board
@@ -1011,13 +1020,15 @@ void main() {
     await tester.ensureVisible(find.text('Check for Updates'));
     await tester.pump(const Duration(milliseconds: 100));
 
-    // Up to date case
+    // Up to date case: no red update dot on More tab
+    expect(find.byKey(const Key('more_tab_update_dot')), findsNothing);
     await tester.tap(find.text('Check for Updates'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text("You're on the latest version (v1.0.0)."), findsOneWidget);
+    expect(find.byKey(const Key('more_tab_update_dot')), findsNothing);
 
-    // Update available case
+    // Update available case: red dot appears on More tab icon
     updateService.checkResult = AppUpdateCheckResult.updateAvailable(
       update: _sampleUpdateInfo(),
       currentVersion: const AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
@@ -1026,6 +1037,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Update Available'), findsOneWidget);
+    final moreBadge = tester.widget<Badge>(
+      find.byKey(const Key('more_tab_update_dot')),
+    );
+    expect(moreBadge.backgroundColor, const Color(0xFFEF4444));
     expect(tester.takeException(), isNull);
   });
 
@@ -1047,9 +1062,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    // Startup prompt stayed closed because it was snoozed, but Home banner is visible
+    // Startup prompt stayed closed because it was snoozed, but Home banner & red More dot are visible
     expect(find.text('Update Now'), findsNothing);
     expect(find.text('Update Available (v1.1.0)'), findsOneWidget);
+    final moreBadge = tester.widget<Badge>(
+      find.byKey(const Key('more_tab_update_dot')),
+    );
+    expect(moreBadge.backgroundColor, const Color(0xFFEF4444));
 
     await tester.tap(find.text('Update Available (v1.1.0)'));
     await tester.pump();

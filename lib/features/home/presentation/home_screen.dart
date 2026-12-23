@@ -455,51 +455,19 @@ class _HomeStudentHeader extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               if (hasSemester) ...[
-                                const SizedBox(height: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 9,
-                                    vertical: 3.5,
+                                const SizedBox(height: 4),
+                                Text(
+                                  profile.yearSemester,
+                                  style: context.textTheme.bodySmall?.copyWith(
+                                    color: AppPalette.headerAccentMint
+                                        .withValues(alpha: 0.92),
+                                    fontSize: isWideTablet ? 13 : 12,
+                                    fontWeight: FontWeight.w500,
+                                    letterSpacing: 0.15,
+                                    height: 1.2,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: AppPalette.headerEmeraldGlow
-                                        .withValues(alpha: 0.16),
-                                    borderRadius:
-                                        BorderRadius.circular(AppRadius.pill),
-                                    border: Border.all(
-                                      color: AppPalette.headerAccentMint
-                                          .withValues(alpha: 0.28),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 6,
-                                        height: 6,
-                                        decoration: const BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: AppPalette.headerEmeraldGlow,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Flexible(
-                                        child: Text(
-                                          profile.yearSemester,
-                                          style: context.textTheme.labelSmall
-                                              ?.copyWith(
-                                            color: AppPalette.headerAccentMint,
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: 0.15,
-                                            height: 1.15,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ],
                             ],

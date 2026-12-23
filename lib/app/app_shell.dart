@@ -78,6 +78,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final navigationShell = widget.navigationShell;
     final semantic = context.semantic;
     final primary = context.colors.primary;
+    final hasUpdate = ref.watch(availableAppUpdateProvider) != null;
 
     if (isTablet) {
       final railSurface = Theme.of(context).cardTheme.color ??
@@ -144,26 +145,32 @@ class _AppShellState extends ConsumerState<AppShell> {
                       ],
                     ),
                   ),
-                  destinations: const <NavigationRailDestination>[
-                    NavigationRailDestination(
+                  destinations: <NavigationRailDestination>[
+                    const NavigationRailDestination(
                       icon: Icon(Icons.home_outlined),
                       selectedIcon: Icon(Icons.home_rounded),
                       label: Text('Home'),
                     ),
-                    NavigationRailDestination(
+                    const NavigationRailDestination(
                       icon: Icon(Icons.calendar_month_outlined),
                       selectedIcon: Icon(Icons.calendar_month_rounded),
                       label: Text('Routine'),
                     ),
-                    NavigationRailDestination(
+                    const NavigationRailDestination(
                       icon: Icon(Icons.school_outlined),
                       selectedIcon: Icon(Icons.school_rounded),
                       label: Text('Results'),
                     ),
                     NavigationRailDestination(
-                      icon: Icon(Icons.grid_view_outlined),
-                      selectedIcon: Icon(Icons.grid_view_rounded),
-                      label: Text('More'),
+                      icon: _MoreNavIcon(
+                        selected: false,
+                        showUpdateDot: hasUpdate,
+                      ),
+                      selectedIcon: _MoreNavIcon(
+                        selected: true,
+                        showUpdateDot: hasUpdate,
+                      ),
+                      label: const Text('More'),
                     ),
                   ],
                 ),
@@ -243,25 +250,31 @@ class _AppShellState extends ConsumerState<AppShell> {
               animationDuration: const Duration(milliseconds: 360),
               selectedIndex: currentIndex,
               onDestinationSelected: _onDestinationSelected,
-              destinations: const <NavigationDestination>[
-                NavigationDestination(
+              destinations: <NavigationDestination>[
+                const NavigationDestination(
                   icon: Icon(Icons.home_outlined),
                   selectedIcon: Icon(Icons.home_rounded),
                   label: 'Home',
                 ),
-                NavigationDestination(
+                const NavigationDestination(
                   icon: Icon(Icons.calendar_month_outlined),
                   selectedIcon: Icon(Icons.calendar_month_rounded),
                   label: 'Routine',
                 ),
-                NavigationDestination(
+                const NavigationDestination(
                   icon: Icon(Icons.school_outlined),
                   selectedIcon: Icon(Icons.school_rounded),
                   label: 'Results',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.grid_view_outlined),
-                  selectedIcon: Icon(Icons.grid_view_rounded),
+                  icon: _MoreNavIcon(
+                    selected: false,
+                    showUpdateDot: hasUpdate,
+                  ),
+                  selectedIcon: _MoreNavIcon(
+                    selected: true,
+                    showUpdateDot: hasUpdate,
+                  ),
                   label: 'More',
                 ),
               ],
@@ -269,6 +282,30 @@ class _AppShellState extends ConsumerState<AppShell> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _MoreNavIcon extends StatelessWidget {
+  const _MoreNavIcon({
+    required this.selected,
+    required this.showUpdateDot,
+  });
+
+  final bool selected;
+  final bool showUpdateDot;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = Icon(
+      selected ? Icons.grid_view_rounded : Icons.grid_view_outlined,
+    );
+    if (!showUpdateDot) return icon;
+    return Badge(
+      key: const Key('more_tab_update_dot'),
+      smallSize: 8,
+      backgroundColor: const Color(0xFFEF4444),
+      child: icon,
     );
   }
 }
