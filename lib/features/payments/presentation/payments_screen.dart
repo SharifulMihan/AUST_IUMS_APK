@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../shared/data/cached_iums_repository.dart';
 import '../../../design/components/app_card.dart';
 import '../../../design/components/hero_metric_card.dart';
 import '../../../design/components/section_header.dart';
@@ -61,6 +62,10 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
             maxWidth: 860,
             child: RefreshIndicator(
               onRefresh: () async {
+                requestForceRefreshScopes(
+                  ref,
+                  const <String>[CachedIumsRepository.scopePayments],
+                );
                 ref.invalidate(paymentsProvider);
                 await ref.read(paymentsProvider.future);
               },

@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+import 'package:flutter/foundation.dart';
 
 import '../errors/app_failure.dart';
 import 'iums_endpoints.dart';
@@ -47,6 +47,7 @@ class IumsApiClient {
       _dio.interceptors.addAll(<Interceptor>[
         CookieManager(_cookieJar),
         _SecurityAndAuthInterceptor(getToken: () => _accessToken),
+        if (kDebugMode) _SafeDebugLogInterceptor(),
       ]);
     } else {
       _dio.interceptors.add(
@@ -371,5 +372,30 @@ class _SecurityAndAuthInterceptor extends Interceptor {
       }
     }
     handler.next(options);
+  }
+}
+
+/// Debug-only logger that prints only HTTP method, path, and status code.
+/// Never logs headers, Authorization tokens, query params, or request bodies.
+class _SafeDebugLogInterceptor extends Interceptor {
+  @override
+  void onResponse(
+    Response<dynamic> response,
+    ResponseInterceptorHandler handler,
+  ) {
+    debugPrint(
+      '[IUMS] ${response.requestOptions.method} '
+      '${response.requestOptions.uri.path} -> ${response.statusCode}',
+    );
+    handler.next(response);
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    debugPrint(
+      '[IUMS] ${err.requestOptions.method} '
+      '${err.requestOptions.uri.path} -> ERROR (${err.response?.statusCode ?? err.type.name})',
+    );
+    handler.next(err);
   }
 }

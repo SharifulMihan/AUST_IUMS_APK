@@ -375,7 +375,7 @@ Rules must enforce:
 - [x] 2.2 AppIdentity + SectionKey + tests
 - [x] 2.3 Snapshot cache + CachedIumsRepository
 - [x] 2.4 Sync chip + re-auth flow (Option A)
-- [ ] 2.5 Smart sync policy
+- [x] 2.5 Smart sync policy
 - [ ] 3.1 Create the data repo + schemas (owner pushes)
 - [ ] 3.2 DataManifestService + refactor routine/calendar/holidays
 - [ ] 3.3 GitHub Action publish workflow + README checklists

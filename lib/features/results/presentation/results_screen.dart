@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
+import '../../shared/data/cached_iums_repository.dart';
 import '../../../design/components/app_card.dart';
 import '../../../design/components/grade_badge.dart';
 import '../../../design/components/section_header.dart';
@@ -151,6 +152,13 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
             maxWidth: 940,
             child: RefreshIndicator(
               onRefresh: () async {
+                requestForceRefreshScopes(
+                  ref,
+                  const <String>[
+                    CachedIumsRepository.scopeResults,
+                    CachedIumsRepository.scopeProfile,
+                  ],
+                );
                 ref.invalidate(resultsProvider);
                 ref.invalidate(profileProvider);
                 await ref.read(resultsProvider.future);

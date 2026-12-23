@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
+import '../../shared/data/cached_iums_repository.dart';
 import '../../../design/components/app_card.dart';
 import '../../../design/components/class_timeline_tile.dart';
 import '../../../design/components/state_views.dart';
@@ -164,6 +165,13 @@ class _RoutineScreenState extends ConsumerState<RoutineScreen> {
                 Expanded(
                   child: RefreshIndicator(
                     onRefresh: () async {
+                      requestForceRefreshScopes(
+                        ref,
+                        const <String>[
+                          CachedIumsRepository.scopeProfile,
+                          CachedIumsRepository.scopeRoutine,
+                        ],
+                      );
                       ref.invalidate(profileProvider);
                       ref.invalidate(routineProvider);
                       await ref.read(routineProvider.future);

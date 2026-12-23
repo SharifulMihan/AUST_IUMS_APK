@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/cache/snapshot_cache.dart';
+import '../core/cache/sync_policy.dart';
 import '../core/identity/app_identity.dart';
 import '../core/identity/section_key.dart';
 import '../core/network/feedback_service.dart';
@@ -99,6 +100,20 @@ final iumsSessionStateProvider = StateProvider<IumsSessionState>((ref) {
 
 /// Timestamp of the most recent synced snapshot across profile/results/payments/routine.
 final lastSyncedAtProvider = StateProvider<DateTime?>((ref) => null);
+
+/// Active sync windows from the remote data manifest (populated in Phase 3).
+final syncWindowsProvider = StateProvider<List<SyncWindow>>(
+  (ref) => const <SyncWindow>[],
+);
+
+/// Marks cached repository scopes to bypass the 24h auto-sync cooldown on the
+/// next read (used by explicit pull-to-refresh / "Sync now" actions).
+void requestForceRefreshScopes(WidgetRef ref, [Iterable<String>? scopes]) {
+  final repo = ref.read(iumsRepositoryProvider);
+  if (repo is CachedIumsRepository) {
+    repo.requestForceRefresh(scopes);
+  }
+}
 
 /// Per-scope revision counter incremented when a background stale-while-revalidate
 /// refresh writes fresh data to [SnapshotCache], triggering downstream data
@@ -374,6 +389,15 @@ final Provider<IumsRepository> iumsRepositoryProvider = Provider<IumsRepository>
       cache: cache,
       routineCatalog: routineCatalog,
       hasLiveToken: () => client.hasToken,
+      shouldAutoRefresh: ({required scope, required syncedAt}) {
+        if (disposed) return false;
+        final windows = ref.read(syncWindowsProvider);
+        return SyncPolicy.shouldAutoRefresh(
+          syncedAt: syncedAt,
+          now: DateTime.now(),
+          syncWindows: windows,
+        );
+      },
       onSynced: (syncedAt) {
         Future.microtask(() {
           if (disposed) return;
