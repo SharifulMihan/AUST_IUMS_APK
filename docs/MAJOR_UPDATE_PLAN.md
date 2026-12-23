@@ -379,7 +379,7 @@ Rules must enforce:
 - [x] 3.1 Create the data repo + schemas (owner pushes)
 - [x] 3.2 DataManifestService + refactor routine/calendar/holidays
 - [x] 3.3 GitHub Action publish workflow + README checklists
-- [ ] 4.1 Notification channels + permission flow
+- [x] 4.1 Notification channels + permission flow
 - [ ] 4.2 PushService + topics + deep links + settings toggles
 - [ ] 4.3 Cloudflare Worker (notices cron, quiz notify, admin data push, cleanup)
 - [ ] 5.1–5.2 Firestore model + rules + rule tests

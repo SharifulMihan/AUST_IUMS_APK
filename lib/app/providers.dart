@@ -115,6 +115,11 @@ final currentTermIdProvider = StateProvider<String?>((ref) => null);
 /// routine, academic calendar, or holiday dataset.
 final remoteDataRevisionProvider = StateProvider<int>((ref) => 0);
 
+/// One-shot flag set when a user finishes interactive login for the first time,
+/// telling [AppShell] to show the notification permission explanation dialog
+/// (never shown on cold start).
+final pendingNotificationPromptProvider = StateProvider<bool>((ref) => false);
+
 final dataManifestServiceProvider = Provider<DataManifestService>(
   (ref) => DataManifestService(
     prefs: ref.watch(appPreferencesProvider),
@@ -315,6 +320,9 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     }
 
     ref.read(iumsSessionStateProvider.notifier).state = IumsSessionState.active;
+    if (prefs != null && !prefs.notificationPromptShown) {
+      ref.read(pendingNotificationPromptProvider.notifier).state = true;
+    }
 
     state = state.copyWith(
       authMode: AuthMode.livePortalSession,

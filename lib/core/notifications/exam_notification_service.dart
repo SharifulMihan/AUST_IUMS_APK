@@ -7,6 +7,7 @@ import 'package:timezone/data/latest_10y.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../features/exams/domain/exam_models.dart';
+import 'notification_channels.dart';
 
 /// A planned local push notification (pure value object for deterministic testing).
 class PlannedExamNotification {
@@ -105,21 +106,24 @@ abstract final class ExamNotificationPlanner {
   }
 }
 
-/// Manages local Android push notifications for upcoming major exams and
-/// student-scheduled quizzes (24 hours before each event).
+/// Manages local Android notifications and shared channel registration for
+/// upcoming major exams and student-scheduled quizzes.
 class ExamNotificationService {
   ExamNotificationService({FlutterLocalNotificationsPlugin? plugin})
       : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
-
-  static const String _channelId = 'aust_exam_reminders_v1';
-  static const String _channelName = 'Exam & Quiz Reminders';
-  static const String _channelDescription =
-      'Automatic reminders 24 hours before Midterm, Final exams, and scheduled quizzes.';
 
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
   bool _tzInitialized = false;
   Future<void> _serialQueue = Future<void>.value();
+  void Function(String? payload)? _onTapPayload;
+  final Set<int> _scheduledExamAndQuizIds = <int>{};
+
+  FlutterLocalNotificationsPlugin get plugin => _plugin;
+
+  void setNotificationTapHandler(void Function(String? payload)? handler) {
+    _onTapPayload = handler;
+  }
 
   Future<void> _enqueue(Future<void> Function() task) {
     final next = _serialQueue.then((_) => task()).catchError((_) {});
@@ -137,24 +141,59 @@ class ExamNotificationService {
 
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidInit);
-      await _plugin.initialize(initSettings);
-
-      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
-      await androidImpl?.createNotificationChannel(
-        const AndroidNotificationChannel(
-          _channelId,
-          _channelName,
-          description: _channelDescription,
-          importance: Importance.high,
-        ),
+      await _plugin.initialize(
+        initSettings,
+        onDidReceiveNotificationResponse: (response) {
+          _onTapPayload?.call(response.payload);
+        },
       );
 
+      await NotificationChannels.registerAll(_plugin);
       _initialized = true;
     } catch (_) {
       // Gracefully ignore in test environments or unsupported desktop platforms.
     }
   }
+
+  /// Displays an immediate local notification in the given [channelId].
+  Future<void> showImmediate({
+    required int id,
+    required String channelId,
+    required String title,
+    required String body,
+    String? payload,
+  }) =>
+      _enqueue(() async {
+        if (kIsWeb) return;
+        try {
+          if (!_initialized) await initialize();
+          if (!_initialized) return;
+
+          final channel = NotificationChannels.byId(channelId);
+          final priority = switch (channel.importance) {
+            Importance.high || Importance.max => Priority.high,
+            Importance.low || Importance.min => Priority.low,
+            _ => Priority.defaultPriority,
+          };
+
+          final androidDetails = AndroidNotificationDetails(
+            channel.id,
+            channel.name,
+            channelDescription: channel.description,
+            importance: channel.importance,
+            priority: priority,
+            color: const Color(0xFF047857),
+            icon: '@mipmap/ic_launcher',
+          );
+          await _plugin.show(
+            id,
+            title,
+            body,
+            NotificationDetails(android: androidDetails),
+            payload: payload,
+          );
+        } catch (_) {}
+      });
 
   /// Requests Android 13+ notification permission if not yet granted.
   Future<void> requestPermission() async {
@@ -179,7 +218,10 @@ class ExamNotificationService {
           if (!_initialized) await initialize();
           if (!_initialized) return;
 
-          await _plugin.cancelAll();
+          for (final oldId in _scheduledExamAndQuizIds) {
+            await _plugin.cancel(oldId);
+          }
+          _scheduledExamAndQuizIds.clear();
 
           final reminders = ExamNotificationPlanner.buildReminders(
             now: DateTime.now(),
@@ -187,20 +229,18 @@ class ExamNotificationService {
             majorExams: majorExams,
           );
 
-          const androidDetails = AndroidNotificationDetails(
-            _channelId,
-            _channelName,
-            channelDescription: _channelDescription,
+          final androidDetails = AndroidNotificationDetails(
+            NotificationChannels.exams.id,
+            NotificationChannels.exams.name,
+            channelDescription: NotificationChannels.exams.description,
             importance: Importance.high,
             priority: Priority.high,
-            color: Color(0xFF047857),
+            color: const Color(0xFF047857),
             icon: '@mipmap/ic_launcher',
           );
-          const details = NotificationDetails(android: androidDetails);
+          final details = NotificationDetails(android: androidDetails);
 
           for (final item in reminders) {
-            // Convert local wall-clock DateTime to UTC TZDateTime so it fires at
-            // the exact intended instant regardless of device timezone name.
             final tzTime = tz.TZDateTime.from(item.scheduledAt.toUtc(), tz.UTC);
             await _plugin.zonedSchedule(
               item.id,
@@ -213,6 +253,7 @@ class ExamNotificationService {
                   UILocalNotificationDateInterpretation.absoluteTime,
               payload: item.payload,
             );
+            _scheduledExamAndQuizIds.add(item.id);
           }
         } catch (_) {
           // Never crash app flows if OS notification scheduling is unavailable.
@@ -223,6 +264,7 @@ class ExamNotificationService {
         if (kIsWeb) return;
         try {
           if (!_initialized) return;
+          _scheduledExamAndQuizIds.clear();
           await _plugin.cancelAll();
         } catch (_) {}
       });

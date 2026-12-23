@@ -22,6 +22,8 @@ class AppPreferences {
   static const String _keySnoozedUpdateTag = 'snoozed_update_tag_v1';
   static const String _keySnoozedUpdateAtMs = 'snoozed_update_at_ms_v1';
   static const String _keyLastManifestFetchMs = 'last_manifest_fetch_ms_v1';
+  static const String _keyNotificationPromptShown =
+      'notification_prompt_shown_v1';
 
   final SharedPreferences _prefs;
 
@@ -206,5 +208,14 @@ class AppPreferences {
       _keyLastManifestFetchMs,
       at.toUtc().millisecondsSinceEpoch,
     );
+  }
+
+  // ── Notification Permission Prompt ────────────────────────────────────────
+
+  bool get notificationPromptShown =>
+      _prefs.getBool(_keyNotificationPromptShown) ?? false;
+
+  Future<void> setNotificationPromptShown(bool shown) async {
+    await _prefs.setBool(_keyNotificationPromptShown, shown);
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/notifications/notification_channels.dart';
 import '../core/update/app_update_models.dart';
 import '../design/layout/responsive_layout.dart';
 import '../design/theme/app_semantic_colors.dart';
@@ -40,7 +41,32 @@ class _AppShellState extends ConsumerState<AppShell> {
       _startupUpdateCheckRan = true;
       unawaited(_runStartupUpdateCheck());
       unawaited(_runStartupRemoteDataRefresh());
+      unawaited(_maybePromptNotificationPermission());
     });
+  }
+
+  Future<void> _maybePromptNotificationPermission() async {
+    final shouldPrompt = ref.read(pendingNotificationPromptProvider);
+    if (!shouldPrompt) return;
+    ref.read(pendingNotificationPromptProvider.notifier).state = false;
+
+    final session = ref.read(appSessionProvider);
+    final repo = ref.read(iumsRepositoryProvider);
+    final prefs = ref.read(appPreferencesProvider);
+    if (!session.isAuthenticated ||
+        session.isDemo ||
+        repo.isDemo ||
+        prefs == null) {
+      return;
+    }
+    if (prefs.notificationPromptShown) return;
+
+    await prefs.setNotificationPromptShown(true);
+    if (!mounted) return;
+    final allow = await showNotificationPermissionDialog(context);
+    if (allow) {
+      await ref.read(examNotificationServiceProvider).requestPermission();
+    }
   }
 
   Future<void> _runStartupRemoteDataRefresh() async {
