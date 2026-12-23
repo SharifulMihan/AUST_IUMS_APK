@@ -116,6 +116,30 @@ class StudentProfile {
     return 'Spring, 2026';
   }
 
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'name': name,
+        'shortName': shortName,
+        'department': department,
+        'program': program,
+        'yearSemester': yearSemester,
+        'section': section,
+        'advisor': advisor,
+        'email': email,
+        'phone': phone,
+        'bloodGroup': bloodGroup,
+        'batch': batch,
+        'cgpa': cgpa,
+        'cgpaDelta': cgpaDelta,
+        'completedCredits': completedCredits,
+        'totalCredits': totalCredits,
+        'standing': standing,
+        'year': year,
+        'academicSemester': academicSemester,
+        'programId': programId,
+        'theorySection': theorySection,
+      };
+
   static String formatYearSemester(int year, int semester) {
     if (year <= 0 || semester <= 0) return 'Active Student';
     return '${_ordinal(year)} Year · ${_ordinal(semester)} Semester';
@@ -159,9 +183,14 @@ class StudentProfile {
 
     final theorySec = JsonParse.asString(json['theorySection']);
     final sessionalSec = JsonParse.asString(json['sessionalSection']);
-    final combinedSection = theorySec.isNotEmpty
-        ? (sessionalSec.isNotEmpty ? '$theorySec (Lab $sessionalSec)' : theorySec)
-        : JsonParse.asString(json['section'], fallback: 'N/A');
+    final explicitSection = JsonParse.asString(json['section']);
+    final combinedSection = explicitSection.isNotEmpty && sessionalSec.isEmpty
+        ? explicitSection
+        : theorySec.isNotEmpty
+            ? (sessionalSec.isNotEmpty
+                ? '$theorySec (Lab $sessionalSec)'
+                : theorySec)
+            : 'N/A';
 
     return StudentProfile(
       id: JsonParse.asString(json['id'] ?? json['studentId'], fallback: 'N/A'),

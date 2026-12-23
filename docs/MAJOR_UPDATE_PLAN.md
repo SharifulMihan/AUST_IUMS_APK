@@ -373,7 +373,7 @@ Rules must enforce:
 - [x] 1.3 Notices limited to 14 days + tests
 - [x] 2.1 IUMS auth research → `docs/iums_auth_notes.md` (**confirmed: Option A**)
 - [x] 2.2 AppIdentity + SectionKey + tests
-- [ ] 2.3 Snapshot cache + CachedIumsRepository
+- [x] 2.3 Snapshot cache + CachedIumsRepository
 - [ ] 2.4 Sync chip + re-auth flow (A or B)
 - [ ] 2.5 Smart sync policy
 - [ ] 3.1 Create the data repo + schemas (owner pushes)

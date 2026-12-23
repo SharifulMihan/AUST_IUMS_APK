@@ -187,6 +187,18 @@ class RoutineClass {
           : courseCode.hashCode.abs() % 6,
     );
   }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'dayIndex': dayIndex,
+        'startMinutes': startMinutes,
+        'endMinutes': endMinutes,
+        'courseCode': courseCode,
+        'courseTitle': courseTitle,
+        'room': room,
+        'instructor': instructor,
+        'classType': classType,
+        'colorIndex': colorIndex,
+      };
 }
 
 /// Picks the active or next upcoming class for today's schedule.

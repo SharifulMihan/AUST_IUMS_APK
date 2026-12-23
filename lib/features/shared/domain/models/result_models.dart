@@ -18,6 +18,14 @@ class CourseGrade {
   bool get hasPublishedGrade =>
       CgpaCalculator.isPublishedGrade(gradeLetter) && credits > 0;
 
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'courseCode': courseCode,
+        'courseTitle': courseTitle,
+        'credits': credits,
+        'gradeLetter': gradeLetter,
+        'gradePoint': gradePoint,
+      };
+
   factory CourseGrade.fromJson(Map<String, dynamic> json) {
     final clearance = JsonParse.asMap(json['clearance']);
     final clearanceLetter = JsonParse.asString(clearance['letterGrade']);
@@ -151,12 +159,17 @@ class SemesterResult {
     );
     final year = JsonParse.asInt(json['year']);
     final sem = JsonParse.asInt(json['semester']);
-    final displaySemName = (year > 0 && sem > 0 && !semName.contains('Year'))
+    final displaySemName = (year > 0 &&
+            sem > 0 &&
+            !semName.contains('Year') &&
+            !semName.startsWith('$year.$sem'))
         ? '$year.$sem · $semName'
         : semName;
 
-    final allGraded = courseList.isNotEmpty &&
-        courseList.every((c) => c.hasPublishedGrade);
+    final allGraded = json.containsKey('allCoursesGraded')
+        ? JsonParse.asBool(json['allCoursesGraded'])
+        : (courseList.isNotEmpty &&
+            courseList.every((c) => c.hasPublishedGrade));
 
     return SemesterResult(
       semesterName: displaySemName,
@@ -166,16 +179,34 @@ class SemesterResult {
         json['cgpa'] ?? json['cumulativeCgpa'],
       ),
       credits: JsonParse.asDouble(json['semesterCrHr'] ?? json['credits']),
-      cumulativeCredits: JsonParse.asDouble(json['cumulativeCrHr']),
+      cumulativeCredits: JsonParse.asDouble(
+        json['cumulativeCrHr'] ?? json['cumulativeCredits'],
+      ),
       semesterIdNumber: JsonParse.asInt(
         json['semesterIdNumber'] ?? json['semesterId'],
       ),
       year: year,
       semester: sem,
       allCoursesGraded: allGraded,
+      isCalculatedLocally: JsonParse.asBool(json['isCalculatedLocally']),
       courses: courseList,
     );
   }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'semesterName': semesterName,
+        'shortLabel': shortLabel,
+        'gpa': gpa,
+        'cumulativeCgpa': cumulativeCgpa,
+        'credits': credits,
+        'cumulativeCredits': cumulativeCredits,
+        'semesterIdNumber': semesterIdNumber,
+        'year': year,
+        'semester': semester,
+        'allCoursesGraded': allCoursesGraded,
+        'isCalculatedLocally': isCalculatedLocally,
+        'courses': courses.map((c) => c.toJson()).toList(growable: false),
+      };
 }
 
 class AcademicResults {
@@ -192,6 +223,30 @@ class AcademicResults {
   final double totalCredits;
   final String standing;
   final List<SemesterResult> semesters;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'cgpa': cgpa,
+        'completedCredits': completedCredits,
+        'totalCredits': totalCredits,
+        'standing': standing,
+        'semesters': semesters.map((s) => s.toJson()).toList(growable: false),
+      };
+
+  factory AcademicResults.fromJson(Map<String, dynamic> json) {
+    final semesters = JsonParse.asMapList(json['semesters'])
+        .map(SemesterResult.fromJson)
+        .toList(growable: false);
+    return AcademicResults(
+      cgpa: JsonParse.asDouble(json['cgpa']),
+      completedCredits: JsonParse.asDouble(json['completedCredits']),
+      totalCredits: JsonParse.asDouble(json['totalCredits'], fallback: 160),
+      standing: JsonParse.asString(
+        json['standing'],
+        fallback: 'Active Student',
+      ),
+      semesters: semesters,
+    );
+  }
 }
 
 class PlannedCourse {

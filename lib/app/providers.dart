@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../core/cache/snapshot_cache.dart';
 import '../core/identity/app_identity.dart';
 import '../core/identity/section_key.dart';
 import '../core/network/feedback_service.dart';
@@ -18,6 +19,7 @@ import '../core/update/app_update_models.dart';
 import '../core/update/app_update_platform.dart';
 import '../core/update/app_update_service.dart';
 import '../features/exams/domain/exam_models.dart';
+import '../features/shared/data/cached_iums_repository.dart';
 import '../features/shared/data/demo_iums_repository.dart';
 import '../features/shared/data/iums_repository.dart';
 import '../features/shared/data/live_iums_repository.dart';
@@ -30,6 +32,8 @@ import '../features/shared/domain/models/routine_models.dart';
 import '../features/shared/domain/models/student_profile.dart';
 
 enum AuthMode { unauthenticated, livePortalSession, cachedSession, demoMode }
+
+enum IumsSessionState { active, expired, syncing }
 
 @immutable
 class AppSessionState {
@@ -74,6 +78,33 @@ final skipSplashProvider = Provider<bool>((ref) => false);
 
 final secureCredentialStoreProvider = Provider<SecureCredentialStore>(
   (ref) => SecureCredentialStore(),
+);
+
+final snapshotCacheProvider = Provider<SnapshotCache>(
+  (ref) => SnapshotCache(),
+);
+
+/// Tracks whether the short-lived IUMS API token is currently active, expired,
+/// or actively syncing. Separate from the persistent App session.
+final iumsSessionStateProvider = StateProvider<IumsSessionState>((ref) {
+  final authMode = ref.watch(appSessionProvider.select((s) => s.authMode));
+  return switch (authMode) {
+    AuthMode.cachedSession => IumsSessionState.expired,
+    AuthMode.livePortalSession ||
+    AuthMode.demoMode ||
+    AuthMode.unauthenticated =>
+      IumsSessionState.active,
+  };
+});
+
+/// Timestamp of the most recent synced snapshot across profile/results/payments/routine.
+final lastSyncedAtProvider = StateProvider<DateTime?>((ref) => null);
+
+/// Per-scope revision counter incremented when a background stale-while-revalidate
+/// refresh writes fresh data to [SnapshotCache], triggering downstream data
+/// providers to re-read from cache cleanly without circular invalidation.
+final cacheRefreshRevisionProvider = StateProvider<Map<String, int>>(
+  (ref) => const <String, int>{},
 );
 
 final feedbackServiceProvider = Provider<FeedbackService>(
@@ -194,6 +225,8 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
       await prefs?.setLastStudentId(studentId);
     }
 
+    ref.read(iumsSessionStateProvider.notifier).state = IumsSessionState.active;
+
     state = state.copyWith(
       authMode: AuthMode.livePortalSession,
       studentId: studentId ?? state.studentId,
@@ -235,10 +268,14 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     try {
       await ref.read(secureCredentialStoreProvider).clearAll();
     } catch (_) {}
+    try {
+      await ref.read(snapshotCacheProvider).clearAll();
+    } catch (_) {}
     await ref.read(iumsApiClientProvider).clearCookies();
     await ref.read(webViewSessionCleanerProvider)();
     await ref.read(examNotificationServiceProvider).clearAll();
     ref.read(cgpaUnlockedProvider.notifier).state = false;
+    ref.read(lastSyncedAtProvider.notifier).state = null;
 
     state = AppSessionState(
       authMode: AuthMode.unauthenticated,
@@ -252,19 +289,71 @@ final appSessionProvider =
   AppSessionNotifier.new,
 );
 
-final iumsRepositoryProvider = Provider<IumsRepository>((ref) {
-  final repoKey = ref.watch(
-    appSessionProvider.select(
-      (s) => (s.authMode == AuthMode.demoMode, s.sessionRevision),
+final Provider<IumsRepository> iumsRepositoryProvider = Provider<IumsRepository>(
+  (ref) {
+    final repoKey = ref.watch(
+      appSessionProvider.select(
+        (s) => (s.authMode == AuthMode.demoMode, s.sessionRevision),
+      ),
+    );
+    if (repoKey.$1) {
+      return const DemoIumsRepository();
+    }
+
+    var disposed = false;
+    ref.onDispose(() => disposed = true);
+
+    final client = ref.watch(iumsApiClientProvider);
+    final cache = ref.watch(snapshotCacheProvider);
+    final routineCatalog = ref.watch(routineCatalogServiceProvider);
+
+    return CachedIumsRepository(
+      remote: LiveIumsRepository(
+        client,
+        routineCatalog: routineCatalog,
+      ),
+      cache: cache,
+      routineCatalog: routineCatalog,
+      hasLiveToken: () => client.hasToken,
+      onSynced: (syncedAt) {
+        Future.microtask(() {
+          if (disposed) return;
+          final current = ref.read(lastSyncedAtProvider);
+          if (current == null || syncedAt.isAfter(current)) {
+            ref.read(lastSyncedAtProvider.notifier).state = syncedAt;
+          }
+        });
+      },
+      onSessionExpired: () {
+        Future.microtask(() {
+          if (disposed) return;
+          ref.read(iumsSessionStateProvider.notifier).state =
+              IumsSessionState.expired;
+          ref.read(appSessionProvider.notifier).markSessionExpired();
+        });
+      },
+      onBackgroundRefreshed: (scope) {
+        Future.microtask(() {
+          if (disposed) return;
+          ref.read(cacheRefreshRevisionProvider.notifier).update(
+                (current) => <String, int>{
+                  ...current,
+                  scope: (current[scope] ?? 0) + 1,
+                },
+              );
+        });
+      },
+    );
+  },
+);
+
+final FutureProvider<StudentProfile> profileProvider =
+    FutureProvider<StudentProfile>((ref) async {
+  ref.watch(
+    cacheRefreshRevisionProvider.select(
+      (m) => m[CachedIumsRepository.scopeProfile] ?? 0,
     ),
   );
-  if (repoKey.$1) {
-    return const DemoIumsRepository();
-  }
-  return LiveIumsRepository(ref.watch(iumsApiClientProvider));
-});
-
-final profileProvider = FutureProvider<StudentProfile>((ref) async {
   final repo = ref.watch(iumsRepositoryProvider);
   final profile = await repo.fetchProfile();
   final cleanId = normalizeStudentAccountId(profile.id);
@@ -335,19 +424,39 @@ Future<String> resolveCgpaAccountId(
 }
 
 final profilePhotoProvider = FutureProvider<Uint8List?>((ref) async {
+  ref.watch(
+    cacheRefreshRevisionProvider.select(
+      (m) => m[CachedIumsRepository.scopeProfilePhoto] ?? 0,
+    ),
+  );
   final profile = await ref.watch(profileProvider.future);
   return ref.watch(iumsRepositoryProvider).fetchProfilePhoto(profile.id);
 });
 
 final resultsProvider = FutureProvider<AcademicResults>((ref) {
+  ref.watch(
+    cacheRefreshRevisionProvider.select(
+      (m) => m[CachedIumsRepository.scopeResults] ?? 0,
+    ),
+  );
   return ref.watch(iumsRepositoryProvider).fetchResults();
 });
 
 final routineProvider = FutureProvider<List<RoutineClass>>((ref) {
+  ref.watch(
+    cacheRefreshRevisionProvider.select(
+      (m) => m[CachedIumsRepository.scopeRoutine] ?? 0,
+    ),
+  );
   return ref.watch(iumsRepositoryProvider).fetchRoutine();
 });
 
 final paymentsProvider = FutureProvider<PaymentSummary>((ref) {
+  ref.watch(
+    cacheRefreshRevisionProvider.select(
+      (m) => m[CachedIumsRepository.scopePayments] ?? 0,
+    ),
+  );
   return ref.watch(iumsRepositoryProvider).fetchPayments();
 });
 

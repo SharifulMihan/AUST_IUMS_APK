@@ -172,6 +172,7 @@ class PaymentRecord {
       json,
       paidDate.isNotEmpty ? paidDate : payBefore,
     );
+    final explicitSortKey = JsonParse.asInt(json['semesterSortKey']);
 
     return PaymentRecord(
       id: JsonParse.asString(
@@ -183,7 +184,7 @@ class PaymentRecord {
         fallback: 'University Fee',
       ),
       semester: semesterLabel,
-      semesterSortKey: sortKey,
+      semesterSortKey: explicitSortKey > 0 ? explicitSortKey : sortKey,
       amountBdt: JsonParse.asDouble(json['amountBdt'] ?? json['amount']),
       dueDateLabel: status == PaymentStatus.due &&
               !payBefore.toLowerCase().startsWith('due')
@@ -194,6 +195,18 @@ class PaymentRecord {
       paidDateLabel: paidDate.isNotEmpty ? paidDate : null,
     );
   }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'title': title,
+        'semester': semester,
+        'semesterSortKey': semesterSortKey,
+        'amountBdt': amountBdt,
+        'dueDateLabel': dueDateLabel,
+        'status': status.name,
+        'receiptNo': receiptNo,
+        'paidDateLabel': paidDateLabel,
+      };
 }
 
 class SemesterPaymentGroup {
@@ -231,6 +244,25 @@ class PaymentSummary {
   final List<PaymentRecord> records;
 
   bool get hasDues => totalDueBdt > 0;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'totalDueBdt': totalDueBdt,
+        'totalPaidThisYearBdt': totalPaidThisYearBdt,
+        'nextDeadlineLabel': nextDeadlineLabel,
+        'records': records.map((r) => r.toJson()).toList(growable: false),
+      };
+
+  factory PaymentSummary.fromJson(Map<String, dynamic> json) {
+    final nextDeadline = JsonParse.asString(json['nextDeadlineLabel']);
+    return PaymentSummary(
+      totalDueBdt: JsonParse.asDouble(json['totalDueBdt']),
+      totalPaidThisYearBdt: JsonParse.asDouble(json['totalPaidThisYearBdt']),
+      nextDeadlineLabel: nextDeadline.isNotEmpty ? nextDeadline : null,
+      records: JsonParse.asMapList(json['records'])
+          .map(PaymentRecord.fromJson)
+          .toList(growable: false),
+    );
+  }
 
   static List<SemesterPaymentGroup> groupBySemester(
     List<PaymentRecord> records,
