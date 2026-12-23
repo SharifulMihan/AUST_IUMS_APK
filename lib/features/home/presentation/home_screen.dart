@@ -18,6 +18,7 @@ import '../../../design/tokens/app_tokens.dart';
 import '../../exams/domain/exam_models.dart';
 import '../../exams/presentation/exam_countdown_card.dart';
 import '../../shared/domain/models/student_profile.dart';
+import '../../update/presentation/app_update_sheet.dart';
 import 'cgpa_pin_dialog.dart';
 
 BuildContext? _activeHomeUnlockContext;
@@ -94,6 +95,7 @@ class HomeScreen extends ConsumerWidget {
     final unreadCount = ref.watch(unreadNoticeCountProvider);
     final scheduledQuizzes = ref.watch(scheduledQuizzesProvider);
     final isCgpaUnlocked = ref.watch(cgpaUnlockedProvider);
+    final availableUpdate = ref.watch(availableAppUpdateProvider);
 
     final now = DateTime.now();
     final currencyFmt = NumberFormat('#,##0', 'en_US');
@@ -140,6 +142,21 @@ class HomeScreen extends ConsumerWidget {
               final kpiSection = Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (availableUpdate != null) ...[
+                    StatusBanner(
+                      tone: BannerTone.info,
+                      icon: Icons.system_update_rounded,
+                      title:
+                          'Update Available (${availableUpdate.version.displayLabel})',
+                      subtitle: 'Tap to download and install the latest version',
+                      onTap: () => showAppUpdateSheet(
+                        context: context,
+                        service: ref.read(appUpdateServiceProvider),
+                        update: availableUpdate,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                  ],
                   if (payments != null && payments.hasDues) ...[
                     StatusBanner(
                       tone: BannerTone.warning,

@@ -1028,6 +1028,36 @@ void main() {
     expect(find.text('Update Available'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'HomeScreen shows tappable Update Available banner even when startup prompt is snoozed',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final updateService = _FakeAppUpdateService(
+      checkResult: AppUpdateCheckResult.updateAvailable(
+        update: _sampleUpdateInfo(),
+        currentVersion: const AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+        isSnoozed: true,
+      ),
+    );
+    final app = await _buildAppWithUpdateService(updateService);
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Startup prompt stayed closed because it was snoozed, but Home banner is visible
+    expect(find.text('Update Now'), findsNothing);
+    expect(find.text('Update Available (v1.1.0)'), findsOneWidget);
+
+    await tester.tap(find.text('Update Available (v1.1.0)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Update Available'), findsOneWidget);
+    expect(find.text('Update Now'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 AppUpdateInfo _sampleUpdateInfo() {

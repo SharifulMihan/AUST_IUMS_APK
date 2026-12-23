@@ -1,0 +1,29 @@
+{
+  "tag_name": "v1.0.2",
+  "name": "AUST IUMS v1.0.2",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-23T11:26:07.697829Z",
+  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v1.0.2",
+  "body": "### What's New in AUST IUMS v1.0.2\r\n\r\n- **Reliable In-App Updates (No Rate Limits):** Switched update checks to a CDN-backed manifest (`releases/latest.json`) with automatic fallback to the GitHub Releases API, fixing the \"Update server is busy right now\" error.\r\n- **Faster Update Detection:** Reduced background update check cooldown from 6 hours to 30 minutes.\r\n- **Home Update Banner:** Added a clear tappable **Update Available** banner on the Home dashboard whenever a newer release exists (even if the startup sheet was dismissed or snoozed).\r\n- **Includes all v1.0.1 updates:** ME Spring 2026 routine (6 departments total), 2-second intro logo animation, and PIN-first CGPA fingerprint unlock.\n\n### SHA-256 Checksums\n\n```\n6b1f99135682be8cee0e75953e801a0b207e430254d1c050da70c85bbf08c4a8  app-arm64-v8a-release.apk\n996aca0c0c75a8dbf3f7b2e10de8688fd6b89b2f336b924e6993161af643c5f0  app-armeabi-v7a-release.apk\nd77c9cfa3acd7f866d780bc53d3f2762d3ccc9544b48e39456505601b9a9ee4e  app-x86_64-release.apk\n```",
+  "assets": [
+    {
+      "name": "app-arm64-v8a-release.apk",
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.2/app-arm64-v8a-release.apk",
+      "size": 22896647,
+      "digest": "sha256:6b1f99135682be8cee0e75953e801a0b207e430254d1c050da70c85bbf08c4a8"
+    },
+    {
+      "name": "app-armeabi-v7a-release.apk",
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.2/app-armeabi-v7a-release.apk",
+      "size": 20926295,
+      "digest": "sha256:996aca0c0c75a8dbf3f7b2e10de8688fd6b89b2f336b924e6993161af643c5f0"
+    },
+    {
+      "name": "app-x86_64-release.apk",
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.2/app-x86_64-release.apk",
+      "size": 24263467,
+      "digest": "sha256:d77c9cfa3acd7f866d780bc53d3f2762d3ccc9544b48e39456505601b9a9ee4e"
+    }
+  ]
+}

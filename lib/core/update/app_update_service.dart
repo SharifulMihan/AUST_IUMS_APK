@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -37,10 +38,12 @@ class AppUpdateService {
   static const String repoName = 'AUST_IUMS_APK';
   static const String latestReleaseApiUrl =
       'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
+  static const String latestReleaseManifestUrl =
+      'https://raw.githubusercontent.com/$repoOwner/$repoName/main/releases/latest.json';
   static const String defaultReleasePageUrl =
       'https://github.com/$repoOwner/$repoName/releases/latest';
 
-  static const Duration autoCheckInterval = Duration(hours: 6);
+  static const Duration autoCheckInterval = Duration(minutes: 30);
   static const Duration snoozeDuration = Duration(hours: 24);
   static const int defaultMinApkBytes = 512 * 1024;
   static const int maxApkBytes = 250 * 1024 * 1024;
@@ -290,6 +293,68 @@ class AppUpdateService {
       }
     }
 
+    AppUpdateCheckResult buildUpdateResult(
+      Map<String, dynamic> jsonMap,
+    ) {
+      final update = parseLatestReleaseJson(
+        jsonMap,
+        currentVersion: env.appVersion,
+        supportedAbis: env.supportedAbis,
+        allowLoopbackForTest: _allowLoopbackForTest,
+      );
+      if (update == null) {
+        return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
+      }
+
+      var isSnoozed = false;
+      if (!force) {
+        final snoozedTag = _prefs?.snoozedUpdateTag;
+        final snoozedAt = _prefs?.snoozedUpdateAt;
+        if (snoozedTag == update.tagName &&
+            snoozedAt != null &&
+            currentTime.isAfter(snoozedAt) &&
+            currentTime.difference(snoozedAt) < snoozeDuration) {
+          isSnoozed = true;
+        }
+      }
+
+      return AppUpdateCheckResult.updateAvailable(
+        update: update,
+        currentVersion: env.appVersion,
+        isSnoozed: isSnoozed,
+      );
+    }
+
+    // Tier 1 (Primary): Fastly CDN-backed static manifest (no API rate limits).
+    try {
+      final manifestUrl = force
+          ? '$latestReleaseManifestUrl?t=${currentTime.millisecondsSinceEpoch ~/ 1000}'
+          : latestReleaseManifestUrl;
+      final manifestResponse = await _dio.get<dynamic>(
+        manifestUrl,
+        options: Options(
+          headers: <String, String>{
+            'Accept': 'application/json, text/plain, */*',
+            'User-Agent': 'AUST-IUMS-Android/${env.versionName}',
+            if (force) 'Cache-Control': 'no-cache',
+          },
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      if ((manifestResponse.statusCode ?? 0) == 200) {
+        final jsonMap = _decodeJsonMap(manifestResponse.data);
+        if (jsonMap != null) {
+          await _prefs?.setLastUpdateCheckAt(currentTime);
+          return buildUpdateResult(jsonMap);
+        }
+      }
+    } on DioException {
+      // Fall through to Tier 2 GitHub Releases API.
+    } catch (_) {
+      // Fall through to Tier 2 GitHub Releases API.
+    }
+
+    // Tier 2 (Fallback): Official GitHub Releases REST API.
     try {
       final response = await _dio.get<dynamic>(
         latestReleaseApiUrl,
@@ -321,43 +386,15 @@ class AppUpdateService {
         );
       }
 
-      final payload = response.data;
-      if (payload is! Map) {
+      final jsonMap = _decodeJsonMap(response.data);
+      if (jsonMap == null) {
         return AppUpdateCheckResult.error(
           'Unexpected response from update server.',
           currentVersion: env.appVersion,
         );
       }
-      final jsonMap = payload.map((k, v) => MapEntry(k.toString(), v));
       await _prefs?.setLastUpdateCheckAt(currentTime);
-
-      final update = parseLatestReleaseJson(
-        jsonMap,
-        currentVersion: env.appVersion,
-        supportedAbis: env.supportedAbis,
-        allowLoopbackForTest: _allowLoopbackForTest,
-      );
-      if (update == null) {
-        return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
-      }
-
-      var isSnoozed = false;
-      if (!force) {
-        final snoozedTag = _prefs?.snoozedUpdateTag;
-        final snoozedAt = _prefs?.snoozedUpdateAt;
-        if (snoozedTag == update.tagName &&
-            snoozedAt != null &&
-            currentTime.isAfter(snoozedAt) &&
-            currentTime.difference(snoozedAt) < snoozeDuration) {
-          isSnoozed = true;
-        }
-      }
-
-      return AppUpdateCheckResult.updateAvailable(
-        update: update,
-        currentVersion: env.appVersion,
-        isSnoozed: isSnoozed,
-      );
+      return buildUpdateResult(jsonMap);
     } on DioException {
       return AppUpdateCheckResult.error(
         'Could not reach GitHub. Check your internet connection and try again.',
@@ -369,6 +406,27 @@ class AppUpdateService {
         currentVersion: env.appVersion,
       );
     }
+  }
+
+  /// Decodes either a pre-parsed Map or a raw JSON String (raw.githubusercontent.com
+  /// serves `.json` with `Content-Type: text/plain; charset=utf-8`).
+  static Map<String, dynamic>? _decodeJsonMap(dynamic payload) {
+    if (payload is Map) {
+      return payload.map((k, v) => MapEntry(k.toString(), v));
+    }
+    if (payload is String) {
+      final trimmed = payload.trim();
+      if (trimmed.isEmpty) return null;
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map) {
+          return decoded.map((k, v) => MapEntry(k.toString(), v));
+        }
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
   }
 
   Future<String> downloadAndVerifyUpdate(

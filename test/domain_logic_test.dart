@@ -1400,16 +1400,16 @@ void main() {
       );
     });
 
-    test('checkForUpdate enforces 6h cooldown, 24h snooze, force override, and HTTP 404 upToDate', () async {
+    test('checkForUpdate enforces 30m cooldown, 24h snooze, force override, and HTTP 404 upToDate', () async {
       SharedPreferences.setMockInitialValues(const <String, Object>{});
       final sp = await SharedPreferences.getInstance();
       final prefs = AppPreferences(sp);
       var statusCode = 200;
-      var apiHits = 0;
+      var hits = 0;
 
       final dio = Dio()
         ..httpClientAdapter = _StubDioAdapter((options) async {
-          apiHits++;
+          hits++;
           if (statusCode == 404) {
             return ResponseBody.fromString('{"message":"Not Found"}', 404, headers: {
               Headers.contentTypeHeader: ['application/json'],
@@ -1443,40 +1443,143 @@ void main() {
       final first = await service.checkForUpdate(now: t0);
       expect(first.status, AppUpdateCheckStatus.updateAvailable);
       expect(first.isSnoozed, isFalse);
-      expect(apiHits, 1);
+      expect(hits, 1);
 
-      // Within 6h auto-check interval -> skipped
-      final throttled = await service.checkForUpdate(now: t0.add(const Duration(hours: 2)));
+      // Within 30m auto-check interval -> skipped
+      final throttled = await service.checkForUpdate(now: t0.add(const Duration(minutes: 10)));
       expect(throttled.status, AppUpdateCheckStatus.upToDate);
-      expect(apiHits, 1);
+      expect(hits, 1);
 
-      // Snooze tag and check after 7h -> updateAvailable but isSnoozed = true
+      // Snooze tag and check after 45m -> updateAvailable but isSnoozed = true
       await service.snoozeUpdate('v1.1.0', now: t0);
-      final snoozed = await service.checkForUpdate(now: t0.add(const Duration(hours: 7)));
+      final snoozed = await service.checkForUpdate(now: t0.add(const Duration(minutes: 45)));
       expect(snoozed.status, AppUpdateCheckStatus.updateAvailable);
       expect(snoozed.isSnoozed, isTrue);
-      expect(apiHits, 2);
+      expect(hits, 2);
 
       // force: true ignores both cooldown and snooze
       final forced = await service.checkForUpdate(
         force: true,
-        now: t0.add(const Duration(hours: 7, minutes: 5)),
+        now: t0.add(const Duration(minutes: 50)),
       );
       expect(forced.status, AppUpdateCheckStatus.updateAvailable);
       expect(forced.isSnoozed, isFalse);
-      expect(apiHits, 3);
+      expect(hits, 3);
 
       // After 24h snooze expires -> no longer snoozed
       final unsnoozed = await service.checkForUpdate(now: t0.add(const Duration(hours: 25)));
       expect(unsnoozed.status, AppUpdateCheckStatus.updateAvailable);
       expect(unsnoozed.isSnoozed, isFalse);
-      expect(apiHits, 4);
+      expect(hits, 4);
 
-      // HTTP 404 (no published releases yet) returns upToDate cleanly
+      // HTTP 404 on both CDN manifest & GitHub API returns upToDate cleanly
       statusCode = 404;
       final none = await service.checkForUpdate(force: true, now: t0.add(const Duration(hours: 26)));
       expect(none.status, AppUpdateCheckStatus.upToDate);
-      expect(apiHits, 5);
+      expect(hits, 6);
+    });
+
+    test('checkForUpdate uses CDN text/plain manifest without calling rate-limited GitHub API and adds cache-buster when forced', () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final prefs = AppPreferences(sp);
+      var manifestHits = 0;
+      var apiHits = 0;
+      final seenUrls = <Uri>[];
+
+      final dio = Dio()
+        ..httpClientAdapter = _StubDioAdapter((options) async {
+          seenUrls.add(options.uri);
+          if (options.uri.host == 'raw.githubusercontent.com') {
+            manifestHits++;
+            final body = jsonEncode(<String, dynamic>{
+              'tag_name': 'v1.2.0',
+              'name': 'AUST IUMS v1.2.0',
+              'body': 'CDN manifest update.',
+              'assets': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'name': 'app-arm64-v8a-release.apk',
+                  'browser_download_url':
+                      'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.2.0/app-arm64-v8a-release.apk',
+                  'size': 22000000,
+                },
+              ],
+            });
+            // Mimic raw.githubusercontent.com serving .json as text/plain
+            return ResponseBody.fromString(body, 200, headers: {
+              Headers.contentTypeHeader: ['text/plain; charset=utf-8'],
+            });
+          }
+          apiHits++;
+          return ResponseBody.fromString('{"message":"API rate limit exceeded"}', 403, headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          });
+        });
+
+      final service = AppUpdateService(
+        platform: _FakeUpdatePlatform(updatesDir: '/tmp'),
+        prefs: prefs,
+        dio: dio,
+      );
+
+      final t0 = DateTime(2026, 12, 23, 17, 0);
+      final autoRes = await service.checkForUpdate(now: t0);
+      expect(autoRes.status, AppUpdateCheckStatus.updateAvailable);
+      expect(autoRes.update!.tagName, 'v1.2.0');
+      expect(manifestHits, 1);
+      expect(apiHits, 0);
+      expect(seenUrls.first.queryParameters.containsKey('t'), isFalse);
+
+      final forcedRes = await service.checkForUpdate(force: true, now: t0.add(const Duration(seconds: 10)));
+      expect(forcedRes.status, AppUpdateCheckStatus.updateAvailable);
+      expect(manifestHits, 2);
+      expect(apiHits, 0);
+      expect(seenUrls.last.queryParameters.containsKey('t'), isTrue);
+    });
+
+    test('checkForUpdate falls back to GitHub Releases API when CDN manifest fails', () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final prefs = AppPreferences(sp);
+      var manifestHits = 0;
+      var apiHits = 0;
+
+      final dio = Dio()
+        ..httpClientAdapter = _StubDioAdapter((options) async {
+          if (options.uri.host == 'raw.githubusercontent.com') {
+            manifestHits++;
+            return ResponseBody.fromString('Not Found', 404);
+          }
+          apiHits++;
+          final body = jsonEncode(<String, dynamic>{
+            'tag_name': 'v1.3.0',
+            'name': 'AUST IUMS v1.3.0',
+            'body': 'Fallback API update.',
+            'assets': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'name': 'app-arm64-v8a-release.apk',
+                'browser_download_url':
+                    'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.3.0/app-arm64-v8a-release.apk',
+                'size': 22000000,
+              },
+            ],
+          });
+          return ResponseBody.fromString(body, 200, headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          });
+        });
+
+      final service = AppUpdateService(
+        platform: _FakeUpdatePlatform(updatesDir: '/tmp'),
+        prefs: prefs,
+        dio: dio,
+      );
+
+      final res = await service.checkForUpdate(now: DateTime(2026, 12, 23, 17, 5));
+      expect(res.status, AppUpdateCheckStatus.updateAvailable);
+      expect(res.update!.tagName, 'v1.3.0');
+      expect(manifestHits, 1);
+      expect(apiHits, 1);
     });
   });
 

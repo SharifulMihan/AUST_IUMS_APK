@@ -31,7 +31,13 @@ flutter test
 flutter build apk --release --split-per-abi
 ```
 
-## 3. Publish a GitHub Release
+## 3. Generate CDN Update Manifest & Publish GitHub Release
+
+Generate `releases/latest.json` so the in-app updater discovers the new release via GitHub's Fastly CDN with zero REST API rate limits (commit and push `releases/latest.json` to `main` alongside the updated `releases/` APKs):
+
+```bash
+dart run tool/generate_release_manifest.dart --notes "Short summary of improvements and bug fixes."
+```
 
 Attach the 3 split APKs to a matching semantic version tag (`v1.0.1`):
 
@@ -44,7 +50,7 @@ gh release create v1.0.1 \
   --notes "Short summary of improvements and bug fixes."
 ```
 
-> **SHA-256 verification:** GitHub automatically attaches a `sha256:...` digest to each release asset. If you also want checksums in the release notes, append lines in the format `<sha256>  <filename.apk>`.
+> **SHA-256 verification:** GitHub automatically attaches a `sha256:...` digest to each release asset, and `tool/generate_release_manifest.dart` embeds the exact same SHA-256 digests into `releases/latest.json`.
 
 ## Notes
 
