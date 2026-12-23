@@ -1,0 +1,73 @@
+name: Validate & Publish AUST IUMS Data
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  validate-and-publish:
+    if: "!startsWith(github.event.head_commit.message, 'chore(manifest):')"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate datasets against JSON Schemas (fail fast on invalid data)
+        run: |
+          npm install --no-save ajv-cli
+          npx ajv validate -s schemas/manifest.schema.json -d manifest.json
+          for f in routines/*.json; do
+            echo "Validating $f..."
+            npx ajv validate -s schemas/routine.schema.json -d "$f"
+          done
+          for f in calendar/*.json; do
+            echo "Validating $f..."
+            npx ajv validate -s schemas/calendar.schema.json -d "$f"
+          done
+          for f in holidays/*.json; do
+            echo "Validating $f..."
+            npx ajv validate -s schemas/holidays.schema.json -d "$f"
+          done
+
+      - name: Recompute SHA-256 checksums and auto-bump changed versions
+        id: manifest
+        run: |
+          node tools/update_manifest.mjs
+          npx ajv validate -s schemas/manifest.schema.json -d manifest.json
+          if git diff --quiet manifest.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit updated manifest.json
+        if: steps.manifest.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json
+          git commit -m "chore(manifest): recompute sha256 and bump changed data versions"
+          git push
+
+      - name: Notify Cloudflare Worker to push silent data_updated FCM message
+        if: env.WORKER_URL != '' && env.ADMIN_PUSH_KEY != ''
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          ADMIN_PUSH_KEY: ${{ secrets.ADMIN_PUSH_KEY }}
+        run: |
+          curl --fail-with-body -sS -X POST "${WORKER_URL%/}/admin/data-updated" \
+            -H "Authorization: Bearer ${ADMIN_PUSH_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{"source":"github-actions"}'
