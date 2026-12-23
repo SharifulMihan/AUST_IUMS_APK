@@ -1,0 +1,195 @@
+import 'package:aust_iums/core/notifications/exam_notification_service.dart';
+import 'package:aust_iums/core/notifications/notification_channels.dart';
+import 'package:aust_iums/core/push/push_service.dart';
+import 'package:aust_iums/core/push/topic_names.dart';
+import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeTopicTransport implements PushTopicTransport {
+  final List<String> subscribed = <String>[];
+  final List<String> unsubscribed = <String>[];
+  String? token = 'fcm-test-token';
+
+  @override
+  Future<String?> getToken() async => token;
+
+  @override
+  Future<void> subscribeToTopic(String topic) async {
+    subscribed.add(topic);
+  }
+
+  @override
+  Future<void> unsubscribeFromTopic(String topic) async {
+    unsubscribed.add(topic);
+  }
+}
+
+void main() {
+  group('TopicNames & PushDeepLink', () {
+    test('builds valid section topic names and rejects invalid keys', () {
+      expect(TopicNames.allUsers, 'all_users');
+      expect(
+        TopicNames.forSection('spring2026_cse_3-2_a'),
+        'sec_spring2026_cse_3-2_a',
+      );
+      expect(TopicNames.forSection('bad space!'), isNull);
+      expect(TopicNames.forSection(''), isNull);
+    });
+
+    test('resolves FCM data and local payloads to expected GoRouter routes', () {
+      expect(
+        PushDeepLink.resolveFromData(const <String, dynamic>{'type': 'notice'}),
+        '/notices',
+      );
+      expect(
+        PushDeepLink.resolveFromData(
+          const <String, dynamic>{'type': 'quiz_new', 'quizId': 'q_42'},
+        ),
+        '/home?quiz=q_42',
+      );
+      expect(
+        PushDeepLink.resolveFromData(
+          const <String, dynamic>{'type': 'payment_due'},
+        ),
+        '/payments',
+      );
+      expect(
+        PushDeepLink.resolveFromData(
+          const <String, dynamic>{'type': 'data_updated'},
+        ),
+        isNull,
+      );
+      expect(
+        PushDeepLink.resolveFromLocalPayload('quiz:abc'),
+        '/home?quiz=abc',
+      );
+      expect(
+        PushDeepLink.resolveFromLocalPayload('exam:spring26_midterm'),
+        '/exams',
+      );
+      expect(
+        PushDeepLink.resolveFromLocalPayload('route:/notices'),
+        '/notices',
+      );
+    });
+  });
+
+  group('PushService.evaluateForegroundMessage', () {
+    const allEnabled = NotificationPreferences.defaults();
+
+    test('suppresses quiz_new notification sent by the current user', () {
+      final decision = PushService.evaluateForegroundMessage(
+        data: const <String, dynamic>{
+          'type': 'quiz_new',
+          'quizId': 'q1',
+          'createdByUid': 'uid_alice',
+          'title': 'New quiz added',
+          'body': 'CSE 3201 tomorrow',
+        },
+        prefs: allEnabled,
+        currentUid: 'uid_alice',
+      );
+
+      expect(decision.shouldDisplay, isFalse);
+      expect(decision.channelId, NotificationChannels.quizzesId);
+    });
+
+    test('displays quiz_new for classmates and routes to quizzes channel', () {
+      final decision = PushService.evaluateForegroundMessage(
+        data: const <String, dynamic>{
+          'type': 'quiz_new',
+          'quizId': 'q1',
+          'createdByUid': 'uid_alice',
+          'title': 'New quiz added',
+          'body': 'CSE 3201 tomorrow',
+        },
+        prefs: allEnabled,
+        currentUid: 'uid_bob',
+      );
+
+      expect(decision.shouldDisplay, isTrue);
+      expect(decision.channelId, NotificationChannels.quizzesId);
+      expect(decision.deepLinkRoute, '/home?quiz=q1');
+    });
+
+    test('triggers silent data refresh on data_updated without notification', () {
+      final decision = PushService.evaluateForegroundMessage(
+        data: const <String, dynamic>{'type': 'data_updated'},
+        prefs: allEnabled,
+      );
+
+      expect(decision.shouldDisplay, isFalse);
+      expect(decision.shouldRefreshData, isTrue);
+    });
+
+    test('respects muted category preferences', () {
+      const mutedNotices = NotificationPreferences(
+        noticesEnabled: false,
+        quizzesEnabled: true,
+        paymentsEnabled: true,
+        syncUpdatesEnabled: true,
+      );
+
+      final decision = PushService.evaluateForegroundMessage(
+        data: const <String, dynamic>{
+          'type': 'notice',
+          'title': 'AUST Notice',
+          'body': 'Midterm schedule',
+        },
+        prefs: mutedNotices,
+      );
+      expect(decision.shouldDisplay, isFalse);
+    });
+  });
+
+  group('PushService topic lifecycle', () {
+    test('subscribes all_users even logged out, swaps section topic, and unsubscribes on sign-out',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      final transport = _FakeTopicTransport();
+      final service = PushService(
+        notificationService: ExamNotificationService(),
+        prefs: prefs,
+        transport: transport,
+      );
+
+      // Logged out: subscribes all_users only.
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        sectionKey: null,
+      );
+      expect(transport.subscribed, ['all_users']);
+      expect(prefs.subscribedSectionTopic, isNull);
+
+      // Identity known: subscribes sec_spring2026_cse_3-2_a.
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        sectionKey: 'spring2026_cse_3-2_a',
+      );
+      expect(
+        transport.subscribed,
+        contains('sec_spring2026_cse_3-2_a'),
+      );
+      expect(prefs.subscribedSectionTopic, 'sec_spring2026_cse_3-2_a');
+
+      // Term changes -> unsubscribes old section topic and subscribes new one.
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        sectionKey: 'fall2026_cse_4-1_a',
+      );
+      expect(transport.unsubscribed, ['sec_spring2026_cse_3-2_a']);
+      expect(transport.subscribed, contains('sec_fall2026_cse_4-1_a'));
+      expect(prefs.subscribedSectionTopic, 'sec_fall2026_cse_4-1_a');
+
+      // Sign-out -> unsubscribes current section topic.
+      await service.unsubscribeSectionTopic();
+      expect(
+        transport.unsubscribed,
+        ['sec_spring2026_cse_3-2_a', 'sec_fall2026_cse_4-1_a'],
+      );
+      expect(prefs.subscribedSectionTopic, isNull);
+    });
+  });
+}

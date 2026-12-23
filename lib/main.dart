@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app/app.dart';
 import 'app/providers.dart';
 import 'core/notifications/exam_notification_service.dart';
+import 'core/push/push_service.dart';
 import 'core/storage/app_preferences.dart';
 import 'core/storage/secure_credential_store.dart';
 import 'features/exams/domain/exam_models.dart';
@@ -21,6 +23,7 @@ Future<void> main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   try {
     await FirebaseAppCheck.instance.activate(
       providerAndroid: kDebugMode

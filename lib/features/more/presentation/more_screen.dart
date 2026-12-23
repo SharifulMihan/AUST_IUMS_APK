@@ -324,11 +324,17 @@ class MoreScreen extends ConsumerWidget {
             ),
             const SizedBox(height: AppSpacing.lg),
 
-            const SectionHeader(title: 'Security'),
+            const SectionHeader(title: 'Security & Notifications'),
             const SizedBox(height: AppSpacing.xs),
             const AppCard(
               padding: EdgeInsets.zero,
-              child: _StaySignedInTile(),
+              child: Column(
+                children: [
+                  _StaySignedInTile(),
+                  Divider(),
+                  _NotificationSettingsTile(),
+                ],
+              ),
             ),
           ],
         ),
@@ -627,6 +633,117 @@ class _StaySignedInTileState extends ConsumerState<_StaySignedInTile> {
       ),
       value: enabled,
       onChanged: _busy ? null : _onToggle,
+    );
+  }
+}
+
+class _NotificationSettingsTile extends ConsumerWidget {
+  const _NotificationSettingsTile();
+
+  void _openSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
+      ),
+      builder: (_) => const _NotificationSettingsSheet(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final prefs = ref.watch(notificationPrefsProvider);
+    final enabledCount = [
+      prefs.noticesEnabled,
+      prefs.quizzesEnabled,
+      prefs.paymentsEnabled,
+      prefs.syncUpdatesEnabled,
+    ].where((v) => v).length;
+    final primary = context.colors.primary;
+
+    return ListTile(
+      leading: Icon(Icons.notifications_outlined, color: primary),
+      title: const Text('Notification Preferences'),
+      subtitle: Text('$enabledCount of 4 alert categories enabled'),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () => _openSheet(context),
+    );
+  }
+}
+
+class _NotificationSettingsSheet extends ConsumerWidget {
+  const _NotificationSettingsSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final prefs = ref.watch(notificationPrefsProvider);
+    final notifier = ref.read(notificationPrefsProvider.notifier);
+    final primary = context.colors.primary;
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.xs,
+          AppSpacing.md,
+          AppSpacing.xl,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+              child: Text(
+                'Notification Preferences',
+                style: context.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            SwitchListTile(
+              secondary: Icon(Icons.campaign_outlined, color: primary),
+              title: const Text('AUST Notices'),
+              subtitle: const Text('Official notices from aust.edu/notice'),
+              value: prefs.noticesEnabled,
+              onChanged: (v) =>
+                  notifier.update(prefs.copyWith(noticesEnabled: v)),
+            ),
+            const Divider(),
+            SwitchListTile(
+              secondary: Icon(Icons.quiz_outlined, color: primary),
+              title: const Text('Section Quizzes'),
+              subtitle:
+                  const Text('Quizzes added by classmates in your section'),
+              value: prefs.quizzesEnabled,
+              onChanged: (v) =>
+                  notifier.update(prefs.copyWith(quizzesEnabled: v)),
+            ),
+            const Divider(),
+            SwitchListTile(
+              secondary:
+                  Icon(Icons.account_balance_wallet_outlined, color: primary),
+              title: const Text('Payment Due Alerts'),
+              subtitle: const Text('New fee dues and D-7 / D-3 / D-1 reminders'),
+              value: prefs.paymentsEnabled,
+              onChanged: (v) =>
+                  notifier.update(prefs.copyWith(paymentsEnabled: v)),
+            ),
+            const Divider(),
+            SwitchListTile(
+              secondary: Icon(Icons.sync_rounded, color: primary),
+              title: const Text('Sync & Data Updates'),
+              subtitle:
+                  const Text('Result publication & semester sync reminders'),
+              value: prefs.syncUpdatesEnabled,
+              onChanged: (v) =>
+                  notifier.update(prefs.copyWith(syncUpdatesEnabled: v)),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

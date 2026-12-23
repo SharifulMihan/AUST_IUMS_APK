@@ -12,6 +12,7 @@ import '../core/identity/section_key.dart';
 import '../core/network/feedback_service.dart';
 import '../core/network/iums_api_client.dart';
 import '../core/notifications/exam_notification_service.dart';
+import '../core/push/push_service.dart';
 import '../core/remote_config/data_manifest_service.dart';
 import '../core/security/biometric_auth_service.dart';
 import '../core/storage/app_preferences.dart';
@@ -119,6 +120,40 @@ final remoteDataRevisionProvider = StateProvider<int>((ref) => 0);
 /// telling [AppShell] to show the notification permission explanation dialog
 /// (never shown on cold start).
 final pendingNotificationPromptProvider = StateProvider<bool>((ref) => false);
+
+class NotificationPrefsNotifier extends Notifier<NotificationPreferences> {
+  @override
+  NotificationPreferences build() {
+    return ref.watch(appPreferencesProvider)?.notificationPreferences ??
+        const NotificationPreferences.defaults();
+  }
+
+  Future<void> update(NotificationPreferences next) async {
+    state = next;
+    await ref.read(appPreferencesProvider)?.saveNotificationPreferences(next);
+    final sectionKey = ref.read(sectionKeyProvider);
+    await ref.read(pushServiceProvider).syncTopics(
+          prefs: next,
+          sectionKey: sectionKey,
+        );
+  }
+}
+
+final notificationPrefsProvider =
+    NotifierProvider<NotificationPrefsNotifier, NotificationPreferences>(
+  NotificationPrefsNotifier.new,
+);
+
+final pushServiceProvider = Provider<PushService>((ref) {
+  final service = PushService(
+    notificationService: ref.watch(examNotificationServiceProvider),
+    prefs: ref.watch(appPreferencesProvider),
+  );
+  ref.onDispose(() {
+    unawaited(service.dispose());
+  });
+  return service;
+});
 
 final dataManifestServiceProvider = Provider<DataManifestService>(
   (ref) => DataManifestService(
@@ -367,6 +402,9 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     } catch (_) {}
     try {
       await ref.read(snapshotCacheProvider).clearAll();
+    } catch (_) {}
+    try {
+      await ref.read(pushServiceProvider).unsubscribeSectionTopic();
     } catch (_) {}
     await ref.read(iumsApiClientProvider).clearCookies();
     await ref.read(webViewSessionCleanerProvider)();

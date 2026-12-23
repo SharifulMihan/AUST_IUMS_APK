@@ -1,6 +1,61 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../identity/app_identity.dart';
+
+/// User notification category preferences editable in More → Notifications.
+@immutable
+class NotificationPreferences {
+  const NotificationPreferences({
+    required this.noticesEnabled,
+    required this.quizzesEnabled,
+    required this.paymentsEnabled,
+    required this.syncUpdatesEnabled,
+  });
+
+  const NotificationPreferences.defaults()
+      : noticesEnabled = true,
+        quizzesEnabled = true,
+        paymentsEnabled = true,
+        syncUpdatesEnabled = true;
+
+  final bool noticesEnabled;
+  final bool quizzesEnabled;
+  final bool paymentsEnabled;
+  final bool syncUpdatesEnabled;
+
+  NotificationPreferences copyWith({
+    bool? noticesEnabled,
+    bool? quizzesEnabled,
+    bool? paymentsEnabled,
+    bool? syncUpdatesEnabled,
+  }) {
+    return NotificationPreferences(
+      noticesEnabled: noticesEnabled ?? this.noticesEnabled,
+      quizzesEnabled: quizzesEnabled ?? this.quizzesEnabled,
+      paymentsEnabled: paymentsEnabled ?? this.paymentsEnabled,
+      syncUpdatesEnabled: syncUpdatesEnabled ?? this.syncUpdatesEnabled,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other is NotificationPreferences &&
+            other.noticesEnabled == noticesEnabled &&
+            other.quizzesEnabled == quizzesEnabled &&
+            other.paymentsEnabled == paymentsEnabled &&
+            other.syncUpdatesEnabled == syncUpdatesEnabled);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        noticesEnabled,
+        quizzesEnabled,
+        paymentsEnabled,
+        syncUpdatesEnabled,
+      );
+}
 
 /// Lightweight local-only preferences for session flags, persistent identity,
 /// notification read state, and per-student-account scheduled quiz countdowns.
@@ -24,6 +79,12 @@ class AppPreferences {
   static const String _keyLastManifestFetchMs = 'last_manifest_fetch_ms_v1';
   static const String _keyNotificationPromptShown =
       'notification_prompt_shown_v1';
+  static const String _keyNotifNotices = 'notif_notices_enabled_v1';
+  static const String _keyNotifQuizzes = 'notif_quizzes_enabled_v1';
+  static const String _keyNotifPayments = 'notif_payments_enabled_v1';
+  static const String _keyNotifSync = 'notif_sync_enabled_v1';
+  static const String _keySubscribedSectionTopic =
+      'fcm_subscribed_section_topic_v1';
 
   final SharedPreferences _prefs;
 
@@ -217,5 +278,37 @@ class AppPreferences {
 
   Future<void> setNotificationPromptShown(bool shown) async {
     await _prefs.setBool(_keyNotificationPromptShown, shown);
+  }
+
+  // ── Notification Category Preferences & FCM Topic State ───────────────────
+
+  NotificationPreferences get notificationPreferences => NotificationPreferences(
+        noticesEnabled: _prefs.getBool(_keyNotifNotices) ?? true,
+        quizzesEnabled: _prefs.getBool(_keyNotifQuizzes) ?? true,
+        paymentsEnabled: _prefs.getBool(_keyNotifPayments) ?? true,
+        syncUpdatesEnabled: _prefs.getBool(_keyNotifSync) ?? true,
+      );
+
+  Future<void> saveNotificationPreferences(
+    NotificationPreferences value,
+  ) async {
+    await _prefs.setBool(_keyNotifNotices, value.noticesEnabled);
+    await _prefs.setBool(_keyNotifQuizzes, value.quizzesEnabled);
+    await _prefs.setBool(_keyNotifPayments, value.paymentsEnabled);
+    await _prefs.setBool(_keyNotifSync, value.syncUpdatesEnabled);
+  }
+
+  String? get subscribedSectionTopic {
+    final val = _prefs.getString(_keySubscribedSectionTopic)?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  Future<void> setSubscribedSectionTopic(String? topic) async {
+    final clean = topic?.trim();
+    if (clean == null || clean.isEmpty) {
+      await _prefs.remove(_keySubscribedSectionTopic);
+    } else {
+      await _prefs.setString(_keySubscribedSectionTopic, clean);
+    }
   }
 }
