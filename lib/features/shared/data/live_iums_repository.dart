@@ -343,14 +343,18 @@ class LiveIumsRepository implements IumsRepository {
 
     // Ensure we know the student's promoted year/semester (e.g. 2.1 for Spring 26)
     // and programId + section so we can query the active semester's routine directly.
+    var sawSessionExpired = false;
     StudentProfile? profile = _cachedProfile;
     if (profile == null) {
       try {
         profile = await fetchProfile();
+      } on SessionExpiredFailure {
+        sawSessionExpired = true;
       } catch (_) {}
     }
 
-    if (profile != null &&
+    if (!sawSessionExpired &&
+        profile != null &&
         profile.programId.isNotEmpty &&
         profile.year > 0 &&
         profile.academicSemester > 0 &&
@@ -376,6 +380,8 @@ class LiveIumsRepository implements IumsRepository {
               )) {
             return promotedSlots;
           }
+        } on SessionExpiredFailure {
+          sawSessionExpired = true;
         } catch (_) {
           // Fall back to catalog/student endpoint below.
         }
@@ -386,10 +392,14 @@ class LiveIumsRepository implements IumsRepository {
     // year/semester courses use it, otherwise serve the verified 6-department
     // Spring 2026 routine catalog matched by Department + Semester + Section.
     List<RoutineClass> serverSlots = const <RoutineClass>[];
-    try {
-      final response = await _client.getJson(IumsEndpoints.studentsRoutine);
-      serverSlots = _parseRoutinePayload(response.data);
-    } catch (_) {}
+    if (!sawSessionExpired) {
+      try {
+        final response = await _client.getJson(IumsEndpoints.studentsRoutine);
+        serverSlots = _parseRoutinePayload(response.data);
+      } on SessionExpiredFailure {
+        sawSessionExpired = true;
+      } catch (_) {}
+    }
 
     if (profile != null) {
       if (RoutineCatalog.matchesYearSemesterCourses(
@@ -407,6 +417,12 @@ class LiveIumsRepository implements IumsRepository {
           return catalogSlots;
         }
       } catch (_) {}
+    }
+
+    if (serverSlots.isEmpty && sawSessionExpired) {
+      throw const SessionExpiredFailure(
+        'Please sign in with your AUST IUMS account to sync live data.',
+      );
     }
 
     return serverSlots;

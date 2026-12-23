@@ -452,6 +452,9 @@ final Provider<IumsRepository> iumsRepositoryProvider = Provider<IumsRepository>
       ),
       cache: cache,
       routineCatalog: routineCatalog,
+      readIdentity: () =>
+          ref.read(appSessionProvider).identity ??
+          ref.read(appPreferencesProvider)?.appIdentity,
       hasLiveToken: () => client.hasToken,
       shouldAutoRefresh: ({required scope, required syncedAt}) {
         if (disposed) return false;
@@ -591,6 +594,7 @@ final resultsProvider = FutureProvider<AcademicResults>((ref) {
 });
 
 final routineProvider = FutureProvider<List<RoutineClass>>((ref) {
+  ref.watch(remoteDataRevisionProvider);
   ref.watch(
     cacheRefreshRevisionProvider.select(
       (m) => m[CachedIumsRepository.scopeRoutine] ?? 0,

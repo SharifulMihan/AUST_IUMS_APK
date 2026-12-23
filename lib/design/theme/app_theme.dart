@@ -234,6 +234,44 @@ abstract final class AppTheme {
         thickness: 1,
         space: 1,
       ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          final disabled = states.contains(WidgetState.disabled);
+          if (disabled) {
+            return isDark ? const Color(0xFF4B6358) : const Color(0xFF9FB0A7);
+          }
+          if (selected) {
+            return isDark ? AppPalette.onPrimaryDark : Colors.white;
+          }
+          return isDark ? const Color(0xFFA7BDB1) : const Color(0xFF5A7165);
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          final disabled = states.contains(WidgetState.disabled);
+          if (disabled) {
+            return isDark ? const Color(0xFF172720) : const Color(0xFFE6EEE9);
+          }
+          if (selected) {
+            return colorScheme.primary;
+          }
+          return isDark ? const Color(0xFF1A2D25) : const Color(0xFFE6EFEA);
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          final disabled = states.contains(WidgetState.disabled);
+          if (disabled) {
+            return isDark ? const Color(0xFF283D33) : const Color(0xFFD0DDD6);
+          }
+          if (selected) {
+            return Colors.transparent;
+          }
+          return isDark ? const Color(0xFF4D685B) : const Color(0xFF9BB0A4);
+        }),
+        trackOutlineWidth: WidgetStateProperty.resolveWith((states) {
+          return states.contains(WidgetState.selected) ? 0.0 : 1.5;
+        }),
+      ),
     );
   }
 }

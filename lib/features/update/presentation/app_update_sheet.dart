@@ -315,28 +315,7 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
                   ),
                 ),
               ),
-              const SizedBox(height: AppSpacing.sm),
-              Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: semantic.successContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                  ),
-                  child: Text(
-                    'NEW VERSION',
-                    style: context.textTheme.labelSmall?.copyWith(
-                      color: primary,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.7,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs + 2),
+              const SizedBox(height: AppSpacing.sm + 2),
               Text(
                 switch (_phase) {
                   _UpdateSheetPhase.needsPermission => 'Allow App Updates',
@@ -370,19 +349,14 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
                     '· ${update.asset.formattedSize}',
                     style: context.textTheme.bodySmall,
                   ),
-                  if (update.asset.matchedAbi != null)
-                    Text(
-                      '· ${update.asset.matchedAbi}',
-                      style: context.textTheme.bodySmall,
-                    ),
                 ],
               ),
               const SizedBox(height: AppSpacing.md),
 
               if (_phase == _UpdateSheetPhase.ready) ...[
                 Container(
-                  constraints: const BoxConstraints(maxHeight: 160),
-                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  constraints: const BoxConstraints(maxHeight: 200),
+                  padding: const EdgeInsets.all(AppSpacing.md),
                   decoration: BoxDecoration(
                     color: semantic.subtleSurface,
                     borderRadius: BorderRadius.circular(AppRadius.md),
@@ -392,18 +366,33 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          "What's New",
-                          style: context.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: primary,
+                        for (var i = 0; i < update.highlights.length; i++) ...[
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 7),
+                                child: Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: primary,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  update.highlights[i],
+                                  style: context.textTheme.bodyMedium,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          update.releaseNotes,
-                          style: context.textTheme.bodySmall,
-                        ),
+                          if (i < update.highlights.length - 1)
+                            const SizedBox(height: 8),
+                        ],
                       ],
                     ),
                   ),
@@ -421,7 +410,7 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
                 ),
               ] else if (_phase == _UpdateSheetPhase.needsPermission) ...[
                 Text(
-                  'Android requires a one-time permission allowing AUST IUMS to install its own updates. Your saved login and CGPA PIN stay safe.',
+                  'Allow AUST IUMS to install updates. Your saved login and PIN stay safe.',
                   style: context.textTheme.bodySmall,
                   textAlign: TextAlign.center,
                 ),
@@ -465,7 +454,7 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
-                  'Verifying package integrity before install.',
+                  'Verifying package integrity…',
                   style: context.textTheme.bodySmall,
                   textAlign: TextAlign.center,
                 ),
@@ -476,7 +465,7 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
                 ),
               ] else if (_phase == _UpdateSheetPhase.installerOpened) ...[
                 Text(
-                  'Installer opened — tap Update to finish. Your login session, CGPA PIN, and quiz reminders stay intact.',
+                  'Tap Update to finish. Your login and PIN stay intact.',
                   style: context.textTheme.bodySmall,
                   textAlign: TextAlign.center,
                 ),

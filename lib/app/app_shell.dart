@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/notifications/notification_channels.dart';
+import '../core/remote_config/data_manifest_service.dart';
 import '../core/update/app_update_models.dart';
 import '../design/layout/responsive_layout.dart';
 import '../design/theme/app_semantic_colors.dart';
@@ -29,20 +30,36 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   static const int _tabCount = 4;
   bool _startupUpdateCheckRan = false;
+  bool _updateCheckInFlight = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _startupUpdateCheckRan) return;
       _startupUpdateCheckRan = true;
-      unawaited(_runStartupUpdateCheck());
+      unawaited(_checkForAppUpdate(isColdStart: true));
       unawaited(_runStartupRemoteDataRefresh());
       unawaited(_maybePromptNotificationPermission());
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkForAppUpdate(isColdStart: false));
+    }
   }
 
   Future<void> _maybePromptNotificationPermission() async {
@@ -99,6 +116,11 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
 
     if (result.updatedKeys.isNotEmpty) {
+      if (result.updatedKeys.contains(DataManifestService.keyRoutine)) {
+        ref.read(routineCatalogServiceProvider).clearMemoryCache();
+        await ref.read(snapshotCacheProvider).clearRoutine();
+      }
+      if (!mounted) return;
       ref.read(remoteDataRevisionProvider.notifier).state++;
     }
 
@@ -118,24 +140,42 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
-  Future<void> _runStartupUpdateCheck() async {
+  Future<void> _checkForAppUpdate({required bool isColdStart}) async {
+    if (_updateCheckInFlight) return;
     final service = ref.read(appUpdateServiceProvider);
     if (!service.isSupportedPlatform) return;
 
-    unawaited(service.cleanupOldApks());
-
-    final result = await service.checkForUpdate(force: false);
-    if (!mounted) return;
-    if (result.status == AppUpdateCheckStatus.updateAvailable &&
-        result.update != null) {
-      ref.read(availableAppUpdateProvider.notifier).state = result.update;
-      if (!result.isSnoozed) {
-        await showAppUpdateSheet(
-          context: context,
-          service: service,
-          update: result.update!,
-        );
+    _updateCheckInFlight = true;
+    try {
+      if (isColdStart) {
+        unawaited(service.cleanupOldApks());
+        final cached = await service.getCachedUpdate();
+        if (!mounted) return;
+        if (cached.status == AppUpdateCheckStatus.updateAvailable &&
+            cached.update != null) {
+          ref.read(availableAppUpdateProvider.notifier).state = cached.update;
+        }
       }
+
+      final result = await service.checkForUpdate(
+        bypassCooldown: isColdStart,
+      );
+      if (!mounted) return;
+      if (result.status == AppUpdateCheckStatus.updateAvailable &&
+          result.update != null) {
+        ref.read(availableAppUpdateProvider.notifier).state = result.update;
+        if (!result.isSnoozed) {
+          await showAppUpdateSheet(
+            context: context,
+            service: service,
+            update: result.update!,
+          );
+        }
+      } else if (result.status == AppUpdateCheckStatus.upToDate) {
+        ref.read(availableAppUpdateProvider.notifier).state = null;
+      }
+    } finally {
+      _updateCheckInFlight = false;
     }
   }
 

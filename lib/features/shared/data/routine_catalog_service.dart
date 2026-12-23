@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../../../core/identity/app_identity.dart';
 import '../domain/models/routine_models.dart';
 import '../domain/models/student_profile.dart';
 
@@ -130,22 +131,79 @@ class RoutineCatalog {
   }
 
   static String? detectTheorySection(StudentProfile profile) {
-    final raw =
-        (profile.theorySection.isNotEmpty ? profile.theorySection : profile.section)
-            .trim()
-            .toUpperCase();
-    if (raw.isEmpty || raw == '—' || raw == 'N/A') return null;
-    final match = RegExp(r'^([A-Z])').firstMatch(raw);
+    final raw = profile.theorySection.isNotEmpty
+        ? profile.theorySection
+        : profile.section;
+    return _parseTheorySection(raw);
+  }
+
+  static String? _parseTheorySection(String raw) {
+    final cleaned = raw
+        .trim()
+        .toUpperCase()
+        .replaceFirst(RegExp(r'^(?:SECTION|SEC\.?)\s*[-:]?\s*'), '')
+        .trim();
+    if (cleaned.isEmpty || cleaned == '—' || cleaned == 'N/A') return null;
+    final match = RegExp(r'^([A-Z])').firstMatch(cleaned);
     return match?.group(1);
   }
 
-  static String? detectLabGroup(StudentProfile profile) {
-    final combined = '${profile.section} ${profile.theorySection}'.toUpperCase();
+  static String? detectLabGroup(StudentProfile profile) =>
+      _parseLabGroup('${profile.section} ${profile.theorySection}');
+
+  static String? _parseLabGroup(String combined) {
+    final upper = combined.toUpperCase();
     final matches = RegExp(r'\b([A-Z][12])\b')
-        .allMatches(combined)
+        .allMatches(upper)
         .map((m) => m.group(1)!)
         .toSet();
     if (matches.length == 1) return matches.first;
+    return null;
+  }
+
+  static ({int year, int semester})? _resolveYearSemester({
+    required int year,
+    required int semester,
+    required String rawYearSemester,
+  }) {
+    if (year > 0 && semester > 0) {
+      return (year: year, semester: semester);
+    }
+
+    final text = rawYearSemester.trim().toLowerCase();
+    if (text.isEmpty) return null;
+
+    final explicit = RegExp(
+      r'(\d)\s*(?:st|nd|rd|th)?\s*year\D+(\d)\s*(?:st|nd|rd|th)?\s*sem',
+    ).firstMatch(text);
+    if (explicit != null) {
+      final y = int.tryParse(explicit.group(1)!);
+      final s = int.tryParse(explicit.group(2)!);
+      if (y != null && s != null && y > 0 && s > 0) {
+        return (year: y, semester: s);
+      }
+    }
+
+    final pair = RegExp(r'\b([1-5])\s*[-./]\s*([1-3])\b').firstMatch(text);
+    if (pair != null) {
+      final y = int.tryParse(pair.group(1)!);
+      final s = int.tryParse(pair.group(2)!);
+      if (y != null && s != null && y > 0 && s > 0) {
+        return (year: y, semester: s);
+      }
+    }
+
+    final yearFirst = RegExp(
+      r'year\s*[:#-]?\s*([1-5])\D+sem(?:ester)?\s*[:#-]?\s*([1-3])',
+    ).firstMatch(text);
+    if (yearFirst != null) {
+      final y = int.tryParse(yearFirst.group(1)!);
+      final s = int.tryParse(yearFirst.group(2)!);
+      if (y != null && s != null && y > 0 && s > 0) {
+        return (year: y, semester: s);
+      }
+    }
+
     return null;
   }
 
@@ -154,7 +212,13 @@ class RoutineCatalog {
   List<RoutineClass>? findRoutineForProfile(StudentProfile profile) {
     final deptCode = detectDepartmentCode(profile);
     if (deptCode == null) return null;
-    if (profile.year <= 0 || profile.academicSemester <= 0) return null;
+
+    final yearSem = _resolveYearSemester(
+      year: profile.year,
+      semester: profile.academicSemester,
+      rawYearSemester: profile.yearSemester,
+    );
+    if (yearSem == null) return null;
 
     final section = detectTheorySection(profile);
     if (section == null) return null;
@@ -162,10 +226,41 @@ class RoutineCatalog {
     final dept = findDepartment(deptCode);
     if (dept == null) return null;
 
-    final sem = dept.findSemester(profile.year, profile.academicSemester);
+    final sem = dept.findSemester(yearSem.year, yearSem.semester);
     if (sem == null) return null;
 
     final labGroup = detectLabGroup(profile);
+    final slots = sem.slotsForSection(section, labGroup: labGroup);
+    return slots.isEmpty ? null : slots;
+  }
+
+  /// Looks up the schedule using a persistent [AppIdentity] when the encrypted
+  /// profile snapshot is unavailable or the IUMS session is expired.
+  List<RoutineClass>? findRoutineForIdentity(AppIdentity identity) {
+    final deptCode = _matchDeptText(identity.departmentCode.toUpperCase()) ??
+        _matchDeptText(identity.department.toUpperCase());
+    if (deptCode == null) return null;
+
+    final yearSem = _resolveYearSemester(
+      year: identity.year,
+      semester: identity.academicSemester,
+      rawYearSemester: identity.yearSemester,
+    );
+    if (yearSem == null) return null;
+
+    final rawSection = identity.theorySection.isNotEmpty
+        ? identity.theorySection
+        : identity.section;
+    final section = _parseTheorySection(rawSection);
+    if (section == null) return null;
+
+    final dept = findDepartment(deptCode);
+    if (dept == null) return null;
+
+    final sem = dept.findSemester(yearSem.year, yearSem.semester);
+    if (sem == null) return null;
+
+    final labGroup = _parseLabGroup('${identity.section} ${identity.theorySection}');
     final slots = sem.slotsForSection(section, labGroup: labGroup);
     return slots.isEmpty ? null : slots;
   }

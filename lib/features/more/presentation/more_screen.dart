@@ -18,19 +18,70 @@ class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
 
   void _showAboutDialog(BuildContext context) {
+    final primary = context.colors.primary;
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('About & Privacy — AUST IUMS'),
-        content: const SingleChildScrollView(
-          child: Text(
-            'Student mobile companion for Ahsanullah University of Science & Technology (AUST).\n\n'
-            'Privacy & Security:\n'
-            '• Connects directly to iums.aust.edu and aust.edu over HTTPS.\n'
-            '• Your student ID, name, email, CGPA, payments, and credentials NEVER leave your device (encrypted in Android Keystore).\n'
-            '• Shared section quizzes upload only the subject, topic, date/time, section key, and an anonymous Firebase ID — never your student ID or name.\n\n'
-            'Developed by Terminal_55',
-          ),
+        title: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: primary.withValues(alpha: 0.2),
+                ),
+              ),
+              child: Image.asset(
+                'assets/images/app_logo.png',
+                fit: BoxFit.contain,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'AUST IUMS',
+                    style: context.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    'Student companion for AUST',
+                    style: context.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Connects directly to iums.aust.edu & aust.edu over HTTPS.',
+              style: context.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              'Personal data stays encrypted on your device.',
+              style: context.textTheme.bodyMedium,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            const Divider(),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              'Developed by Terminal_55',
+              style: context.textTheme.bodySmall,
+            ),
+          ],
         ),
         actions: [
           FilledButton(
@@ -299,12 +350,22 @@ class MoreScreen extends ConsumerWidget {
             ),
             const SizedBox(height: AppSpacing.lg),
 
-            const SectionHeader(title: 'Support'),
+            const SectionHeader(title: 'App & Support'),
             const SizedBox(height: AppSpacing.xs),
             AppCard(
               padding: EdgeInsets.zero,
               child: Column(
                 children: [
+                  ListTile(
+                    leading: Icon(
+                      Icons.settings_outlined,
+                      color: primary,
+                    ),
+                    title: const Text('Settings'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/settings'),
+                  ),
+                  const Divider(),
                   ListTile(
                     leading: Icon(
                       Icons.feedback_outlined,
@@ -323,20 +384,6 @@ class MoreScreen extends ConsumerWidget {
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => _showAboutDialog(context),
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-
-            const SectionHeader(title: 'Security & Notifications'),
-            const SizedBox(height: AppSpacing.xs),
-            const AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  _StaySignedInTile(),
-                  Divider(),
-                  _NotificationSettingsTile(),
                 ],
               ),
             ),
@@ -449,331 +496,6 @@ class _CheckForUpdatesTileState extends ConsumerState<_CheckForUpdatesTile> {
               ],
             ),
       onTap: _checking ? null : _checkNow,
-    );
-  }
-}
-
-class _StaySignedInTile extends ConsumerStatefulWidget {
-  const _StaySignedInTile();
-
-  @override
-  ConsumerState<_StaySignedInTile> createState() => _StaySignedInTileState();
-}
-
-class _StaySignedInTileState extends ConsumerState<_StaySignedInTile> {
-  bool _busy = false;
-
-  Future<void> _onToggle(bool nextValue) async {
-    if (_busy) return;
-    final messenger = ScaffoldMessenger.of(context);
-
-    if (!nextValue) {
-      setState(() => _busy = true);
-      await ref.read(autoSyncEnabledProvider.notifier).setEnabled(false);
-      if (mounted) {
-        setState(() => _busy = false);
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Auto-sync disabled and saved credentials removed.'),
-          ),
-        );
-      }
-      return;
-    }
-
-    // Gate enabling saved credentials behind device biometrics when available.
-    setState(() => _busy = true);
-    try {
-      final biometrics = ref.read(biometricAuthServiceProvider);
-      final bioAvailable = await biometrics.hasEnrolledBiometrics();
-      if (bioAvailable) {
-        final verified = await biometrics.authenticate(
-          reason:
-              'Verify your identity to enable Stay signed in (auto-sync)',
-        );
-        if (!verified) {
-          if (mounted) {
-            messenger.showSnackBar(
-              const SnackBar(
-                content: Text('Biometric verification cancelled.'),
-              ),
-            );
-          }
-          return;
-        }
-      }
-
-      if (!mounted) return;
-      final session = ref.read(appSessionProvider);
-      final profile = ref.read(profileProvider).valueOrNull;
-      final defaultId = profile?.id ??
-          session.studentId ??
-          ref.read(appPreferencesProvider)?.lastStudentId ??
-          '';
-
-      final entered = await _showCredentialDialog(defaultStudentId: defaultId);
-      if (entered == null || !mounted) return;
-
-      if (!session.isDemo) {
-        final ok = await ref.read(iumsApiClientProvider).silentLogin(
-              studentId: entered.studentId,
-              password: entered.password,
-              ignorePaused: true,
-            );
-        if (!ok) {
-          if (mounted) {
-            messenger.showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Could not verify credentials with iums.aust.edu. Check your ID/password or sign in via the portal.',
-                ),
-              ),
-            );
-          }
-          return;
-        }
-      }
-
-      await ref.read(secureCredentialStoreProvider).saveCredentials(
-            studentId: entered.studentId,
-            password: entered.password,
-          );
-      await ref.read(autoSyncEnabledProvider.notifier).setEnabled(true);
-
-      if (mounted) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Stay signed in enabled. Credentials stored in Android Keystore.',
-            ),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<({String studentId, String password})?> _showCredentialDialog({
-    required String defaultStudentId,
-  }) {
-    final idController = TextEditingController(
-      text: defaultStudentId == 'N/A' ? '' : defaultStudentId,
-    );
-    final pwController = TextEditingController();
-    var obscure = true;
-
-    return showDialog<({String studentId, String password})>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Stay Signed In (Auto-Sync)'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Your credentials are encrypted in Android Keystore and sent only to https://iums.aust.edu when refreshing CGPA or dues.',
-                style: ctx.textTheme.bodySmall,
-              ),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: idController,
-                decoration: const InputDecoration(
-                  labelText: 'IUMS Student ID',
-                  prefixIcon: Icon(Icons.badge_outlined),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              TextField(
-                controller: pwController,
-                obscureText: obscure,
-                decoration: InputDecoration(
-                  labelText: 'IUMS Password',
-                  prefixIcon: const Icon(Icons.lock_outline_rounded),
-                  suffixIcon: IconButton(
-                    onPressed: () =>
-                        setDialogState(() => obscure = !obscure),
-                    icon: Icon(
-                      obscure
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final id = idController.text.trim();
-                final pw = pwController.text;
-                if (id.isEmpty || pw.isEmpty) return;
-                Navigator.of(ctx).pop((studentId: id, password: pw));
-              },
-              child: const Text('Verify & Enable'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = ref.watch(autoSyncEnabledProvider);
-    final primary = context.colors.primary;
-
-    return SwitchListTile(
-      secondary: Icon(Icons.verified_user_outlined, color: primary),
-      title: const Text('Stay signed in (auto-sync)'),
-      subtitle: const Text(
-        'Encrypted Keystore credentials for silent CGPA & dues sync',
-      ),
-      value: enabled,
-      onChanged: _busy ? null : _onToggle,
-    );
-  }
-}
-
-class _NotificationSettingsTile extends ConsumerWidget {
-  const _NotificationSettingsTile();
-
-  void _openSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
-      ),
-      builder: (_) => const _NotificationSettingsSheet(),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final prefs = ref.watch(notificationPrefsProvider);
-    final enabledCount = [
-      prefs.noticesEnabled,
-      prefs.quizzesEnabled,
-      prefs.paymentsEnabled,
-      prefs.syncUpdatesEnabled,
-    ].where((v) => v).length;
-    final primary = context.colors.primary;
-
-    return ListTile(
-      leading: Icon(Icons.notifications_outlined, color: primary),
-      title: const Text('Notification Preferences'),
-      subtitle: Text('$enabledCount of 4 alert categories enabled'),
-      trailing: const Icon(Icons.chevron_right_rounded),
-      onTap: () => _openSheet(context),
-    );
-  }
-}
-
-class _NotificationSettingsSheet extends ConsumerWidget {
-  const _NotificationSettingsSheet();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final prefs = ref.watch(notificationPrefsProvider);
-    final notifier = ref.read(notificationPrefsProvider.notifier);
-    final primary = context.colors.primary;
-
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md,
-          AppSpacing.xs,
-          AppSpacing.md,
-          AppSpacing.xl,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              child: Text(
-                'Notification Preferences',
-                style: context.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            SwitchListTile(
-              secondary: Icon(Icons.campaign_outlined, color: primary),
-              title: const Text('AUST Notices'),
-              subtitle: const Text('Official notices from aust.edu/notice'),
-              value: prefs.noticesEnabled,
-              onChanged: (v) =>
-                  notifier.update(prefs.copyWith(noticesEnabled: v)),
-            ),
-            const Divider(),
-            SwitchListTile(
-              secondary: Icon(Icons.quiz_outlined, color: primary),
-              title: const Text('Section Quizzes'),
-              subtitle:
-                  const Text('Quizzes added by classmates in your section'),
-              value: prefs.quizzesEnabled,
-              onChanged: (v) =>
-                  notifier.update(prefs.copyWith(quizzesEnabled: v)),
-            ),
-            const Divider(),
-            SwitchListTile(
-              secondary:
-                  Icon(Icons.account_balance_wallet_outlined, color: primary),
-              title: const Text('Payment Due Alerts'),
-              subtitle: const Text('New fee dues and D-7 / D-3 / D-1 reminders'),
-              value: prefs.paymentsEnabled,
-              onChanged: (v) =>
-                  notifier.update(prefs.copyWith(paymentsEnabled: v)),
-            ),
-            const Divider(),
-            SwitchListTile(
-              secondary: Icon(Icons.sync_rounded, color: primary),
-              title: const Text('Sync & Data Updates'),
-              subtitle:
-                  const Text('Result publication & semester sync reminders'),
-              value: prefs.syncUpdatesEnabled,
-              onChanged: (v) =>
-                  notifier.update(prefs.copyWith(syncUpdatesEnabled: v)),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              decoration: BoxDecoration(
-                color: context.semantic.subtleSurface,
-                borderRadius: BorderRadius.circular(AppRadius.md),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.battery_saver_outlined,
-                    size: 18,
-                    color: primary,
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(
-                    child: Text(
-                      'Tip (Xiaomi / Oppo / Vivo): Allow background activity & disable aggressive battery restrictions for AUST IUMS in Android Settings for reliable exam and quiz reminders.',
-                      style: context.textTheme.bodySmall,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

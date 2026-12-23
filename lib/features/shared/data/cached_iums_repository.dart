@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../../core/cache/snapshot_cache.dart';
 import '../../../core/errors/app_failure.dart';
+import '../../../core/identity/app_identity.dart';
 import '../domain/models/attendance_models.dart';
 import '../domain/models/notice_models.dart';
 import '../domain/models/payment_models.dart';
@@ -32,6 +33,7 @@ class CachedIumsRepository implements IumsRepository {
     required this._cache,
     required this._hasLiveToken,
     RoutineCatalogService? routineCatalog,
+    this._readIdentity,
     this._shouldAutoRefresh,
     this._onSynced,
     this._onSessionExpired,
@@ -51,6 +53,7 @@ class CachedIumsRepository implements IumsRepository {
   final SnapshotCache _cache;
   final bool Function() _hasLiveToken;
   final RoutineCatalogService _routineCatalog;
+  final AppIdentity? Function()? _readIdentity;
   final AutoRefreshDecider? _shouldAutoRefresh;
   final void Function(DateTime syncedAt)? _onSynced;
   final void Function()? _onSessionExpired;
@@ -100,6 +103,7 @@ class CachedIumsRepository implements IumsRepository {
     required Future<CachedSnapshot<T>?> Function() readCache,
     required Future<T> Function() fetchRemote,
     required Future<void> Function(T data, DateTime syncedAt) writeCache,
+    bool Function(T data)? shouldCache,
   }) async {
     final force = _consumeForceRefresh(scope);
     final cached = await readCache();
@@ -111,6 +115,7 @@ class CachedIumsRepository implements IumsRepository {
           scope: scope,
           fetchRemote: fetchRemote,
           writeCache: writeCache,
+          shouldCache: shouldCache,
         );
       }
       return cached.data;
@@ -130,7 +135,9 @@ class CachedIumsRepository implements IumsRepository {
     try {
       final fresh = await fetchRemote();
       final now = _clock().toUtc();
-      await writeCache(fresh, now);
+      if (shouldCache == null || shouldCache(fresh)) {
+        await writeCache(fresh, now);
+      }
       _onSynced?.call(now);
       return fresh;
     } on SessionExpiredFailure {
@@ -153,16 +160,19 @@ class CachedIumsRepository implements IumsRepository {
     required String scope,
     required Future<T> Function() fetchRemote,
     required Future<void> Function(T data, DateTime syncedAt) writeCache,
+    bool Function(T data)? shouldCache,
   }) {
     if (!_inFlight.add(scope)) return;
     unawaited(() async {
       try {
         final fresh = await fetchRemote();
         final now = _clock().toUtc();
-        await writeCache(fresh, now);
-        _lastBackgroundRefreshAt[scope] = now;
-        _onSynced?.call(now);
-        _onBackgroundRefreshed?.call(scope);
+        if (shouldCache == null || shouldCache(fresh)) {
+          await writeCache(fresh, now);
+          _lastBackgroundRefreshAt[scope] = now;
+          _onSynced?.call(now);
+          _onBackgroundRefreshed?.call(scope);
+        }
       } on SessionExpiredFailure {
         _onSessionExpired?.call();
       } catch (_) {
@@ -171,6 +181,32 @@ class CachedIumsRepository implements IumsRepository {
         _inFlight.remove(scope);
       }
     }());
+  }
+
+  Future<List<RoutineClass>?> _resolveCatalogRoutine({
+    bool forceReload = false,
+  }) async {
+    try {
+      final catalog = await _routineCatalog.loadCatalog(
+        forceReload: forceReload,
+      );
+      final cachedProfile = await _cache.readProfile();
+      if (cachedProfile != null) {
+        final byProfile = catalog.findRoutineForProfile(cachedProfile.data);
+        if (byProfile != null && byProfile.isNotEmpty) {
+          return byProfile;
+        }
+      }
+
+      final identity = _readIdentity?.call();
+      if (identity != null && identity.isValid) {
+        final byIdentity = catalog.findRoutineForIdentity(identity);
+        if (byIdentity != null && byIdentity.isNotEmpty) {
+          return byIdentity;
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   @override
@@ -202,26 +238,77 @@ class CachedIumsRepository implements IumsRepository {
 
   @override
   Future<List<RoutineClass>> fetchRoutine() async {
-    try {
-      return await _fetchWithCache<List<RoutineClass>>(
-        scope: scopeRoutine,
-        readCache: _cache.readRoutine,
-        fetchRemote: _remote.fetchRoutine,
-        writeCache: (data, syncedAt) =>
-            _cache.writeRoutine(data, syncedAt: syncedAt),
+    final force = _consumeForceRefresh(scopeRoutine);
+    final cached = await _cache.readRoutine();
+    final validCached =
+        (cached != null && cached.data.isNotEmpty) ? cached : null;
+
+    if (validCached != null && !force) {
+      _onSynced?.call(validCached.syncedAt);
+      if (_shouldRefreshInBackground(scopeRoutine, validCached.syncedAt)) {
+        _scheduleBackgroundRefresh<List<RoutineClass>>(
+          scope: scopeRoutine,
+          fetchRemote: _remote.fetchRoutine,
+          writeCache: (data, syncedAt) =>
+              _cache.writeRoutine(data, syncedAt: syncedAt),
+          shouldCache: (slots) => slots.isNotEmpty,
+        );
+      }
+      return validCached.data;
+    }
+
+    if (!_hasLiveToken()) {
+      final catalogSlots = await _resolveCatalogRoutine(forceReload: force);
+      if (catalogSlots != null && catalogSlots.isNotEmpty) {
+        return catalogSlots;
+      }
+      if (validCached != null) {
+        _onSynced?.call(validCached.syncedAt);
+        return validCached.data;
+      }
+      _onSessionExpired?.call();
+      throw const SessionExpiredFailure(
+        'Please sign in with your AUST IUMS account to sync live data.',
       );
+    }
+
+    try {
+      final fresh = await _remote.fetchRoutine();
+      if (fresh.isNotEmpty) {
+        final now = _clock().toUtc();
+        await _cache.writeRoutine(fresh, syncedAt: now);
+        _onSynced?.call(now);
+        return fresh;
+      }
+
+      final catalogSlots = await _resolveCatalogRoutine(forceReload: force);
+      if (catalogSlots != null && catalogSlots.isNotEmpty) {
+        return catalogSlots;
+      }
+      if (validCached != null) {
+        _onSynced?.call(validCached.syncedAt);
+        return validCached.data;
+      }
+      return fresh;
     } on SessionExpiredFailure {
-      // Offline fallback: resolve routine locally from the bundled catalog
-      // using the cached StudentProfile when no routine snapshot exists yet.
-      final cachedProfile = await _cache.readProfile();
-      if (cachedProfile != null) {
-        try {
-          final catalog = await _routineCatalog.loadCatalog();
-          final local = catalog.findRoutineForProfile(cachedProfile.data);
-          if (local != null && local.isNotEmpty) {
-            return local;
-          }
-        } catch (_) {}
+      _onSessionExpired?.call();
+      final catalogSlots = await _resolveCatalogRoutine(forceReload: force);
+      if (catalogSlots != null && catalogSlots.isNotEmpty) {
+        return catalogSlots;
+      }
+      if (validCached != null) {
+        _onSynced?.call(validCached.syncedAt);
+        return validCached.data;
+      }
+      rethrow;
+    } catch (_) {
+      final catalogSlots = await _resolveCatalogRoutine(forceReload: force);
+      if (catalogSlots != null && catalogSlots.isNotEmpty) {
+        return catalogSlots;
+      }
+      if (validCached != null) {
+        _onSynced?.call(validCached.syncedAt);
+        return validCached.data;
       }
       rethrow;
     }

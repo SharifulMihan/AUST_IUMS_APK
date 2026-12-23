@@ -168,12 +168,15 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Unlock CGPA & Results'), findsOneWidget);
-    expect(
-      find.byKey(const Key('cgpa_fingerprint_unlock_button')),
-      findsOneWidget,
-    );
+    final fpFinder = find.byKey(const Key('cgpa_fingerprint_unlock_button'));
+    expect(fpFinder, findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('cgpa_fingerprint_unlock_button')));
+    final zeroCenter = tester.getCenter(find.text('0'));
+    final fpCenter = tester.getCenter(fpFinder);
+    expect(fpCenter.dy, greaterThan(zeroCenter.dy));
+    expect((fpCenter.dx - zeroCenter.dx).abs(), lessThan(2.0));
+
+    await tester.tap(fpFinder);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('3.74'), findsOneWidget);
@@ -905,8 +908,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Update Available'), findsOneWidget);
+    expect(find.text('NEW VERSION'), findsNothing);
     expect(find.text('v1.0.0 → v1.1.0'), findsOneWidget);
-    expect(find.textContaining('arm64-v8a'), findsOneWidget);
+    expect(find.textContaining('21.7 MB'), findsOneWidget);
+    expect(find.textContaining('arm64-v8a'), findsNothing);
     expect(find.text('Fixed CGPA lock persistence.'), findsOneWidget);
 
     await tester.tap(find.text('Update Now'));
@@ -1077,6 +1082,137 @@ void main() {
     expect(find.text('Update Now'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'AppUpdateSheet strips raw markdown and SHA-256 checksums and shows clean bullet highlights',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const richUpdate = AppUpdateInfo(
+      tagName: 'v2.1.0',
+      version: AppVersion(major: 2, minor: 1, patch: 0),
+      currentVersion: AppVersion(major: 2, minor: 0, patch: 0, buildNumber: 5),
+      title: 'AUST IUMS v2.1.0',
+      releaseNotes: '''
+### What's New
+- **Cleaner Settings:** Moved Auto-Sync and Notifications into Settings.
+- **Instant Routine Fallback:** Always shows your class routine even when offline or unsynced.
+
+### SHA-256 Checksums
+```
+a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-release.apk
+```
+''',
+      releasePageUrl: AppUpdateService.defaultReleasePageUrl,
+      asset: ReleaseAsset(
+        name: 'app-arm64-v8a-release.apk',
+        downloadUrl:
+            'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.0/app-arm64-v8a-release.apk',
+        sizeBytes: 22744211,
+        matchedAbi: 'arm64-v8a',
+      ),
+    );
+    final updateService = _FakeAppUpdateService(
+      checkResult: const AppUpdateCheckResult.updateAvailable(
+        update: richUpdate,
+        currentVersion: AppVersion(major: 2, minor: 0, patch: 0, buildNumber: 5),
+      ),
+    );
+    final app = await _buildAppWithUpdateService(updateService);
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('v2.0.0 → v2.1.0'), findsOneWidget);
+    expect(find.text('Instant Routine Fallback'), findsOneWidget);
+    expect(find.textContaining('SHA-256'), findsNothing);
+    expect(find.textContaining('a9df0c3b5860'), findsNothing);
+    expect(find.textContaining('###'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'AppShell checks for updates on foreground resume and displays More red dot and popup',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final updateService = _FakeAppUpdateService(
+      checkResult: const AppUpdateCheckResult.upToDate(
+        currentVersion: AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+      ),
+    );
+    final app = await _buildAppWithUpdateService(updateService);
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(updateService.bypassFlags.first, isTrue);
+    expect(find.byKey(const Key('more_tab_update_dot')), findsNothing);
+
+    updateService.checkResult = AppUpdateCheckResult.updateAvailable(
+      update: _sampleUpdateInfo(),
+      currentVersion: const AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(updateService.checkCalls, 2);
+    expect(find.byKey(const Key('more_tab_update_dot')), findsOneWidget);
+    expect(find.text('Update Available'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'MoreScreen moves Auto-Sync and Notifications into Settings with clean text and styled Switch',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final app = await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+    );
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Security & Notifications'), findsNothing);
+    expect(find.text('Stay signed in (auto-sync)'), findsNothing);
+    expect(find.text('Notification Preferences'), findsNothing);
+
+    final moreScrollable = find
+        .descendant(
+          of: find.byType(MoreScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Settings'),
+      200,
+      scrollable: moreScrollable,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Auto-Sync'), findsOneWidget);
+    expect(find.text('Keep CGPA & dues up to date'), findsOneWidget);
+    expect(find.text('Notifications'), findsOneWidget);
+    expect(find.text('4 of 4 enabled'), findsOneWidget);
+
+    final switchCtx = tester.element(find.byType(Switch));
+    final switchTheme = Theme.of(switchCtx).switchTheme;
+    expect(switchTheme.trackColor?.resolve(<WidgetState>{}), isNotNull);
+    expect(switchTheme.thumbColor?.resolve(<WidgetState>{}), isNotNull);
+    expect(switchTheme.trackOutlineColor?.resolve(<WidgetState>{}), isNotNull);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 AppUpdateInfo _sampleUpdateInfo() {
@@ -1140,6 +1276,8 @@ class _FakeAppUpdateService extends AppUpdateService {
   AppUpdateCheckResult checkResult;
   bool canInstall;
   ApkInstallResult installResult;
+  int checkCalls = 0;
+  final List<bool> bypassFlags = <bool>[];
   int downloadCalls = 0;
   int settingsOpenedCount = 0;
   final List<String> installedPaths = <String>[];
@@ -1151,11 +1289,19 @@ class _FakeAppUpdateService extends AppUpdateService {
   Future<void> cleanupOldApks() async {}
 
   @override
+  Future<AppUpdateCheckResult> getCachedUpdate({DateTime? now}) async =>
+      const AppUpdateCheckResult.upToDate();
+
+  @override
   Future<AppUpdateCheckResult> checkForUpdate({
     bool force = false,
+    bool bypassCooldown = false,
     DateTime? now,
-  }) async =>
-      checkResult;
+  }) async {
+    checkCalls++;
+    bypassFlags.add(bypassCooldown);
+    return checkResult;
+  }
 
   @override
   Future<bool> canRequestPackageInstalls() async => canInstall;

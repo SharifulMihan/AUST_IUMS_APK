@@ -1362,7 +1362,7 @@ void main() {
       );
     });
 
-    test('checkForUpdate enforces 30m cooldown, 24h snooze, force override, and HTTP 404 upToDate', () async {
+    test('checkForUpdate enforces 5m cooldown, caches update during cooldown, supports bypassCooldown & 24h snooze, force override, and HTTP 404 upToDate', () async {
       SharedPreferences.setMockInitialValues(const <String, Object>{});
       final sp = await SharedPreferences.getInstance();
       final prefs = AppPreferences(sp);
@@ -1407,38 +1407,49 @@ void main() {
       expect(first.isSnoozed, isFalse);
       expect(hits, 1);
 
-      // Within 30m auto-check interval -> skipped
-      final throttled = await service.checkForUpdate(now: t0.add(const Duration(minutes: 10)));
-      expect(throttled.status, AppUpdateCheckStatus.upToDate);
+      // Within 5m auto-check interval -> skipped network call, cached update preserved!
+      final throttled = await service.checkForUpdate(now: t0.add(const Duration(minutes: 2)));
+      expect(throttled.status, AppUpdateCheckStatus.updateAvailable);
+      expect(throttled.update!.tagName, 'v1.1.0');
       expect(hits, 1);
 
-      // Snooze tag and check after 45m -> updateAvailable but isSnoozed = true
+      // bypassCooldown hits server immediately while still honoring snooze.
       await service.snoozeUpdate('v1.1.0', now: t0);
-      final snoozed = await service.checkForUpdate(now: t0.add(const Duration(minutes: 45)));
+      final bypassedSnoozed = await service.checkForUpdate(
+        bypassCooldown: true,
+        now: t0.add(const Duration(minutes: 3)),
+      );
+      expect(bypassedSnoozed.status, AppUpdateCheckStatus.updateAvailable);
+      expect(bypassedSnoozed.isSnoozed, isTrue);
+      expect(hits, 2);
+
+      // After 5m cooldown expires -> fetches fresh again and keeps snooze flag.
+      final snoozed = await service.checkForUpdate(now: t0.add(const Duration(minutes: 9)));
       expect(snoozed.status, AppUpdateCheckStatus.updateAvailable);
       expect(snoozed.isSnoozed, isTrue);
-      expect(hits, 2);
+      expect(hits, 3);
 
       // force: true ignores both cooldown and snooze
       final forced = await service.checkForUpdate(
         force: true,
-        now: t0.add(const Duration(minutes: 50)),
+        now: t0.add(const Duration(minutes: 10)),
       );
       expect(forced.status, AppUpdateCheckStatus.updateAvailable);
       expect(forced.isSnoozed, isFalse);
-      expect(hits, 3);
+      expect(hits, 4);
 
       // After 24h snooze expires -> no longer snoozed
       final unsnoozed = await service.checkForUpdate(now: t0.add(const Duration(hours: 25)));
       expect(unsnoozed.status, AppUpdateCheckStatus.updateAvailable);
       expect(unsnoozed.isSnoozed, isFalse);
-      expect(hits, 4);
+      expect(hits, 5);
 
-      // HTTP 404 on both CDN manifest & GitHub API returns upToDate cleanly
+      // HTTP 404 on both CDN manifest & GitHub API clears cache & returns upToDate
       statusCode = 404;
       final none = await service.checkForUpdate(force: true, now: t0.add(const Duration(hours: 26)));
       expect(none.status, AppUpdateCheckStatus.upToDate);
-      expect(hits, 6);
+      expect(prefs.cachedUpdateJson, isNull);
+      expect(hits, 7);
     });
 
     test('checkForUpdate uses CDN text/plain manifest without calling rate-limited GitHub API and adds cache-buster when forced', () async {
@@ -1497,20 +1508,45 @@ void main() {
       expect(manifestHits, 2);
       expect(apiHits, 0);
       expect(seenUrls.last.queryParameters.containsKey('t'), isTrue);
+
+      final bypassedRes = await service.checkForUpdate(bypassCooldown: true, now: t0.add(const Duration(seconds: 20)));
+      expect(bypassedRes.status, AppUpdateCheckStatus.updateAvailable);
+      expect(manifestHits, 3);
+      expect(apiHits, 0);
+      expect(seenUrls.last.queryParameters.containsKey('t'), isTrue);
     });
 
-    test('checkForUpdate falls back to GitHub Releases API when CDN manifest fails', () async {
+    test('checkForUpdate falls back to GitHub Releases API when CDN manifest fails or is stale on force check', () async {
       SharedPreferences.setMockInitialValues(const <String, Object>{});
       final sp = await SharedPreferences.getInstance();
       final prefs = AppPreferences(sp);
       var manifestHits = 0;
       var apiHits = 0;
+      var manifestReturnsStale = false;
 
       final dio = Dio()
         ..httpClientAdapter = _StubDioAdapter((options) async {
           if (options.uri.host == 'raw.githubusercontent.com') {
             manifestHits++;
-            return ResponseBody.fromString('Not Found', 404);
+            if (!manifestReturnsStale) {
+              return ResponseBody.fromString('Not Found', 404);
+            }
+            final stale = jsonEncode(<String, dynamic>{
+              'tag_name': 'v1.0.0',
+              'name': 'AUST IUMS v1.0.0',
+              'body': 'Old release.',
+              'assets': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'name': 'app-arm64-v8a-release.apk',
+                  'browser_download_url':
+                      'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.0/app-arm64-v8a-release.apk',
+                  'size': 22000000,
+                },
+              ],
+            });
+            return ResponseBody.fromString(stale, 200, headers: {
+              Headers.contentTypeHeader: ['text/plain; charset=utf-8'],
+            });
           }
           apiHits++;
           final body = jsonEncode(<String, dynamic>{
@@ -1542,6 +1578,55 @@ void main() {
       expect(res.update!.tagName, 'v1.3.0');
       expect(manifestHits, 1);
       expect(apiHits, 1);
+
+      // Force check falls back to GitHub API when CDN manifest is stale (v1.0.0).
+      manifestReturnsStale = true;
+      final forced = await service.checkForUpdate(
+        force: true,
+        now: DateTime(2026, 12, 23, 17, 6),
+      );
+      expect(forced.status, AppUpdateCheckStatus.updateAvailable);
+      expect(forced.update!.tagName, 'v1.3.0');
+      expect(manifestHits, 2);
+      expect(apiHits, 2);
+
+      // Cached update is immediately hydrated by getCachedUpdate().
+      final cached = await service.getCachedUpdate(now: DateTime(2026, 12, 23, 17, 7));
+      expect(cached.status, AppUpdateCheckStatus.updateAvailable);
+      expect(cached.update!.tagName, 'v1.3.0');
+    });
+
+    test('AppUpdateInfo.extractHighlights formats clean concise bullets and strips checksums', () {
+      const githubBody = '''
+### What's New in AUST IUMS v2.0.0
+
+- **Stay Signed In & Encrypted Offline Cache:** Opens straight to your Home dashboard with your cached Profile, Results, and Payments even offline — no more re-logging in on every restart.
+- **Section-Shared Quizzes:** Share any quiz with your department & section so classmates automatically receive it on Home with duplicate detection, Pin, Hide, Report, and Withdraw controls.
+- **Fast Sync:** Improved background refresh speed.
+
+### SHA-256 Checksums
+
+```
+a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-release.apk
+14891d7d206996cf6d0efd3345690f3a72b7aeb4381d15c3e4ec060f57380137  app-armeabi-v7a-release.apk
+```
+''';
+
+      final highlights = AppUpdateInfo.extractHighlights(githubBody);
+      expect(highlights, const <String>[
+        'Stay Signed In & Encrypted Offline Cache',
+        'Section-Shared Quizzes',
+        'Fast Sync: Improved background refresh speed.',
+      ]);
+
+      expect(
+        AppUpdateInfo.extractHighlights('• Fixed login issue\n* Faster routine load'),
+        const <String>['Fixed login issue', 'Faster routine load'],
+      );
+      expect(
+        AppUpdateInfo.extractHighlights('### Heading only\n\n---\n'),
+        const <String>['Bug fixes and performance improvements.'],
+      );
     });
   });
 

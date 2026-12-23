@@ -241,6 +241,12 @@ class SnapshotCache {
     }
   }
 
+  Future<void> clearRoutine() async {
+    try {
+      await _storage.delete(key: _keyRoutine);
+    } catch (_) {}
+  }
+
   // ── Internal Envelope Helpers ─────────────────────────────────────────────
 
   Future<CachedSnapshot<T>?> _readEnvelope<T>(

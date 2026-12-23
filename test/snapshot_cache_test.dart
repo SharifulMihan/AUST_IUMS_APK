@@ -3,17 +3,59 @@ import 'dart:typed_data';
 
 import 'package:aust_iums/core/cache/snapshot_cache.dart';
 import 'package:aust_iums/core/errors/app_failure.dart';
+import 'package:aust_iums/core/identity/app_identity.dart';
+import 'package:aust_iums/core/network/iums_api_client.dart';
 import 'package:aust_iums/features/shared/data/cached_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/iums_repository.dart';
+import 'package:aust_iums/features/shared/data/live_iums_repository.dart';
+import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
 import 'package:aust_iums/features/shared/domain/models/attendance_models.dart';
 import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
 import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
 import 'package:aust_iums/features/shared/domain/models/result_models.dart';
 import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _StubCatalogService extends RoutineCatalogService {
+  _StubCatalogService(this._catalog);
+
+  final RoutineCatalog _catalog;
+
+  @override
+  Future<RoutineCatalog> loadCatalog({
+    RoutineRemoteDataSource? dataSource,
+    bool forceReload = false,
+  }) async =>
+      _catalog;
+}
+
+class _FixedStatusAdapter implements HttpClientAdapter {
+  _FixedStatusAdapter(this.statusCode);
+
+  final int statusCode;
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    return ResponseBody.fromString(
+      '{"error":"expired_token"}',
+      statusCode,
+      headers: const <String, List<String>>{
+        Headers.contentTypeHeader: <String>['application/json'],
+      },
+    );
+  }
+}
 
 class _FakeRemoteRepository implements IumsRepository {
   _FakeRemoteRepository({
@@ -349,6 +391,119 @@ void main() {
         throwsA(isA<SessionExpiredFailure>()),
       );
       expect(expiredCount, 1);
+    });
+
+    test('fetchRoutine self-heals empty cached list using profile and AppIdentity fallbacks when unsynced',
+        () async {
+      final rawCatalog = File('assets/data/aust_routines.json').readAsStringSync();
+      final catalog = RoutineCatalog.fromJsonString(rawCatalog);
+      final catalogService = _StubCatalogService(catalog);
+
+      const profile = StudentProfile(
+        id: '20230104088',
+        name: 'Test Student',
+        shortName: 'Test',
+        department: 'Computer Science & Engineering',
+        program: 'B.Sc. in Computer Science and Engineering',
+        yearSemester: '3rd Year · 2nd Semester',
+        section: 'Section B (Lab B1)',
+        advisor: 'Advisor',
+        email: 'a@aust.edu',
+        phone: '01700000000',
+        bloodGroup: 'O+',
+        batch: 'Spring, 2026',
+        cgpa: 3.5,
+        cgpaDelta: 0.0,
+        completedCredits: 90,
+        totalCredits: 160,
+        standing: 'Good',
+      );
+      expect(catalog.findRoutineForProfile(profile), isNotEmpty);
+
+      final identity = AppIdentity.fromProfile(profile);
+      expect(catalog.findRoutineForIdentity(identity), isNotEmpty);
+
+      final cache = SnapshotCache(directoryProvider: () async => tempDir);
+      // Simulate a poisoned empty routine cache saved previously.
+      await cache.writeRoutine(const <RoutineClass>[], syncedAt: DateTime.utc(2026, 12, 20));
+      await cache.writeProfile(profile, syncedAt: DateTime.utc(2026, 12, 20));
+
+      final remote = _FakeRemoteRepository(routine: const <RoutineClass>[]);
+      final repoWithProfile = CachedIumsRepository(
+        remote: remote,
+        cache: cache,
+        routineCatalog: catalogService,
+        hasLiveToken: () => false,
+      );
+
+      final fromProfile = await repoWithProfile.fetchRoutine();
+      expect(fromProfile, isNotEmpty);
+      expect(remote.routineCalls, 0);
+
+      // Clear all snapshots and verify fallback via persistent AppIdentity alone.
+      await cache.clearAll();
+      final repoWithIdentity = CachedIumsRepository(
+        remote: remote,
+        cache: cache,
+        routineCatalog: catalogService,
+        readIdentity: () => identity,
+        hasLiveToken: () => false,
+      );
+
+      final fromIdentity = await repoWithIdentity.fetchRoutine();
+      expect(fromIdentity, isNotEmpty);
+    });
+
+    test('fetchRoutine never persists an empty list to cache in foreground or background',
+        () async {
+      final cache = SnapshotCache(directoryProvider: () async => tempDir);
+      final emptyRemote = _FakeRemoteRepository(routine: const <RoutineClass>[]);
+      final repo = CachedIumsRepository(
+        remote: emptyRemote,
+        cache: cache,
+        hasLiveToken: () => true,
+      );
+
+      final result = await repo.fetchRoutine();
+      expect(result, isEmpty);
+      expect(await cache.readRoutine(), isNull);
+
+      // Seed valid routine then simulate background returning empty list.
+      const sample = RoutineClass(
+        dayIndex: 1,
+        startMinutes: 510,
+        endMinutes: 560,
+        courseCode: 'CSE 3201',
+        courseTitle: 'Software Engineering',
+        room: 'Room 7A01',
+        instructor: 'TBA',
+        classType: 'Theory',
+        colorIndex: 0,
+      );
+      await cache.writeRoutine(const <RoutineClass>[sample], syncedAt: DateTime.utc(2026, 12, 20));
+      final bgResult = await repo.fetchRoutine();
+      expect(bgResult.length, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect((await cache.readRoutine())?.data.length, 1);
+    });
+
+    test('LiveIumsRepository.fetchRoutine rethrows SessionExpiredFailure on 401 instead of returning empty list',
+        () async {
+      final dio = Dio(BaseOptions(
+        baseUrl: 'https://iums.aust.edu/ums-webservice-academic/',
+        validateStatus: (status) => status != null && status < 500,
+      ))
+        ..httpClientAdapter = _FixedStatusAdapter(401);
+      final client = IumsApiClient(
+        initialAccessToken: 'Bearer expired',
+        dioOverride: dio,
+      );
+      final liveRepo = LiveIumsRepository(client);
+
+      await expectLater(
+        liveRepo.fetchRoutine(),
+        throwsA(isA<SessionExpiredFailure>()),
+      );
     });
   });
 }

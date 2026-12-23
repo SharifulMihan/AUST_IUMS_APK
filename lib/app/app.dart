@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/background/background_tasks.dart';
+import '../core/remote_config/data_manifest_service.dart';
 import '../design/theme/app_theme.dart';
 import 'providers.dart';
 import 'router.dart';
@@ -55,6 +56,11 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
           ref.read(syncWindowsProvider.notifier).state = manifest.syncWindows;
         }
         if (result.updatedKeys.isNotEmpty) {
+          if (result.updatedKeys.contains(DataManifestService.keyRoutine)) {
+            ref.read(routineCatalogServiceProvider).clearMemoryCache();
+            await ref.read(snapshotCacheProvider).clearRoutine();
+          }
+          if (!mounted) return;
           ref.read(remoteDataRevisionProvider.notifier).state++;
         }
       },

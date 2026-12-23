@@ -79,6 +79,7 @@ class AppPreferences {
   static const String _keyLastUpdateCheckMs = 'last_update_check_ms_v1';
   static const String _keySnoozedUpdateTag = 'snoozed_update_tag_v1';
   static const String _keySnoozedUpdateAtMs = 'snoozed_update_at_ms_v1';
+  static const String _keyCachedUpdateJson = 'cached_update_manifest_json_v1';
   static const String _keyLastManifestFetchMs = 'last_manifest_fetch_ms_v1';
   static const String _keyNotificationPromptShown =
       'notification_prompt_shown_v1';
@@ -308,6 +309,20 @@ class AppPreferences {
   Future<void> clearSnoozedUpdate() async {
     await _prefs.remove(_keySnoozedUpdateTag);
     await _prefs.remove(_keySnoozedUpdateAtMs);
+  }
+
+  String? get cachedUpdateJson {
+    final raw = _prefs.getString(_keyCachedUpdateJson)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    return raw;
+  }
+
+  Future<void> setCachedUpdateJson(String json) async {
+    await _prefs.setString(_keyCachedUpdateJson, json);
+  }
+
+  Future<void> clearCachedUpdateJson() async {
+    await _prefs.remove(_keyCachedUpdateJson);
   }
 
   // ── Remote Data Manifest Throttle ─────────────────────────────────────────

@@ -13,8 +13,8 @@ import '../../../design/tokens/app_tokens.dart';
 ///   is saved — and only on phones with actual fingerprint hardware and
 ///   enrolled biometrics — does the app offer to enable fingerprint unlock.
 /// - Returning users always see the 4-digit PIN entry sheet on every app open,
-///   with a fingerprint icon button right beside the PIN boxes if fingerprint
-///   unlock is supported and enabled on the device.
+///   with a circular fingerprint unlock button centered below the 0 key if
+///   fingerprint unlock is supported and enabled on the device.
 BuildContext? _activeCgpaPinHostContext;
 int _activeCgpaPinToken = 0;
 
@@ -444,7 +444,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     }
 
     final isSetupMode = _stage == _CgpaSheetStage.setupPin;
-    final showFingerprintBesidePin =
+    final showFingerprintUnlock =
         !isSetupMode && widget.hasBiometrics && widget.biometricEnabled;
 
     final String title;
@@ -460,7 +460,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
       }
     } else {
       title = 'Unlock CGPA & Results';
-      subtitle = showFingerprintBesidePin
+      subtitle = showFingerprintUnlock
           ? 'Enter your 4-digit PIN or tap fingerprint to unlock.'
           : 'Enter your 4-digit PIN to view your academic scores.';
     }
@@ -470,16 +470,16 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.lg,
-          AppSpacing.xs,
+          AppSpacing.xxs,
           AppSpacing.lg,
-          AppSpacing.lg,
+          AppSpacing.md,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 54,
-              height: 54,
+              width: 48,
+              height: 48,
               decoration: BoxDecoration(
                 color: semantic.successContainer,
                 shape: BoxShape.circle,
@@ -489,10 +489,10 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
                     ? Icons.shield_outlined
                     : Icons.lock_outline_rounded,
                 color: primary,
-                size: 26,
+                size: 24,
               ),
             ),
-            const SizedBox(height: AppSpacing.sm + 2),
+            const SizedBox(height: AppSpacing.xs),
             Text(
               title,
               style: context.textTheme.titleLarge?.copyWith(
@@ -500,93 +500,80 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
               ),
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 2),
             Text(
               subtitle,
               style: context.textTheme.bodySmall,
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: AppSpacing.sm),
 
-            // 4 sculpted PIN boxes with optional fingerprint unlock icon beside them
+            // 4 sculpted PIN boxes centered cleanly above the dial pad
             FittedBox(
               fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedBuilder(
-                    animation: _shakeController,
-                    builder: (_, child) {
-                      final offset =
-                          math.sin(_shakeController.value * math.pi * 4) *
-                              (1.0 - _shakeController.value) *
-                              10.0;
-                      return Transform.translate(
-                        offset: Offset(offset, 0),
-                        child: child,
-                      );
-                    },
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: List<Widget>.generate(4, (i) {
-                        final filled = i < _entered.length;
-                        final isError = _errorText != null;
-                        return AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          margin: EdgeInsets.only(right: i < 3 ? 8 : 0),
-                          width: 44,
-                          height: 52,
-                          decoration: BoxDecoration(
-                            color: isError
-                                ? semantic.dangerContainer
-                                    .withValues(alpha: 0.45)
-                                : (filled
-                                    ? semantic.successContainer
-                                        .withValues(alpha: 0.55)
-                                    : semantic.subtleSurface),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isError
-                                  ? semantic.danger
-                                  : (filled ? primary : semantic.cardBorder),
-                              width: filled || isError ? 1.8 : 1.1,
+              child: AnimatedBuilder(
+                animation: _shakeController,
+                builder: (_, child) {
+                  final offset =
+                      math.sin(_shakeController.value * math.pi * 4) *
+                          (1.0 - _shakeController.value) *
+                          10.0;
+                  return Transform.translate(
+                    offset: Offset(offset, 0),
+                    child: child,
+                  );
+                },
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: List<Widget>.generate(4, (i) {
+                    final filled = i < _entered.length;
+                    final isError = _errorText != null;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      margin: EdgeInsets.only(right: i < 3 ? 8 : 0),
+                      width: 44,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: isError
+                            ? semantic.dangerContainer
+                                .withValues(alpha: 0.45)
+                            : (filled
+                                ? semantic.successContainer
+                                    .withValues(alpha: 0.55)
+                                : semantic.subtleSurface),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isError
+                              ? semantic.danger
+                              : (filled ? primary : semantic.cardBorder),
+                          width: filled || isError ? 1.8 : 1.1,
+                        ),
+                      ),
+                      child: Center(
+                        child: AnimatedScale(
+                          scale: filled ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 140),
+                          child: Container(
+                            width: 13,
+                            height: 13,
+                            decoration: BoxDecoration(
+                              color: primary,
+                              shape: BoxShape.circle,
                             ),
                           ),
-                          child: Center(
-                            child: AnimatedScale(
-                              scale: filled ? 1.0 : 0.0,
-                              duration: const Duration(milliseconds: 140),
-                              child: Container(
-                                width: 13,
-                                height: 13,
-                                decoration: BoxDecoration(
-                                  color: primary,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
-                  if (showFingerprintBesidePin) ...[
-                    const SizedBox(width: 12),
-                    _FingerprintUnlockButton(
-                      busy: _biometricBusy,
-                      onTap: _busy ? null : _authenticateWithBiometric,
-                    ),
-                  ],
-                ],
+                        ),
+                      ),
+                    );
+                  }),
+                ),
               ),
             ),
 
             ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 30),
+              constraints: const BoxConstraints(minHeight: 20),
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Center(
                   child: _errorText != null
                       ? Text(
@@ -607,11 +594,11 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
               child: Column(
                 children: [
                   _KeypadRow(keys: const ['1', '2', '3'], onDigit: _onDigitTap),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   _KeypadRow(keys: const ['4', '5', '6'], onDigit: _onDigitTap),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   _KeypadRow(keys: const ['7', '8', '9'], onDigit: _onDigitTap),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   Row(
                     children: [
                       Expanded(
@@ -640,9 +627,22 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
                 ],
               ),
             ),
+            if (showFingerprintUnlock) ...[
+              const SizedBox(height: 10),
+              Center(
+                child: _FingerprintUnlockButton(
+                  busy: _biometricBusy,
+                  onTap: _busy ? null : _authenticateWithBiometric,
+                ),
+              ),
+            ],
             if (!isSetupMode && widget.onForgotPinReset != null) ...[
-              const SizedBox(height: AppSpacing.xs),
+              const SizedBox(height: AppSpacing.xxs),
               TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 onPressed: _busy ? null : _confirmForgotPinReset,
                 child: const Text('Forgot PIN?'),
               ),
@@ -676,10 +676,9 @@ class _FingerprintUnlockButton extends StatelessWidget {
         child: Material(
           key: const Key('cgpa_fingerprint_unlock_button'),
           color: semantic.successContainer,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+          shape: CircleBorder(
             side: BorderSide(
-              color: primary.withValues(alpha: 0.45),
+              color: primary.withValues(alpha: 0.35),
               width: 1.4,
             ),
           ),
@@ -759,7 +758,7 @@ class _KeypadDigitButton extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          height: 52,
+          height: 46,
           child: Center(
             child: Text(
               digit,
@@ -796,7 +795,7 @@ class _KeypadActionButton extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          height: 52,
+          height: 46,
           child: Center(
             child: icon != null
                 ? Icon(icon, size: 22, color: context.colors.primary)

@@ -15,6 +15,7 @@ import '../features/profile/presentation/profile_screen.dart';
 import '../features/results/presentation/results_screen.dart';
 import '../features/routine/presentation/all_routines_screen.dart';
 import '../features/routine/presentation/routine_screen.dart';
+import '../features/settings/presentation/settings_screen.dart';
 import '../features/splash/presentation/splash_screen.dart';
 import 'app_shell.dart';
 import 'providers.dart';
@@ -132,6 +133,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/holidays',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const HolidaysScreen(),
+      ),
+      GoRoute(
+        path: '/settings',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const SettingsScreen(),
       ),
       StatefulShellRoute(
         builder: (context, state, navigationShell) {

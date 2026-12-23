@@ -128,6 +128,96 @@ class AppUpdateInfo {
   final DateTime? publishedAt;
   final String releasePageUrl;
   final ReleaseAsset asset;
+
+  List<String> get highlights => extractHighlights(releaseNotes);
+
+  /// Extracts concise user-facing bullet points from raw GitHub release notes,
+  /// stripping headings, checksum blocks, and verbose inline markdown.
+  static List<String> extractHighlights(
+    String rawNotes, {
+    int maxItems = 5,
+  }) {
+    const fallback = <String>['Bug fixes and performance improvements.'];
+    if (rawNotes.trim().isEmpty || maxItems <= 0) return fallback;
+
+    var cleaned = rawNotes.replaceAll('\r\n', '\n');
+
+    final checksumHeading = RegExp(
+      r'^#{1,6}\s*(?:sha[- ]?256|checksums?)\b.*$',
+      caseSensitive: false,
+      multiLine: true,
+    ).firstMatch(cleaned);
+    if (checksumHeading != null) {
+      cleaned = cleaned.substring(0, checksumHeading.start);
+    }
+
+    cleaned = cleaned.replaceAll(RegExp(r'```[\s\S]*?```'), '');
+
+    final headingRe = RegExp(r'^#{1,6}\s+');
+    final ruleRe = RegExp(r'^[-*_]{3,}$');
+    final hexHashRe = RegExp(r'^[0-9a-fA-F]{64}\b');
+    final listMarkerRe = RegExp(r'^(?:[-*•+]\s+|\d+[.)]\s+)');
+    final featureLeadRe = RegExp(r'^\*\*([^*]+?):?\*\*\s*[:—–-]?\s*(.*)$');
+    final linkRe = RegExp(r'\[([^\]]+)\]\([^)]+\)');
+    final whitespaceRe = RegExp(r'\s+');
+
+    String stripInlineMarkdown(String text) {
+      return text
+          .replaceAllMapped(linkRe, (m) => m.group(1)!)
+          .replaceAll('**', '')
+          .replaceAll('`', '')
+          .replaceAll('*', '')
+          .replaceAll(whitespaceRe, ' ')
+          .trim();
+    }
+
+    String truncateLine(String text, {int limit = 85}) {
+      if (text.length <= limit) return text;
+      final cut = text.lastIndexOf(' ', limit - 1);
+      final end = cut > limit ~/ 2 ? cut : limit - 1;
+      return '${text.substring(0, end).trimRight()}…';
+    }
+
+    final result = <String>[];
+    final seen = <String>{};
+
+    for (final rawLine in cleaned.split('\n')) {
+      final trimmed = rawLine.trim();
+      if (trimmed.isEmpty) continue;
+      if (headingRe.hasMatch(trimmed)) continue;
+      if (ruleRe.hasMatch(trimmed)) continue;
+      if (hexHashRe.hasMatch(trimmed)) continue;
+
+      final withoutBullet = trimmed.replaceFirst(listMarkerRe, '').trim();
+      if (withoutBullet.isEmpty) continue;
+
+      String candidate;
+      final leadMatch = featureLeadRe.firstMatch(withoutBullet);
+      if (leadMatch != null) {
+        final fullClean = stripInlineMarkdown(withoutBullet);
+        if (fullClean.length > 65) {
+          candidate = stripInlineMarkdown(leadMatch.group(1)!)
+              .replaceFirst(RegExp(r':+$'), '')
+              .trim();
+        } else {
+          candidate = fullClean;
+        }
+      } else {
+        candidate = stripInlineMarkdown(withoutBullet);
+      }
+
+      if (candidate.isEmpty) continue;
+      candidate = truncateLine(candidate);
+
+      final dedupKey = candidate.toLowerCase();
+      if (seen.add(dedupKey)) {
+        result.add(candidate);
+        if (result.length >= maxItems) break;
+      }
+    }
+
+    return result.isEmpty ? fallback : result;
+  }
 }
 
 /// Runtime details returned by the native Android updater channel.

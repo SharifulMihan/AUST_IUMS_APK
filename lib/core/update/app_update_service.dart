@@ -43,7 +43,7 @@ class AppUpdateService {
   static const String defaultReleasePageUrl =
       'https://github.com/$repoOwner/$repoName/releases/latest';
 
-  static const Duration autoCheckInterval = Duration(minutes: 30);
+  static const Duration autoCheckInterval = Duration(minutes: 5);
   static const Duration snoozeDuration = Duration(hours: 24);
   static const int defaultMinApkBytes = 512 * 1024;
   static const int maxApkBytes = 250 * 1024 * 1024;
@@ -266,8 +266,68 @@ class AppUpdateService {
     );
   }
 
+  bool _isTagSnoozed(String tagName, DateTime currentTime) {
+    final snoozedTag = _prefs?.snoozedUpdateTag;
+    final snoozedAt = _prefs?.snoozedUpdateAt;
+    return snoozedTag == tagName &&
+        snoozedAt != null &&
+        currentTime.isAfter(snoozedAt) &&
+        currentTime.difference(snoozedAt) < snoozeDuration;
+  }
+
+  Future<AppUpdateCheckResult> _readCachedUpdate(
+    AppUpdateEnvironment env,
+    DateTime currentTime, {
+    bool ignoreSnooze = false,
+  }) async {
+    final cachedRaw = _prefs?.cachedUpdateJson;
+    if (cachedRaw == null) {
+      return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
+    }
+
+    final jsonMap = _decodeJsonMap(cachedRaw);
+    final update = jsonMap != null
+        ? parseLatestReleaseJson(
+            jsonMap,
+            currentVersion: env.appVersion,
+            supportedAbis: env.supportedAbis,
+            allowLoopbackForTest: _allowLoopbackForTest,
+          )
+        : null;
+    if (update == null) {
+      await _prefs?.clearCachedUpdateJson();
+      return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
+    }
+
+    return AppUpdateCheckResult.updateAvailable(
+      update: update,
+      currentVersion: env.appVersion,
+      isSnoozed: !ignoreSnooze && _isTagSnoozed(update.tagName, currentTime),
+    );
+  }
+
+  /// Reads the last cached release manifest and validates it against the
+  /// currently installed version so the update dot/banner shows immediately.
+  Future<AppUpdateCheckResult> getCachedUpdate({DateTime? now}) async {
+    if (!_platform.isSupported) {
+      return const AppUpdateCheckResult.unsupportedPlatform();
+    }
+
+    AppUpdateEnvironment env;
+    try {
+      env = await _platform.getEnvironment();
+    } catch (_) {
+      return const AppUpdateCheckResult.error(
+        'Could not read installed app version.',
+      );
+    }
+
+    return _readCachedUpdate(env, now ?? DateTime.now());
+  }
+
   Future<AppUpdateCheckResult> checkForUpdate({
     bool force = false,
+    bool bypassCooldown = false,
     DateTime? now,
   }) async {
     if (!_platform.isSupported) {
@@ -284,18 +344,18 @@ class AppUpdateService {
     }
 
     final currentTime = now ?? DateTime.now();
-    if (!force) {
+    if (!force && !bypassCooldown) {
       final lastCheck = _prefs?.lastUpdateCheckAt;
       if (lastCheck != null &&
           currentTime.difference(lastCheck) < autoCheckInterval &&
           currentTime.isAfter(lastCheck)) {
-        return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
+        return _readCachedUpdate(env, currentTime);
       }
     }
 
-    AppUpdateCheckResult buildUpdateResult(
+    Future<AppUpdateCheckResult> persistAndBuildResult(
       Map<String, dynamic> jsonMap,
-    ) {
+    ) async {
       final update = parseLatestReleaseJson(
         jsonMap,
         currentVersion: env.appVersion,
@@ -303,20 +363,12 @@ class AppUpdateService {
         allowLoopbackForTest: _allowLoopbackForTest,
       );
       if (update == null) {
+        await _prefs?.clearCachedUpdateJson();
         return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
       }
 
-      var isSnoozed = false;
-      if (!force) {
-        final snoozedTag = _prefs?.snoozedUpdateTag;
-        final snoozedAt = _prefs?.snoozedUpdateAt;
-        if (snoozedTag == update.tagName &&
-            snoozedAt != null &&
-            currentTime.isAfter(snoozedAt) &&
-            currentTime.difference(snoozedAt) < snoozeDuration) {
-          isSnoozed = true;
-        }
-      }
+      await _prefs?.setCachedUpdateJson(jsonEncode(jsonMap));
+      final isSnoozed = !force && _isTagSnoozed(update.tagName, currentTime);
 
       return AppUpdateCheckResult.updateAvailable(
         update: update,
@@ -325,9 +377,12 @@ class AppUpdateService {
       );
     }
 
+    final bustCache = force || bypassCooldown;
+    var manifestSaidUpToDate = false;
+
     // Tier 1 (Primary): Fastly CDN-backed static manifest (no API rate limits).
     try {
-      final manifestUrl = force
+      final manifestUrl = bustCache
           ? '$latestReleaseManifestUrl?t=${currentTime.millisecondsSinceEpoch ~/ 1000}'
           : latestReleaseManifestUrl;
       final manifestResponse = await _dio.get<dynamic>(
@@ -336,7 +391,7 @@ class AppUpdateService {
           headers: <String, String>{
             'Accept': 'application/json, text/plain, */*',
             'User-Agent': 'AUST-IUMS-Android/${env.versionName}',
-            if (force) 'Cache-Control': 'no-cache',
+            if (bustCache) 'Cache-Control': 'no-cache',
           },
           validateStatus: (status) => status != null && status < 500,
         ),
@@ -344,8 +399,20 @@ class AppUpdateService {
       if ((manifestResponse.statusCode ?? 0) == 200) {
         final jsonMap = _decodeJsonMap(manifestResponse.data);
         if (jsonMap != null) {
-          await _prefs?.setLastUpdateCheckAt(currentTime);
-          return buildUpdateResult(jsonMap);
+          final update = parseLatestReleaseJson(
+            jsonMap,
+            currentVersion: env.appVersion,
+            supportedAbis: env.supportedAbis,
+            allowLoopbackForTest: _allowLoopbackForTest,
+          );
+          if (update != null || !force) {
+            await _prefs?.setLastUpdateCheckAt(currentTime);
+            return await persistAndBuildResult(jsonMap);
+          }
+          // When force-checking and CDN manifest reports up-to-date, fall
+          // through once to the GitHub Releases API in case a new release was
+          // published before releases/latest.json updated.
+          manifestSaidUpToDate = true;
         }
       }
     } on DioException {
@@ -370,16 +437,27 @@ class AppUpdateService {
 
       final status = response.statusCode ?? 0;
       if (status == 404) {
+        await _prefs?.clearCachedUpdateJson();
         await _prefs?.setLastUpdateCheckAt(currentTime);
         return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
       }
       if (status == 403 || status == 429) {
+        if (manifestSaidUpToDate) {
+          await _prefs?.clearCachedUpdateJson();
+          await _prefs?.setLastUpdateCheckAt(currentTime);
+          return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
+        }
         return AppUpdateCheckResult.error(
           'Update server is busy right now. Please try again later.',
           currentVersion: env.appVersion,
         );
       }
       if (status != 200) {
+        if (manifestSaidUpToDate) {
+          await _prefs?.clearCachedUpdateJson();
+          await _prefs?.setLastUpdateCheckAt(currentTime);
+          return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
+        }
         return AppUpdateCheckResult.error(
           'Could not check for updates (HTTP $status).',
           currentVersion: env.appVersion,
@@ -388,19 +466,34 @@ class AppUpdateService {
 
       final jsonMap = _decodeJsonMap(response.data);
       if (jsonMap == null) {
+        if (manifestSaidUpToDate) {
+          await _prefs?.clearCachedUpdateJson();
+          await _prefs?.setLastUpdateCheckAt(currentTime);
+          return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
+        }
         return AppUpdateCheckResult.error(
           'Unexpected response from update server.',
           currentVersion: env.appVersion,
         );
       }
       await _prefs?.setLastUpdateCheckAt(currentTime);
-      return buildUpdateResult(jsonMap);
+      return await persistAndBuildResult(jsonMap);
     } on DioException {
+      if (manifestSaidUpToDate) {
+        await _prefs?.clearCachedUpdateJson();
+        await _prefs?.setLastUpdateCheckAt(currentTime);
+        return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
+      }
       return AppUpdateCheckResult.error(
         'Could not reach GitHub. Check your internet connection and try again.',
         currentVersion: env.appVersion,
       );
     } catch (_) {
+      if (manifestSaidUpToDate) {
+        await _prefs?.clearCachedUpdateJson();
+        await _prefs?.setLastUpdateCheckAt(currentTime);
+        return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
+      }
       return AppUpdateCheckResult.error(
         'Could not check for updates. Please try again.',
         currentVersion: env.appVersion,

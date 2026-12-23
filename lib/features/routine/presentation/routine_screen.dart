@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/remote_config/data_manifest_service.dart';
 import '../../shared/data/cached_iums_repository.dart';
 import '../../../design/components/app_card.dart';
 import '../../../design/components/class_timeline_tile.dart';
@@ -165,6 +166,15 @@ class _RoutineScreenState extends ConsumerState<RoutineScreen> {
                 Expanded(
                   child: RefreshIndicator(
                     onRefresh: () async {
+                      final refresh = await ref
+                          .read(dataManifestServiceProvider)
+                          .refresh(force: true);
+                      ref.read(routineCatalogServiceProvider).clearMemoryCache();
+                      if (refresh.updatedKeys
+                              .contains(DataManifestService.keyRoutine) ||
+                          !ref.read(iumsApiClientProvider).hasToken) {
+                        await ref.read(snapshotCacheProvider).clearRoutine();
+                      }
                       requestForceRefreshScopes(
                         ref,
                         const <String>[
