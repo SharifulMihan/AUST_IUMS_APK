@@ -60,8 +60,11 @@ Future<void> main() async {
 
   // Restore saved quiz & major exam reminders after first frame without
   // wiping existing quiz alarms or blocking app startup.
-  if (savedToken != null && savedToken.trim().isNotEmpty) {
-    final savedStudentId = prefs?.lastStudentId;
+  final savedIdentity = prefs?.appIdentity;
+  final hasAppSession = (savedToken != null && savedToken.trim().isNotEmpty) ||
+      (savedIdentity != null && savedIdentity.isValid);
+  if (hasAppSession) {
+    final savedStudentId = savedIdentity?.studentId ?? prefs?.lastStudentId;
     if (savedStudentId != null) {
       final rawQuizzes = prefs?.getScheduledQuizzesJson(savedStudentId);
       final savedQuizzes = ScheduledQuiz.decodeList(rawQuizzes);

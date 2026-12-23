@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../core/identity/app_identity.dart';
+import '../core/identity/section_key.dart';
 import '../core/network/feedback_service.dart';
 import '../core/network/iums_api_client.dart';
 import '../core/notifications/exam_notification_service.dart';
@@ -27,28 +29,39 @@ import '../features/shared/domain/models/result_models.dart';
 import '../features/shared/domain/models/routine_models.dart';
 import '../features/shared/domain/models/student_profile.dart';
 
-enum AuthMode { unauthenticated, livePortalSession, demoMode }
+enum AuthMode { unauthenticated, livePortalSession, cachedSession, demoMode }
 
 @immutable
 class AppSessionState {
   const AppSessionState({
     required this.authMode,
     this.studentId,
+    this.identity,
+    this.sessionRevision = 0,
   });
 
   final AuthMode authMode;
   final String? studentId;
+  final AppIdentity? identity;
+  final int sessionRevision;
 
   bool get isAuthenticated => authMode != AuthMode.unauthenticated;
   bool get isDemo => authMode == AuthMode.demoMode;
+  bool get isCachedSession => authMode == AuthMode.cachedSession;
+  bool get hasLiveIumsSession => authMode == AuthMode.livePortalSession;
 
   AppSessionState copyWith({
     AuthMode? authMode,
     String? studentId,
+    AppIdentity? identity,
+    int? sessionRevision,
+    bool clearIdentity = false,
   }) {
     return AppSessionState(
       authMode: authMode ?? this.authMode,
       studentId: studentId ?? this.studentId,
+      identity: clearIdentity ? null : (identity ?? this.identity),
+      sessionRevision: sessionRevision ?? this.sessionRevision,
     );
   }
 }
@@ -136,18 +149,25 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
 
     final prefs = ref.watch(appPreferencesProvider);
     final initialToken = ref.watch(initialAccessTokenProvider);
+    final savedIdentity = prefs?.appIdentity;
 
     final hasLiveToken =
         initialToken != null && initialToken.trim().isNotEmpty;
+    final hasSavedIdentity = savedIdentity != null && savedIdentity.isValid;
     final initialMode = hasLiveToken
         ? AuthMode.livePortalSession
-        : ((prefs?.isSignedIn ?? false) && (prefs?.isDemoMode ?? false))
-            ? AuthMode.demoMode
-            : AuthMode.unauthenticated;
+        : hasSavedIdentity
+            ? AuthMode.cachedSession
+            : ((prefs?.isSignedIn ?? false) && (prefs?.isDemoMode ?? false))
+                ? AuthMode.demoMode
+                : AuthMode.unauthenticated;
 
     return AppSessionState(
       authMode: initialMode,
-      studentId: hasLiveToken ? prefs?.lastStudentId : null,
+      studentId: hasLiveToken || hasSavedIdentity
+          ? (savedIdentity?.studentId ?? prefs?.lastStudentId)
+          : null,
+      identity: hasLiveToken || hasSavedIdentity ? savedIdentity : null,
     );
   }
 
@@ -176,16 +196,36 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
 
     state = state.copyWith(
       authMode: AuthMode.livePortalSession,
-      studentId: studentId,
+      studentId: studentId ?? state.studentId,
+      sessionRevision: state.sessionRevision + 1,
     );
+  }
 
-    ref.invalidate(profileProvider);
-    ref.invalidate(profilePhotoProvider);
-    ref.invalidate(resultsProvider);
-    ref.invalidate(routineProvider);
-    ref.invalidate(paymentsProvider);
-    ref.invalidate(attendanceProvider);
-    ref.invalidate(noticesProvider);
+  Future<void> saveIdentity(AppIdentity identity) async {
+    if (!identity.isValid) return;
+    final prefs = ref.read(appPreferencesProvider);
+    try {
+      await prefs?.saveAppIdentity(identity);
+    } catch (_) {}
+
+    if (state.authMode == AuthMode.unauthenticated ||
+        state.authMode == AuthMode.demoMode) {
+      return;
+    }
+    if (state.identity == identity && state.studentId == identity.studentId) {
+      return;
+    }
+    state = state.copyWith(
+      studentId: identity.studentId,
+      identity: identity,
+    );
+  }
+
+  void markSessionExpired() {
+    if (state.authMode != AuthMode.livePortalSession) return;
+    if (state.identity != null || state.studentId != null) {
+      state = state.copyWith(authMode: AuthMode.cachedSession);
+    }
   }
 
   Future<void> signOut() async {
@@ -200,15 +240,10 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     await ref.read(examNotificationServiceProvider).clearAll();
     ref.read(cgpaUnlockedProvider.notifier).state = false;
 
-    state = const AppSessionState(authMode: AuthMode.unauthenticated);
-
-    ref.invalidate(profileProvider);
-    ref.invalidate(profilePhotoProvider);
-    ref.invalidate(resultsProvider);
-    ref.invalidate(routineProvider);
-    ref.invalidate(paymentsProvider);
-    ref.invalidate(attendanceProvider);
-    ref.invalidate(noticesProvider);
+    state = AppSessionState(
+      authMode: AuthMode.unauthenticated,
+      sessionRevision: state.sessionRevision + 1,
+    );
   }
 }
 
@@ -218,22 +253,49 @@ final appSessionProvider =
 );
 
 final iumsRepositoryProvider = Provider<IumsRepository>((ref) {
-  final session = ref.watch(appSessionProvider);
-  if (session.authMode == AuthMode.demoMode) {
+  final repoKey = ref.watch(
+    appSessionProvider.select(
+      (s) => (s.authMode == AuthMode.demoMode, s.sessionRevision),
+    ),
+  );
+  if (repoKey.$1) {
     return const DemoIumsRepository();
   }
   return LiveIumsRepository(ref.watch(iumsApiClientProvider));
 });
 
 final profileProvider = FutureProvider<StudentProfile>((ref) async {
-  final profile = await ref.watch(iumsRepositoryProvider).fetchProfile();
+  final repo = ref.watch(iumsRepositoryProvider);
+  final profile = await repo.fetchProfile();
   final cleanId = normalizeStudentAccountId(profile.id);
   if (cleanId != null) {
     try {
       await ref.read(appPreferencesProvider)?.setLastStudentId(cleanId);
     } catch (_) {}
+    if (!repo.isDemo) {
+      final identity = AppIdentity.fromProfile(profile);
+      await ref.read(appSessionProvider.notifier).saveIdentity(identity);
+    }
   }
   return profile;
+});
+
+final appIdentityProvider = Provider<AppIdentity?>((ref) {
+  final session = ref.watch(appSessionProvider);
+  if (!session.isAuthenticated) return null;
+  if (session.identity != null && session.identity!.isValid) {
+    return session.identity;
+  }
+  final profile = ref.watch(profileProvider).valueOrNull;
+  if (profile == null) return null;
+  final derived = AppIdentity.fromProfile(profile);
+  return derived.isValid ? derived : null;
+});
+
+final sectionKeyProvider = Provider<String?>((ref) {
+  final identity = ref.watch(appIdentityProvider);
+  if (identity == null || !identity.isValid) return null;
+  return SectionKey.from(identity);
 });
 
 String? normalizeStudentAccountId(String? raw) {

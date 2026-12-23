@@ -26,7 +26,7 @@ class _SessionRefreshListenable extends ChangeNotifier {
     _sub = ref.listen<AppSessionState>(
       appSessionProvider,
       (prev, next) {
-        if (prev?.authMode != next.authMode) {
+        if (prev?.isAuthenticated != next.isAuthenticated) {
           notifyListeners();
         }
       },

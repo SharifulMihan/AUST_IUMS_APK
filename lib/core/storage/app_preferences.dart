@@ -1,7 +1,9 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Lightweight local-only preferences for session flags, notification read state,
-/// and per-student-account scheduled quiz countdowns.
+import '../identity/app_identity.dart';
+
+/// Lightweight local-only preferences for session flags, persistent identity,
+/// notification read state, and per-student-account scheduled quiz countdowns.
 ///
 /// Stored strictly in the app's private local storage (deleted automatically on
 /// uninstall; never uploaded to any cloud service).
@@ -11,6 +13,7 @@ class AppPreferences {
   static const String _keyIsDemoMode = 'is_demo_mode';
   static const String _keyIsSignedIn = 'is_signed_in';
   static const String _keyLastStudentId = 'last_student_id_v1';
+  static const String _keyAppIdentity = 'app_identity_v1';
   static const String _keySeenNoticeIds = 'seen_notice_ids_v1';
   static const String _seenNoticeKeyPrefix = 'seen_notice_ids_v2_';
   static const String _quizKeyPrefix = 'quiz_schedules_v1_';
@@ -58,10 +61,24 @@ class AppPreferences {
     await _prefs.setString(_keyLastStudentId, clean);
   }
 
+  AppIdentity? get appIdentity =>
+      AppIdentity.tryDecode(_prefs.getString(_keyAppIdentity));
+
+  Future<void> saveAppIdentity(AppIdentity identity) async {
+    if (!identity.isValid) return;
+    await _prefs.setString(_keyAppIdentity, identity.encode());
+    await setLastStudentId(identity.studentId);
+  }
+
+  Future<void> clearAppIdentity() async {
+    await _prefs.remove(_keyAppIdentity);
+  }
+
   Future<void> clearSession() async {
     await _prefs.setBool(_keyIsSignedIn, false);
     await _prefs.setBool(_keyIsDemoMode, false);
     await _prefs.remove(_keyLastStudentId);
+    await _prefs.remove(_keyAppIdentity);
   }
 
   static String _sanitizeAccount(String studentId) {

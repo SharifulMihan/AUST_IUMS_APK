@@ -1,0 +1,194 @@
+import 'app_identity.dart';
+
+/// Builds canonical, lowercase, Firestore-rules and FCM-topic safe section keys
+/// such as `spring2026_cse_3-2_a`.
+///
+/// Format guarantee: matches `^[a-z0-9_-]{5,40}$`.
+abstract final class SectionKey {
+  static final RegExp validPattern = RegExp(r'^[a-z0-9_-]{5,40}$');
+
+  static bool isValid(String value) => validPattern.hasMatch(value);
+
+  /// Builds a canonical section key for [identity] and optional [termId]
+  /// override (e.g. from the remote data manifest's `currentTermId`).
+  static String from(AppIdentity identity, [String? termId]) {
+    final resolvedTerm = normalizeTermId(
+      (termId != null && termId.trim().isNotEmpty) ? termId : identity.termId,
+    );
+    final dept = normalizeDepartmentCode(
+      identity.departmentCode.trim().isNotEmpty
+          ? identity.departmentCode
+          : identity.department,
+    );
+    final yearSem = normalizeYearSemester(
+      year: identity.year,
+      semester: identity.academicSemester,
+      rawYearSemester: identity.yearSemester,
+    );
+    final sec = normalizeSection(
+      identity.theorySection.trim().isNotEmpty
+          ? identity.theorySection
+          : identity.section,
+    );
+
+    final raw = '${resolvedTerm}_${dept}_${yearSem}_$sec'
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9_-]'), '')
+        .replaceAll(RegExp(r'_+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+
+    if (raw.length > 40) {
+      return raw.substring(0, 40);
+    }
+    return raw;
+  }
+
+  /// Human-readable section chip label, e.g. `CSE · 3-2 · A`.
+  static String displayLabel(AppIdentity identity) {
+    final dept = normalizeDepartmentCode(
+      identity.departmentCode.trim().isNotEmpty
+          ? identity.departmentCode
+          : identity.department,
+    ).toUpperCase();
+    final yearSem = normalizeYearSemester(
+      year: identity.year,
+      semester: identity.academicSemester,
+      rawYearSemester: identity.yearSemester,
+    );
+    final sec = normalizeSection(
+      identity.theorySection.trim().isNotEmpty
+          ? identity.theorySection
+          : identity.section,
+    ).toUpperCase();
+    return '$dept · $yearSem · $sec';
+  }
+
+  /// Normalizes term names like `"Spring, 2026"` or `"Fall 2025"` → `"spring2026"`.
+  static String normalizeTermId(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (lower.isEmpty || lower == 'aust' || lower == 'n/a') {
+      return 'current';
+    }
+
+    final seasonMatch = RegExp(r'(spring|fall|summer)').firstMatch(lower);
+    final yearMatch = RegExp(r'(20\d{2})').firstMatch(lower);
+    if (seasonMatch != null && yearMatch != null) {
+      return '${seasonMatch.group(1)}${yearMatch.group(1)}';
+    }
+
+    final cleaned = lower.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (cleaned.isEmpty) return 'current';
+    return cleaned.length > 14 ? cleaned.substring(0, 14) : cleaned;
+  }
+
+  /// Normalizes department names or codes (e.g. `"Computer Science & Engineering"`,
+  /// `"CSE"`) → `"cse"`.
+  static String normalizeDepartmentCode(String raw) {
+    final upper = raw.trim().toUpperCase();
+    if (upper.isEmpty || upper == 'N/A' || upper == 'AUST') {
+      return 'aust';
+    }
+
+    if (upper.contains('COMPUTER SCIENCE') ||
+        RegExp(r'\bCSE\b').hasMatch(upper)) {
+      return 'cse';
+    }
+    if (upper.contains('ELECTRICAL') || RegExp(r'\bEEE\b').hasMatch(upper)) {
+      return 'eee';
+    }
+    if (upper.contains('CIVIL') || RegExp(r'\bCE\b').hasMatch(upper)) {
+      return 'ce';
+    }
+    final hasIndustrial = upper.contains('INDUSTRIAL') ||
+        upper.contains('PRODUCTION') ||
+        RegExp(r'\bIPE\b').hasMatch(upper);
+    final hasMechanical =
+        upper.contains('MECHANICAL') || RegExp(r'\bME\b').hasMatch(upper);
+    if (hasIndustrial && !hasMechanical) {
+      return 'ipe';
+    }
+    if (hasMechanical && !hasIndustrial) {
+      return 'me';
+    }
+    if (hasIndustrial && hasMechanical) {
+      return 'mpe';
+    }
+    if (upper.contains('TEXTILE') || RegExp(r'\bTE\b').hasMatch(upper)) {
+      return 'te';
+    }
+    if (upper.contains('ARCHITECT') || RegExp(r'\bARCH\b').hasMatch(upper)) {
+      return 'arch';
+    }
+    if (upper.contains('BUSINESS') || RegExp(r'\bBBA\b').hasMatch(upper)) {
+      return 'bba';
+    }
+
+    final cleaned = upper.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (cleaned.isEmpty) return 'aust';
+    return cleaned.length > 8 ? cleaned.substring(0, 8) : cleaned;
+  }
+
+  /// Normalizes year/semester into `"<year>-<semester>"` (e.g. `"3-2"`).
+  static String normalizeYearSemester({
+    int year = 0,
+    int semester = 0,
+    String rawYearSemester = '',
+  }) {
+    if (year > 0 && semester > 0) {
+      return '$year-$semester';
+    }
+
+    final text = rawYearSemester.trim().toLowerCase();
+    if (text.isNotEmpty) {
+      // Matches "3rd year · 2nd semester", "year 3 semester 2", etc.
+      final explicit = RegExp(
+        r'(\d)\s*(?:st|nd|rd|th)?\s*year\D+(\d)\s*(?:st|nd|rd|th)?\s*sem',
+      ).firstMatch(text);
+      if (explicit != null) {
+        return '${explicit.group(1)}-${explicit.group(2)}';
+      }
+
+      // Matches "3-2", "3.2", "3/2"
+      final pair = RegExp(r'\b([1-5])\s*[-./]\s*([1-3])\b').firstMatch(text);
+      if (pair != null) {
+        return '${pair.group(1)}-${pair.group(2)}';
+      }
+
+      // Matches "year 3 ... sem 2"
+      final yearFirst = RegExp(
+        r'year\s*[:#-]?\s*([1-5])\D+sem(?:ester)?\s*[:#-]?\s*([1-3])',
+      ).firstMatch(text);
+      if (yearFirst != null) {
+        return '${yearFirst.group(1)}-${yearFirst.group(2)}';
+      }
+    }
+
+    return 'all';
+  }
+
+  /// Normalizes section strings like `"A (Lab A1)"`, `"Section B"`, `"B2"` → `"a"`, `"b"`.
+  static String normalizeSection(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty ||
+        trimmed == '—' ||
+        trimmed == '-' ||
+        trimmed.toLowerCase() == 'n/a') {
+      return 'all';
+    }
+
+    // Strip leading "Section" or "Sec" prefix.
+    final stripped = trimmed
+        .replaceFirst(RegExp(r'^(?:section|sec\.?)\s*[-:]?\s*', caseSensitive: false), '')
+        .trim();
+
+    // Leading theory section letter: "A", "A (Lab A1)", "B1", "C - Morning"
+    final letterMatch = RegExp(r'^([A-Za-z])(?:\b|\d|\s|\(|-)').firstMatch(stripped);
+    if (letterMatch != null) {
+      return letterMatch.group(1)!.toLowerCase();
+    }
+
+    final cleaned = stripped.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (cleaned.isEmpty) return 'all';
+    return cleaned.length > 6 ? cleaned.substring(0, 6) : cleaned;
+  }
+}
