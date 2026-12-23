@@ -100,19 +100,25 @@ class SharedQuizRepository {
           : 0;
 
       if (!snap.exists || existingSection != cleanKey) {
-        await userRef.set(<String, dynamic>{
-          'sectionKey': cleanKey,
-          'quizCreatesToday': existingDay == today ? existingCount : 0,
-          'quizCreateDay': today,
-        });
+        await userRef.set(
+          <String, dynamic>{
+            'sectionKey': cleanKey,
+            'quizCreatesToday': existingDay == today ? existingCount : 0,
+            'quizCreateDay': today,
+          },
+          SetOptions(merge: true),
+        );
       }
     } catch (_) {
       // Offline: write optimistically so local Firestore cache updates.
-      await userRef.set(<String, dynamic>{
-        'sectionKey': cleanKey,
-        'quizCreatesToday': 0,
-        'quizCreateDay': today,
-      });
+      await userRef.set(
+        <String, dynamic>{
+          'sectionKey': cleanKey,
+          'quizCreatesToday': 0,
+          'quizCreateDay': today,
+        },
+        SetOptions(merge: true),
+      );
     }
 
     return user.uid;
@@ -243,11 +249,15 @@ class SharedQuizRepository {
         .doc(quizId);
 
     final batch = _firestore.batch();
-    batch.set(userRef, <String, dynamic>{
-      'sectionKey': cleanKey,
-      'quizCreatesToday': nextCount,
-      'quizCreateDay': today,
-    });
+    batch.set(
+      userRef,
+      <String, dynamic>{
+        'sectionKey': cleanKey,
+        'quizCreatesToday': nextCount,
+        'quizCreateDay': today,
+      },
+      SetOptions(merge: true),
+    );
     batch.set(quizRef, <String, dynamic>{
       'subjectName': cleanSubject,
       'topic': cleanTopic,

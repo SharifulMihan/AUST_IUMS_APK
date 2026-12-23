@@ -139,13 +139,19 @@ async function getGoogleJwks(env: Env): Promise<JwkKey[]> {
   return (JSON.parse(text) as { keys: JwkKey[] }).keys ?? [];
 }
 
+export interface VerifiedFirebaseToken {
+  uid: string;
+  adminClaim: boolean;
+  signInProvider: string;
+}
+
 /**
  * Verifies a Firebase Auth ID token against Google's public JWKs using WebCrypto.
  */
 export async function verifyFirebaseIdToken(
   env: Env,
   idToken: string,
-): Promise<{ uid: string } | null> {
+): Promise<VerifiedFirebaseToken | null> {
   const parts = idToken.split('.');
   if (parts.length !== 3) return null;
 
@@ -160,6 +166,10 @@ export async function verifyFirebaseIdToken(
       sub?: string;
       exp?: number;
       iat?: number;
+      admin?: boolean;
+      firebase?: {
+        sign_in_provider?: string;
+      };
     };
 
     const projectId = env.FIREBASE_PROJECT_ID;
@@ -196,7 +206,12 @@ export async function verifyFirebaseIdToken(
       base64UrlDecode(parts[2]),
       new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
     );
-    return valid ? { uid: payload.sub } : null;
+    if (!valid) return null;
+    return {
+      uid: payload.sub,
+      adminClaim: payload.admin === true,
+      signInProvider: payload.firebase?.sign_in_provider ?? '',
+    };
   } catch {
     return null;
   }

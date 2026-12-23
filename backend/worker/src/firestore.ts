@@ -14,6 +14,7 @@ interface FirestoreField {
   stringValue?: string;
   timestampValue?: string;
   integerValue?: string;
+  booleanValue?: boolean;
 }
 
 interface FirestoreDocResponse {
@@ -58,6 +59,27 @@ export async function readQuizDocument(
     createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
     status: f.status?.stringValue ?? '',
   };
+}
+
+/**
+ * Checks whether `admins/{uid}` exists and has `active == true`.
+ */
+export async function isAdminUser(env: Env, uid: string): Promise<boolean> {
+  const token = await getGoogleAccessToken(env);
+  const url =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}` +
+    `/databases/(default)/documents/admins/${encodeURIComponent(uid)}`;
+
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 404) return false;
+  if (!res.ok) {
+    throw new Error(`Firestore admin check failed: HTTP ${res.status}`);
+  }
+
+  const doc = (await res.json()) as FirestoreDocResponse;
+  return doc.fields?.active?.booleanValue === true;
 }
 
 /**

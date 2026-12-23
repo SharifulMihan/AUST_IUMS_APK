@@ -1,6 +1,6 @@
 import { verifyBearerSecret, verifyFirebaseIdToken } from './auth';
 import { sendFcmTopicMessage } from './fcm';
-import { cleanupExpiredQuizzes, readQuizDocument } from './firestore';
+import { cleanupExpiredQuizzes, isAdminUser, readQuizDocument } from './firestore';
 import { checkAndPushNewNotices } from './notices';
 import type { Env } from './types';
 
@@ -113,6 +113,80 @@ async function handleQuizNotify(request: Request, env: Env): Promise<Response> {
   return json({ ok: true });
 }
 
+async function handleAdminQuizNotify(request: Request, env: Env): Promise<Response> {
+  const auth = request.headers.get('Authorization') ?? '';
+  if (!auth.startsWith('Bearer ')) {
+    return json({ error: 'Missing Firebase ID token' }, 401);
+  }
+
+  const verified = await verifyFirebaseIdToken(env, auth.slice(7).trim());
+  if (!verified) {
+    return json({ error: 'Invalid Firebase ID token' }, 401);
+  }
+
+  if (verified.signInProvider === 'anonymous') {
+    return json({ error: 'Forbidden' }, 403);
+  }
+
+  const authorized = verified.adminClaim || (await isAdminUser(env, verified.uid));
+  if (!authorized) {
+    return json({ error: 'Admin access required' }, 403);
+  }
+
+  let body: { sectionKey?: string; quizId?: string; force?: boolean };
+  try {
+    body = (await request.json()) as {
+      sectionKey?: string;
+      quizId?: string;
+      force?: boolean;
+    };
+  } catch {
+    return json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const sectionKey = (body.sectionKey ?? '').trim().toLowerCase();
+  const quizId = (body.quizId ?? '').trim();
+  const force = body.force === true;
+  if (!SECTION_KEY_RE.test(sectionKey) || !QUIZ_ID_RE.test(quizId)) {
+    return json({ error: 'Invalid sectionKey or quizId' }, 400);
+  }
+
+  const dedupeKey = `quizpush:${quizId}`;
+  if (!force && (await env.STATE.get(dedupeKey))) {
+    return json({ ok: true, deduplicated: true });
+  }
+
+  const quiz = await readQuizDocument(env, sectionKey, quizId);
+  if (!quiz) {
+    return json({ error: 'Quiz not found' }, 404);
+  }
+  if (quiz.status !== 'active') {
+    return json({ error: 'Quiz is not active' }, 409);
+  }
+
+  const when = formatDhakaDateTime(quiz.dateTimeIso);
+  const title = `New quiz added: ${quiz.subjectName}`;
+  const msgBody = `${quiz.subjectName} · ${when}. Added by Admin.`;
+
+  await sendFcmTopicMessage(env, {
+    topic: `sec_${sectionKey}`,
+    title,
+    body: msgBody,
+    channelId: 'quizzes',
+    data: {
+      type: 'quiz_new',
+      sectionKey,
+      quizId,
+      createdByUid: quiz.createdByUid,
+      title,
+      body: msgBody,
+    },
+  });
+
+  await env.STATE.put(dedupeKey, '1', { expirationTtl: 7 * 24 * 60 * 60 });
+  return json({ ok: true });
+}
+
 async function handleAdminDataUpdated(request: Request, env: Env): Promise<Response> {
   if (!verifyBearerSecret(request.headers.get('Authorization'), env.ADMIN_PUSH_KEY)) {
     return json({ error: 'Unauthorized' }, 401);
@@ -171,6 +245,9 @@ export default {
     }
     if (request.method === 'POST' && path === '/quiz/notify') {
       return handleQuizNotify(request, env);
+    }
+    if (request.method === 'POST' && path === '/admin/quiz/notify') {
+      return handleAdminQuizNotify(request, env);
     }
     if (request.method === 'POST' && path === '/admin/data-updated') {
       return handleAdminDataUpdated(request, env);

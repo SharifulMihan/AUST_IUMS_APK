@@ -41,7 +41,8 @@ void main() {
       ),
     );
 
-    expect(find.text('Added by a classmate from your section'), findsOneWidget);
+    expect(find.text('Added by classmate'), findsOneWidget);
+    expect(find.text('Added by a classmate from your section'), findsNothing);
 
     await tester.tap(find.byTooltip('Quiz options'));
     await tester.pumpAndSettle();
@@ -138,5 +139,39 @@ void main() {
       find.text('Removed by the original poster · kept because you pinned it'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('exam countdown SPRING 2026 badge renders without green dot',
+      (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        MajorExamCountdownCard(
+          exam: AustAcademicCalendar.spring2026MajorExams.first,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final badgeText = find.text('SPRING 2026');
+    expect(badgeText, findsOneWidget);
+
+    final badgeContainer = find.ancestor(
+      of: badgeText,
+      matching: find.byType(Container),
+    ).first;
+    final badgeWidget = tester.widget<Container>(badgeContainer);
+    expect(badgeWidget.child, isA<Text>());
+
+    final dotFinder = find.byWidgetPredicate((widget) {
+      if (widget is! Container || widget.decoration is! BoxDecoration) {
+        return false;
+      }
+      final dec = widget.decoration! as BoxDecoration;
+      return dec.shape == BoxShape.circle &&
+          widget.constraints?.maxWidth == 7 &&
+          widget.constraints?.maxHeight == 7;
+    });
+    expect(dotFinder, findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

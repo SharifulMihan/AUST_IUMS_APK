@@ -8,6 +8,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   collection,
+  collectionGroup,
   deleteDoc,
   doc,
   getDoc,
@@ -246,5 +247,216 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
       }),
     );
     await assertFails(deleteDoc(quizRefAlice));
+  });
+
+  it('allows optional presence fields on users/{uid} and blocks spoofed lastSeenAt', async () => {
+    const aliceDb = testEnv.authenticatedContext('alice').firestore();
+
+    // Presence heartbeat with serverTimestamp succeeds.
+    await assertSucceeds(
+      setDoc(
+        doc(aliceDb, 'users', 'alice'),
+        {
+          sectionKey: SECTION_A,
+          quizCreatesToday: 0,
+          quizCreateDay: TODAY,
+          isLoggedIn: true,
+          lastSeenAt: serverTimestamp(),
+          appVersion: '2.1.3',
+          platform: 'android',
+        },
+        { merge: true },
+      ),
+    );
+
+    // Sign-out update succeeds.
+    await assertSucceeds(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        isLoggedIn: false,
+        lastSeenAt: serverTimestamp(),
+      }),
+    );
+
+    // Merge write preserving existing lastSeenAt succeeds (e.g. createSharedQuiz).
+    await assertSucceeds(
+      setDoc(
+        doc(aliceDb, 'users', 'alice'),
+        {
+          sectionKey: SECTION_A,
+          quizCreatesToday: 1,
+          quizCreateDay: TODAY,
+        },
+        { merge: true },
+      ),
+    );
+
+    // Spoofed lastSeenAt timestamp fails.
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        lastSeenAt: Timestamp.fromMillis(Date.now() - 10 * 24 * 60 * 60 * 1000),
+      }),
+    );
+
+    // Invalid platform fails.
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        platform: 'windows_phone',
+      }),
+    );
+  });
+
+  it('blocks non-admins and anonymous users from admin privileges', async () => {
+    await seedUser('alice', SECTION_A, 0);
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'admins', 'anon_admin'), {
+        active: true,
+      });
+      await setDoc(doc(db, 'admins', 'real_admin'), {
+        active: true,
+      });
+    });
+
+    const aliceDb = testEnv
+      .authenticatedContext('non_admin_user', {
+        firebase: { sign_in_provider: 'anonymous' },
+      })
+      .firestore();
+    const anonAdminDb = testEnv
+      .authenticatedContext('anon_admin', {
+        firebase: { sign_in_provider: 'anonymous' },
+      })
+      .firestore();
+
+    // Non-admin cannot read other admin doc, write own admin doc, read all users, or collectionGroup.
+    await assertFails(getDoc(doc(aliceDb, 'admins', 'real_admin')));
+    await assertFails(setDoc(doc(aliceDb, 'admins', 'alice'), { active: true }));
+    await assertFails(getDocs(collection(aliceDb, 'users')));
+    await assertFails(getDocs(collectionGroup(aliceDb, 'quizzes')));
+
+    // Anonymous account is never treated as admin even if admins/{uid} exists.
+    await assertSucceeds(getDoc(doc(anonAdminDb, 'admins', 'anon_admin')));
+    await assertFails(getDocs(collection(anonAdminDb, 'users')));
+    await assertFails(getDocs(collectionGroup(anonAdminDb, 'quizzes')));
+  });
+
+  it('allows password-authenticated admin via admins/{uid} doc and custom claim', async () => {
+    await seedUser('student_1', SECTION_A, 0);
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'admins', 'admin_doc'), {
+        active: true,
+      });
+      await setDoc(
+        doc(db, 'sections', SECTION_B, 'quizzes', 'q_reported'),
+        {
+          subjectName: 'EEE 2101',
+          topic: 'Circuits',
+          dateTime: futureTimestamp(6),
+          createdByUid: 'student_1',
+          createdAt: Timestamp.now(),
+          status: 'active',
+          reportCount: 1,
+        },
+      );
+      await setDoc(
+        doc(
+          db,
+          'sections',
+          SECTION_B,
+          'quizzes',
+          'q_reported',
+          'reports',
+          'reporter_1',
+        ),
+        {
+          reason: 'wrong_date',
+          createdAt: Timestamp.now(),
+        },
+      );
+    });
+
+    const docAdminDb = testEnv
+      .authenticatedContext('admin_doc', {
+        firebase: { sign_in_provider: 'password' },
+      })
+      .firestore();
+    const claimAdminDb = testEnv
+      .authenticatedContext('admin_claim', {
+        admin: true,
+        firebase: { sign_in_provider: 'password' },
+      })
+      .firestore();
+
+    // Admin via admins/{uid} can read users & collectionGroup('quizzes').
+    await assertSucceeds(getDocs(collection(docAdminDb, 'users')));
+    await assertSucceeds(getDocs(collectionGroup(docAdminDb, 'quizzes')));
+
+    // Admin can create a quiz in any section without a users/{uid} doc.
+    await assertSucceeds(
+      setDoc(doc(docAdminDb, 'sections', SECTION_A, 'quizzes', 'admin_q1'), {
+        subjectName: 'CSE 3205',
+        topic: 'Midterm Syllabus',
+        dateTime: futureTimestamp(200),
+        createdByUid: 'admin_doc',
+        createdAt: serverTimestamp(),
+        status: 'active',
+        reportCount: 0,
+      }),
+    );
+
+    // Admin via custom claim can edit, withdraw, restore, clear reports, and delete.
+    const reportedRef = doc(
+      claimAdminDb,
+      'sections',
+      SECTION_B,
+      'quizzes',
+      'q_reported',
+    );
+    await assertSucceeds(
+      updateDoc(reportedRef, {
+        subjectName: 'EEE 2101 Revised',
+        topic: 'AC Circuits',
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(reportedRef, {
+        status: 'withdrawn',
+        withdrawnAt: serverTimestamp(),
+      }),
+    );
+    await assertSucceeds(
+      updateDoc(reportedRef, {
+        status: 'active',
+        withdrawnAt: null,
+        reportCount: 0,
+      }),
+    );
+    await assertSucceeds(
+      getDocs(
+        collection(
+          claimAdminDb,
+          'sections',
+          SECTION_B,
+          'quizzes',
+          'q_reported',
+          'reports',
+        ),
+      ),
+    );
+    await assertSucceeds(
+      deleteDoc(
+        doc(
+          claimAdminDb,
+          'sections',
+          SECTION_B,
+          'quizzes',
+          'q_reported',
+          'reports',
+          'reporter_1',
+        ),
+      ),
+    );
+    await assertSucceeds(deleteDoc(reportedRef));
   });
 });

@@ -10,24 +10,36 @@ rules_version = '2';
 //   - sectionKey: string (required, matches ^[a-z0-9_-]{5,40}$)
 //   - quizCreatesToday: int (required, 0..10)
 //   - quizCreateDay: string (required, matches ^[0-9]{4}-[0-9]{2}-[0-9]{2}$)
+//   - isLoggedIn: bool (optional, privacy-preserving presence flag)
+//   - lastSeenAt: timestamp (optional, == request.time or unchanged on update)
+//   - appVersion: string (optional, length 1..32)
+//   - platform: string (optional, 'android' | 'ios' | 'web')
+//
+// Collection: admins
+// Document ID: {uid} (Firebase Auth non-anonymous Admin UID; server-managed)
+// Fields:
+//   - active: bool (required; must be true to grant admin access via doc lookup)
+//   - (all client writes denied; admins can read only their own doc)
 //
 // Collection: sections/{sectionKey}/quizzes
 // Document ID: {quizId} (UUID)
 // Fields:
-//   - subjectName: string (required, length 1..60, immutable)
-//   - topic: string (required, length 0..120, immutable)
-//   - dateTime: timestamp (required, future < 120 days on create, immutable)
-//   - createdByUid: string (required, == request.auth.uid, immutable)
+//   - subjectName: string (required, length 1..60, immutable for students; editable by admin)
+//   - topic: string (required, length 0..120, immutable for students; editable by admin)
+//   - dateTime: timestamp (required, future < 120d for student create / < 365d for admin create; editable by admin)
+//   - createdByUid: string (required, == request.auth.uid on create, immutable)
 //   - createdAt: timestamp (required, == request.time on create, immutable)
-//   - status: string (required, 'active' on create; 'active' -> 'withdrawn' by creator)
-//   - withdrawnAt: timestamp (optional, only set to request.time on creator withdraw)
-//   - reportCount: int (required, 0 on create; +1 per unique classmate report)
+//   - status: string (required, 'active' on create; 'active' -> 'withdrawn' by creator; managed by admin)
+//   - withdrawnAt: timestamp | null (optional, request.time on creator withdraw; null/absent if active, timestamp if withdrawn)
+//   - reportCount: int (required, 0 on create; +1 per unique classmate report; editable by admin)
+//   - (collectionGroup 'quizzes' read allowed for admins)
 //
 // Collection: sections/{sectionKey}/quizzes/{quizId}/reports
 // Document ID: {uid} (reporter's Firebase Auth UID; max 1 report per student)
 // Fields:
 //   - reason: string (required, 'wrong_date' | 'duplicate' | 'fake' | 'other')
 //   - createdAt: timestamp (required, == request.time)
+//   - (readable and deletable by admins; owner can read own report in same section)
 //
 // ===============================================================
 
@@ -42,6 +54,20 @@ service cloud.firestore {
 
     function isOwner(uid) {
       return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        'firebase' in request.auth.token &&
+        'sign_in_provider' in request.auth.token.firebase &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous' &&
+        (
+          ('admin' in request.auth.token && request.auth.token.admin == true) ||
+          (
+            exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
+          )
+        );
     }
 
     function isValidSectionKey(key) {
@@ -83,13 +109,42 @@ service cloud.firestore {
     // ── Domain Validators (used in both create and update) ──────────────────
 
     function isValidUserDoc(data) {
-      return hasOnlyAllowedFields(data, ['sectionKey', 'quizCreatesToday', 'quizCreateDay']) &&
+      return hasOnlyAllowedFields(data, [
+          'sectionKey',
+          'quizCreatesToday',
+          'quizCreateDay',
+          'isLoggedIn',
+          'lastSeenAt',
+          'appVersion',
+          'platform'
+        ]) &&
         hasRequiredFields(data, ['sectionKey', 'quizCreatesToday', 'quizCreateDay']) &&
         isValidSectionKey(data.sectionKey) &&
         data.quizCreatesToday is int &&
         data.quizCreatesToday >= 0 &&
         data.quizCreatesToday <= 10 &&
-        isValidDayString(data.quizCreateDay);
+        isValidDayString(data.quizCreateDay) &&
+        (!('isLoggedIn' in data) || data.isLoggedIn is bool) &&
+        (!('lastSeenAt' in data) || (
+          data.lastSeenAt is timestamp &&
+          (
+            data.lastSeenAt == request.time ||
+            (
+              resource != null &&
+              'lastSeenAt' in resource.data &&
+              data.lastSeenAt == resource.data.lastSeenAt
+            )
+          )
+        )) &&
+        (!('appVersion' in data) || (
+          data.appVersion is string &&
+          data.appVersion.size() >= 1 &&
+          data.appVersion.size() <= 32
+        )) &&
+        (!('platform' in data) || (
+          data.platform is string &&
+          data.platform in ['android', 'ios', 'web']
+        ));
     }
 
     function isValidQuizBase(data) {
@@ -168,6 +223,31 @@ service cloud.firestore {
         existsAfter(reportPath);
     }
 
+    function isAdminCreateQuiz(data, sectionKey) {
+      return isAdmin() &&
+        isValidSectionKey(sectionKey) &&
+        isValidQuizBase(data) &&
+        data.createdByUid == request.auth.uid &&
+        data.createdAt == request.time &&
+        data.status == 'active' &&
+        data.reportCount == 0 &&
+        (!('withdrawnAt' in data) || data.withdrawnAt == null) &&
+        data.dateTime > request.time &&
+        data.dateTime < request.time + duration.value(365, 'd');
+    }
+
+    function isAdminUpdateQuiz(next, prev, sectionKey) {
+      return isAdmin() &&
+        isValidSectionKey(sectionKey) &&
+        isValidQuizBase(next) &&
+        next.createdByUid == prev.createdByUid &&
+        next.createdAt == prev.createdAt &&
+        (
+          (next.status == 'active' && (!('withdrawnAt' in next) || next.withdrawnAt == null)) ||
+          (next.status == 'withdrawn' && next.withdrawnAt is timestamp)
+        );
+    }
+
     function isValidReportDoc(data) {
       return hasOnlyAllowedFields(data, ['reason', 'createdAt']) &&
         hasRequiredFields(data, ['reason', 'createdAt']) &&
@@ -177,31 +257,46 @@ service cloud.firestore {
 
     // ── Collection Rules ────────────────────────────────────────────────────
 
+    match /admins/{uid} {
+      allow read: if isAuthenticated() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
     match /users/{uid} {
-      allow read: if isOwner(uid);
+      allow read: if isOwner(uid) || isAdmin();
       allow create: if isOwner(uid) && isValidUserDoc(request.resource.data);
       allow update: if isOwner(uid) && isValidUserDoc(request.resource.data);
       allow delete: if false;
     }
 
+    match /{path=**}/quizzes/{quizId} {
+      allow read: if isAdmin();
+    }
+
     match /sections/{sectionKey}/quizzes/{quizId} {
-      allow read: if isValidSectionKey(sectionKey) && userBelongsToSection(sectionKey);
+      allow read: if isAdmin() || (isValidSectionKey(sectionKey) && userBelongsToSection(sectionKey));
 
-      allow create: if isAuthenticated() &&
-        isValidSectionKey(sectionKey) &&
-        isValidQuizCreate(request.resource.data, sectionKey);
-
-      allow update: if isAuthenticated() &&
-        isValidSectionKey(sectionKey) &&
+      allow create: if isAdminCreateQuiz(request.resource.data, sectionKey) ||
         (
-          isValidCreatorWithdraw(request.resource.data, resource.data) ||
-          isValidClassmateReportUpdate(request.resource.data, resource.data, sectionKey, quizId)
+          isAuthenticated() &&
+          isValidSectionKey(sectionKey) &&
+          isValidQuizCreate(request.resource.data, sectionKey)
         );
 
-      allow delete: if false;
+      allow update: if isAdminUpdateQuiz(request.resource.data, resource.data, sectionKey) ||
+        (
+          isAuthenticated() &&
+          isValidSectionKey(sectionKey) &&
+          (
+            isValidCreatorWithdraw(request.resource.data, resource.data) ||
+            isValidClassmateReportUpdate(request.resource.data, resource.data, sectionKey, quizId)
+          )
+        );
+
+      allow delete: if isAdmin() && isValidSectionKey(sectionKey);
 
       match /reports/{uid} {
-        allow read: if isOwner(uid) && userBelongsToSection(sectionKey);
+        allow read: if isAdmin() || (isOwner(uid) && userBelongsToSection(sectionKey));
         allow create: if isOwner(uid) &&
           isValidSectionKey(sectionKey) &&
           userBelongsToSection(sectionKey) &&
@@ -210,7 +305,7 @@ service cloud.firestore {
           get(quizDocPath(sectionKey, quizId)).data.status == 'active' &&
           get(quizDocPath(sectionKey, quizId)).data.createdByUid != request.auth.uid;
         allow update: if false;
-        allow delete: if false;
+        allow delete: if isAdmin() && isValidSectionKey(sectionKey);
       }
     }
 

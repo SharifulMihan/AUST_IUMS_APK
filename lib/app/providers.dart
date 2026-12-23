@@ -10,6 +10,7 @@ import '../core/cache/snapshot_cache.dart';
 import '../core/cache/sync_policy.dart';
 import '../core/identity/app_identity.dart';
 import '../core/identity/section_key.dart';
+import '../core/identity/student_presence_service.dart';
 import '../core/network/feedback_service.dart';
 import '../core/network/iums_api_client.dart';
 import '../core/notifications/exam_notification_service.dart';
@@ -157,6 +158,10 @@ final pushServiceProvider = Provider<PushService>((ref) {
   });
   return service;
 });
+
+final studentPresenceServiceProvider = Provider<StudentPresenceService>(
+  (ref) => StudentPresenceService(),
+);
 
 final dataManifestServiceProvider = Provider<DataManifestService>(
   (ref) => DataManifestService(
@@ -398,6 +403,9 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
 
   Future<void> signOut() async {
     _signedOutInProcess = true;
+    try {
+      await ref.read(studentPresenceServiceProvider).recordSignedOut();
+    } catch (_) {}
     final prefs = ref.read(appPreferencesProvider);
     await prefs?.clearSession();
     try {

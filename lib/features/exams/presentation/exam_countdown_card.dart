@@ -137,8 +137,7 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard>
                     Row(
                       children: [
                         Flexible(
-                          child: _LivePulseBadge(
-                            controller: _pulseController,
+                          child: _SemesterTermBadge(
                             label: isOngoing
                                 ? 'ONGOING · SPRING 2026'
                                 : 'SPRING 2026',
@@ -291,14 +290,12 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard>
   }
 }
 
-class _LivePulseBadge extends StatelessWidget {
-  const _LivePulseBadge({
-    required this.controller,
+class _SemesterTermBadge extends StatelessWidget {
+  const _SemesterTermBadge({
     required this.label,
     required this.isLive,
   });
 
-  final AnimationController controller;
   final String label;
   final bool isLive;
 
@@ -310,43 +307,15 @@ class _LivePulseBadge extends StatelessWidget {
         color: Colors.white.withValues(alpha: isLive ? 0.24 : 0.16),
         borderRadius: BorderRadius.circular(AppRadius.pill),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AnimatedBuilder(
-            animation: controller,
-            builder: (_, _) => Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isLive
-                    ? const Color(0xFF6EE7B7)
-                    : const Color(0xFFA7F3D0),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF6EE7B7)
-                        .withValues(alpha: 0.4 + controller.value * 0.5),
-                    blurRadius: 6 + controller.value * 4,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.textTheme.labelSmall?.copyWith(
-                color: Colors.white,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.6,
-              ),
-            ),
-          ),
-        ],
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: context.textTheme.labelSmall?.copyWith(
+          color: Colors.white,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.6,
+        ),
       ),
     );
   }
@@ -643,7 +612,7 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
                                       ? 'Removed by the original poster · kept because you pinned it'
                                       : quiz.isMine
                                           ? 'Added by you'
-                                          : 'Added by a classmate from your section',
+                                          : 'Added by classmate',
                                 ),
                                 if (quiz.isPinned && !quiz.wasRemovedByPoster)
                                   const _SharedQuizHintChip(

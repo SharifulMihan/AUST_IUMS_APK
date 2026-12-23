@@ -18,6 +18,7 @@ class IumsApp extends ConsumerStatefulWidget {
 
 class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   bool _pushInitialized = false;
+  String? _appVersion;
 
   @override
   void initState() {
@@ -27,7 +28,35 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       if (!mounted || _pushInitialized) return;
       _pushInitialized = true;
       unawaited(_initPushService());
+      unawaited(_resolveAppVersionAndRecordPresence());
     });
+  }
+
+  Future<void> _resolveAppVersionAndRecordPresence() async {
+    try {
+      final platform = ref.read(appUpdatePlatformProvider);
+      if (platform.isSupported) {
+        final env = await platform.getEnvironment();
+        _appVersion =
+            '${env.appVersion.major}.${env.appVersion.minor}.${env.appVersion.patch}';
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    _recordStudentPresence();
+  }
+
+  void _recordStudentPresence({bool force = false}) {
+    final session = ref.read(appSessionProvider);
+    if (!session.isAuthenticated || session.isDemo) return;
+    final sectionKey = ref.read(sectionKeyProvider);
+    if (sectionKey == null || sectionKey.isEmpty) return;
+    unawaited(
+      ref.read(studentPresenceServiceProvider).recordActive(
+            sectionKey: sectionKey,
+            appVersion: _appVersion,
+            force: force,
+          ),
+    );
   }
 
   Future<void> _initPushService() async {
@@ -84,6 +113,8 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       ref.read(cgpaUnlockedProvider.notifier).state = false;
+    } else if (state == AppLifecycleState.resumed) {
+      _recordStudentPresence();
     }
   }
 
@@ -100,6 +131,9 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
               sectionKey: next,
             ),
       );
+      if (next != null && next.isNotEmpty) {
+        _recordStudentPresence(force: true);
+      }
     });
 
     return MaterialApp.router(
