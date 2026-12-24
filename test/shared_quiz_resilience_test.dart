@@ -1,0 +1,174 @@
+import 'dart:async';
+
+import 'package:aust_iums/core/identity/user_section_coordinator.dart';
+import 'package:aust_iums/features/quizzes/data/shared_quiz_repository.dart';
+import 'package:aust_iums/features/quizzes/domain/shared_quiz.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('UserSectionCoordinator', () {
+    test('executes tasks serially in FIFO order and recovers after errors', () async {
+      final coordinator = UserSectionCoordinator();
+      final events = <String>[];
+      final gate = Completer<void>();
+
+      final f1 = coordinator.runSerialized<int>(() async {
+        events.add('start_1');
+        await gate.future;
+        events.add('end_1');
+        return 1;
+      });
+      final f2 = coordinator.runSerialized<int>(() async {
+        events.add('start_2');
+        throw StateError('boom');
+      });
+      final f3 = coordinator.runSerialized<int>(() async {
+        events.add('start_3');
+        return 3;
+      });
+
+      await Future<void>.delayed(Duration.zero);
+      expect(events, ['start_1']);
+
+      gate.complete();
+      expect(await f1, 1);
+      await expectLater(f2, throwsStateError);
+      expect(await f3, 3);
+      expect(events, ['start_1', 'end_1', 'start_2', 'start_3']);
+    });
+
+    test('marks superseded section key as stale and clears confirmation', () {
+      final coordinator = UserSectionCoordinator();
+      coordinator.setDesiredSectionKey('fall2025_me_2-1_a');
+      coordinator.markServerConfirmed(
+        uid: 'uid_me',
+        sectionKey: 'fall2025_me_2-1_a',
+      );
+      expect(coordinator.serverConfirmedSectionKey, 'fall2025_me_2-1_a');
+
+      coordinator.setDesiredSectionKey('spring2026_me_2-1_a');
+      expect(coordinator.isStaleSectionKey('fall2025_me_2-1_a'), isTrue);
+      expect(coordinator.isStaleSectionKey('spring2026_me_2-1_a'), isFalse);
+      expect(coordinator.serverConfirmedSectionKey, isNull);
+
+      // Stale confirmation must be ignored.
+      coordinator.markServerConfirmed(
+        uid: 'uid_me',
+        sectionKey: 'fall2025_me_2-1_a',
+      );
+      expect(coordinator.serverConfirmedSectionKey, isNull);
+
+      coordinator.reset();
+      expect(coordinator.desiredSectionKey, isNull);
+      expect(coordinator.isStaleSectionKey('fall2025_me_2-1_a'), isFalse);
+    });
+  });
+
+  group('SharedQuizRepository.resilientWatch', () {
+    test('recovers from initial ensureUser failure and permission-denied stream errors', () async {
+      var ensureCalls = 0;
+      var openCalls = 0;
+      var resets = 0;
+      final forceFlags = <bool>[];
+      final received = <List<String>>[];
+
+      final secondController = StreamController<List<String>>();
+      addTearDown(secondController.close);
+
+      final stream = SharedQuizRepository.resilientWatch<List<String>>(
+        sectionKey: 'spring2026_me_2-1_a',
+        ensureUser: (force) async {
+          ensureCalls++;
+          forceFlags.add(force);
+          if (ensureCalls == 1) {
+            throw StateError('transient offline');
+          }
+        },
+        openStream: () {
+          openCalls++;
+          if (openCalls == 1) {
+            return Stream<List<String>>.error(
+              FirebaseException(
+                plugin: 'cloud_firestore',
+                code: 'permission-denied',
+                message: 'Missing or insufficient permissions.',
+              ),
+            );
+          }
+          return secondController.stream;
+        },
+        isStale: () => false,
+        onErrorReset: () => resets++,
+        backoffBuilder: (_, _) => const Duration(milliseconds: 10),
+      );
+
+      final sub = stream.listen(received.add);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      secondController.add(const <String>['ME 2101 Quiz']);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(ensureCalls, greaterThanOrEqualTo(3));
+      expect(forceFlags.first, isFalse);
+      expect(forceFlags[1], isTrue);
+      expect(forceFlags[2], isTrue);
+      expect(resets, 2);
+      expect(received, [
+        ['ME 2101 Quiz'],
+      ]);
+
+      await sub.cancel();
+    });
+
+    test('stops retrying when cancelled or section becomes stale', () async {
+      var ensureCalls = 0;
+      var stale = false;
+
+      final stream = SharedQuizRepository.resilientWatch<List<String>>(
+        sectionKey: 'fall2025_me_2-1_a',
+        ensureUser: (_) async {
+          ensureCalls++;
+          stale = true;
+          throw StateError('fail');
+        },
+        openStream: () => const Stream<List<String>>.empty(),
+        isStale: () => stale,
+        backoffBuilder: (_, _) => const Duration(milliseconds: 10),
+      );
+
+      final sub = stream.listen((_) {});
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(ensureCalls, 1);
+      await sub.cancel();
+    });
+  });
+
+  group('QuizListMerger.myCreatedRemoteIds', () {
+    test('marks quiz as mine using myCreatedRemoteIds even when currentUid is null', () {
+      final doc = SharedQuizDoc(
+        id: 'quiz_me_1',
+        sectionKey: 'spring2026_me_2-1_a',
+        subjectName: 'ME 2101',
+        topic: 'Thermodynamics',
+        dateTime: DateTime(2027, 2, 10, 10, 0),
+        createdByUid: 'uid_me',
+        status: 'active',
+        reportCount: 3,
+      );
+
+      final merged = QuizListMerger.merge(
+        privateQuizzes: const [],
+        remoteQuizzes: [doc],
+        pinnedSnapshots: const [],
+        hiddenRemoteIds: const {},
+        currentUid: null,
+        myCreatedRemoteIds: const {'quiz_me_1'},
+      );
+
+      expect(merged, hasLength(1));
+      expect(merged.first.isMine, isTrue);
+      expect(merged.first.remoteId, 'quiz_me_1');
+    });
+  });
+}

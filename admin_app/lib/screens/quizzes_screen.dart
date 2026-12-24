@@ -134,6 +134,35 @@ class _QuizzesScreenState extends ConsumerState<QuizzesScreen> {
       ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _moveSection(AdminQuizDoc quiz) async {
+    final knownSections = ref.read(knownSectionsProvider);
+    final targetKey = await showDialog<String>(
+      context: context,
+      builder: (_) => _MoveQuizSectionDialog(
+        quiz: quiz,
+        knownSections: knownSections,
+      ),
+    );
+    if (targetKey == null || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(adminFirestoreRepositoryProvider).moveQuizSection(
+            quiz: quiz,
+            targetSectionKey: targetKey,
+          );
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Moved "${quiz.subjectName}" to $targetKey.',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Move failed: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final quizzesAsync = ref.watch(quizzesStreamProvider);
@@ -256,6 +285,9 @@ class _QuizzesScreenState extends ConsumerState<QuizzesScreen> {
                   onEdit: () => _openEditSheet(quiz),
                   onToggleStatus: () => _toggleStatus(quiz),
                   onSendPush: () => _sendPush(quiz),
+                  onMoveSection: quiz.isActive && quiz.isUpcomingAt(DateTime.now())
+                      ? () => _moveSection(quiz)
+                      : null,
                   onInspectReports: () => showModalBottomSheet<void>(
                     context: context,
                     isScrollControlled: true,
@@ -289,6 +321,7 @@ class _QuizCard extends StatelessWidget {
     required this.onSendPush,
     required this.onInspectReports,
     required this.onDelete,
+    this.onMoveSection,
   });
 
   final AdminQuizDoc quiz;
@@ -297,6 +330,7 @@ class _QuizCard extends StatelessWidget {
   final VoidCallback onSendPush;
   final VoidCallback onInspectReports;
   final VoidCallback onDelete;
+  final VoidCallback? onMoveSection;
 
   @override
   Widget build(BuildContext context) {
@@ -323,6 +357,16 @@ class _QuizCard extends StatelessWidget {
                         bg: context.semantic.infoContainer,
                         fg: context.semantic.info,
                       ),
+                      if (fmt.term.isNotEmpty)
+                        _Pill(
+                          label: fmt.term,
+                          bg: fmt.term.toLowerCase() == 'current'
+                              ? context.semantic.warningContainer
+                              : context.semantic.subtleSurface,
+                          fg: fmt.term.toLowerCase() == 'current'
+                              ? context.semantic.warning
+                              : (context.textTheme.bodySmall?.color ?? Colors.grey),
+                        ),
                       if (quiz.isWithdrawn)
                         _Pill(
                           label: 'Withdrawn',
@@ -343,7 +387,17 @@ class _QuizCard extends StatelessWidget {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
+                  Text(
+                    quiz.sectionKey,
+                    style: context.textTheme.bodySmall?.copyWith(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 6),
                   Text(quiz.subjectName, style: context.textTheme.titleMedium),
                   if (quiz.topic.isNotEmpty) ...[
                     const SizedBox(height: 2),
@@ -378,6 +432,8 @@ class _QuizCard extends StatelessWidget {
                     onToggleStatus();
                   case 'push':
                     onSendPush();
+                  case 'move':
+                    onMoveSection?.call();
                   case 'reports':
                     onInspectReports();
                   case 'delete':
@@ -416,6 +472,16 @@ class _QuizCard extends StatelessWidget {
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(Icons.notifications_active_outlined, size: 20),
                       title: Text('Send Section Push'),
+                    ),
+                  ),
+                if (onMoveSection != null)
+                  const PopupMenuItem<String>(
+                    value: 'move',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.drive_file_move_outlined, size: 20),
+                      title: Text('Move Section'),
                     ),
                   ),
                 const PopupMenuItem<String>(
@@ -480,6 +546,193 @@ class _Pill extends StatelessWidget {
           fontWeight: FontWeight.w600,
         ),
       ),
+    );
+  }
+}
+
+class _MoveQuizSectionDialog extends StatefulWidget {
+  const _MoveQuizSectionDialog({
+    required this.quiz,
+    required this.knownSections,
+  });
+
+  final AdminQuizDoc quiz;
+  final List<String> knownSections;
+
+  @override
+  State<_MoveQuizSectionDialog> createState() => _MoveQuizSectionDialogState();
+}
+
+class _MoveQuizSectionDialogState extends State<_MoveQuizSectionDialog> {
+  late final TextEditingController _termController;
+  String _dept = 'cse';
+  String _yearSem = '2-1';
+  String _section = 'a';
+
+  @override
+  void initState() {
+    super.initState();
+    var initialTerm = 'spring2026';
+    final parts = widget.quiz.sectionKey.split('_');
+    if (parts.length == 4) {
+      if (parts[0].isNotEmpty && parts[0] != 'current') {
+        initialTerm = parts[0];
+      }
+      if (SectionKeyHelper.departments.contains(parts[1])) {
+        _dept = parts[1];
+      }
+      if (SectionKeyHelper.yearSemesters.contains(parts[2])) {
+        _yearSem = parts[2];
+      }
+      if (SectionKeyHelper.sections.contains(parts[3])) {
+        _section = parts[3];
+      }
+    }
+    _termController = TextEditingController(text: initialTerm);
+  }
+
+  @override
+  void dispose() {
+    _termController.dispose();
+    super.dispose();
+  }
+
+  String get _targetKey => SectionKeyHelper.build(
+        term: _termController.text,
+        dept: _dept,
+        yearSem: _yearSem,
+        section: _section,
+      );
+
+  void _applyKey(String key) {
+    final parts = key.split('_');
+    if (parts.length != 4) return;
+    setState(() {
+      _termController.text = parts[0];
+      if (SectionKeyHelper.departments.contains(parts[1])) _dept = parts[1];
+      if (SectionKeyHelper.yearSemesters.contains(parts[2])) {
+        _yearSem = parts[2];
+      }
+      if (SectionKeyHelper.sections.contains(parts[3])) _section = parts[3];
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final target = _targetKey;
+    final canMove = SectionKeyHelper.isValid(target) && target != widget.quiz.sectionKey;
+    final candidates = widget.knownSections
+        .where((k) => k != widget.quiz.sectionKey)
+        .take(8)
+        .toList(growable: false);
+
+    return AlertDialog(
+      title: const Text('Move Quiz Section'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Current: ${widget.quiz.sectionKey}',
+              style: context.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+            ),
+            if (candidates.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Active sections', style: context.textTheme.labelMedium),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final key in candidates)
+                    ChoiceChip(
+                      label: Text(SectionKeyHelper.formatDisplay(key).label),
+                      selected: target == key,
+                      onSelected: (_) => _applyKey(key),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _termController,
+                    decoration: const InputDecoration(labelText: 'Term ID'),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _dept,
+                    decoration: const InputDecoration(labelText: 'Dept'),
+                    items: [
+                      for (final d in SectionKeyHelper.departments)
+                        DropdownMenuItem(value: d, child: Text(d.toUpperCase())),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _dept = v);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _yearSem,
+                    decoration: const InputDecoration(labelText: 'Year-Sem'),
+                    items: [
+                      for (final ys in SectionKeyHelper.yearSemesters)
+                        DropdownMenuItem(value: ys, child: Text(ys)),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _yearSem = v);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _section,
+                    decoration: const InputDecoration(labelText: 'Section'),
+                    items: [
+                      for (final s in SectionKeyHelper.sections)
+                        DropdownMenuItem(value: s, child: Text(s.toUpperCase())),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _section = v);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Target: $target',
+              style: context.textTheme.bodySmall?.copyWith(
+                fontFamily: 'monospace',
+                color: canMove ? context.semantic.success : context.semantic.danger,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: canMove ? () => Navigator.of(context).pop(target) : null,
+          child: const Text('Move'),
+        ),
+      ],
     );
   }
 }

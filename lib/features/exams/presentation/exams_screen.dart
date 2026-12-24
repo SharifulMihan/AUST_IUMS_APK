@@ -103,6 +103,10 @@ class ExamsScreen extends ConsumerWidget {
         await ref
             .read(localQuizPersonalProvider.notifier)
             .recordCreatedQuiz(quizId);
+        final sharedState = ref.read(sectionSharedQuizzesProvider);
+        if (sharedState.hasError || !sharedState.hasValue) {
+          ref.invalidate(sectionSharedQuizzesProvider);
+        }
         if (quizzesEnabled) {
           await notifService.showQuizScheduledNotification(
             quizId: quizId,

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/identity/section_key.dart';
 import '../core/notifications/notification_channels.dart';
 import '../core/remote_config/data_manifest_service.dart';
 import '../core/update/app_update_models.dart';
@@ -117,7 +118,14 @@ class _AppShellState extends ConsumerState<AppShell>
     final manifest = result.manifest;
     if (manifest != null) {
       if (manifest.currentTermId.isNotEmpty) {
-        ref.read(currentTermIdProvider.notifier).state = manifest.currentTermId;
+        final normalizedTerm =
+            SectionKey.normalizeTermId(manifest.currentTermId);
+        ref.read(currentTermIdProvider.notifier).state = normalizedTerm;
+        unawaited(
+          ref
+              .read(appPreferencesProvider)
+              ?.setCachedCurrentTermId(normalizedTerm),
+        );
       }
       ref.read(syncWindowsProvider.notifier).state = manifest.syncWindows;
     }

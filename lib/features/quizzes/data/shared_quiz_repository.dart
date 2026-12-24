@@ -4,10 +4,12 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/errors/app_failure.dart';
 import '../../../core/identity/section_key.dart';
+import '../../../core/identity/user_section_coordinator.dart';
 import '../domain/shared_quiz.dart';
 
 /// Firestore + Cloudflare Worker repository for shared section quizzes.
@@ -18,11 +20,13 @@ class SharedQuizRepository {
   SharedQuizRepository({
     FirebaseAuth? auth,
     FirebaseFirestore? firestore,
+    UserSectionCoordinator? coordinator,
     Dio? workerDio,
     String? workerBaseUrl,
     Uuid? uuid,
   })  : _auth = auth ?? FirebaseAuth.instance,
         _firestore = firestore ?? FirebaseFirestore.instance,
+        _coordinator = coordinator ?? UserSectionCoordinator(),
         _workerBaseUrl = (workerBaseUrl ?? defaultWorkerBaseUrl).trim(),
         _workerDio = workerDio ??
             Dio(
@@ -50,6 +54,7 @@ class SharedQuizRepository {
 
   final FirebaseAuth _auth;
   final FirebaseFirestore _firestore;
+  final UserSectionCoordinator _coordinator;
   final String _workerBaseUrl;
   final Dio _workerDio;
   final Uuid _uuid;
@@ -72,92 +77,168 @@ class SharedQuizRepository {
   }
 
   /// Signs in anonymously (zero friction for students) and ensures
-  /// `users/{uid}.sectionKey` matches [sectionKey].
-  Future<String> ensureAnonymousUser({required String sectionKey}) async {
+  /// `users/{uid}.sectionKey` matches [sectionKey] via the shared coordinator.
+  Future<String> ensureAnonymousUser({
+    required String sectionKey,
+    bool forceServerSync = false,
+  }) async {
     final cleanKey = sectionKey.trim().toLowerCase();
     if (!SectionKey.isValid(cleanKey)) {
       throw const ServerFailure('Invalid section key.');
     }
 
-    var user = _auth.currentUser;
-    if (user == null) {
-      final cred = await _auth.signInAnonymously();
-      user = cred.user;
-    }
-    if (user == null) {
+    try {
+      return await _coordinator.ensureUserSection(
+        auth: _auth,
+        firestore: _firestore,
+        sectionKey: cleanKey,
+        forceServerSync: forceServerSync,
+      );
+    } on ArgumentError {
+      throw const ServerFailure('Invalid section key.');
+    } on StateError {
       throw const ServerFailure('Could not initialize anonymous session.');
     }
+  }
 
-    final userRef = _firestore.collection('users').doc(user.uid);
-    final today = _utcDayString(DateTime.now());
-    try {
-      final snap = await userRef.get();
-      final data = snap.data();
-      final existingSection = (data?['sectionKey'] ?? '').toString();
-      final existingDay = (data?['quizCreateDay'] ?? '').toString();
-      final existingCount = data?['quizCreatesToday'] is int
-          ? data!['quizCreatesToday'] as int
-          : 0;
+  static Duration _defaultRetryBackoff(int attempt, Object error) {
+    if (error is FirebaseException && error.code == 'permission-denied') {
+      return const Duration(milliseconds: 1500);
+    }
+    const schedule = <Duration>[
+      Duration(seconds: 2),
+      Duration(seconds: 4),
+      Duration(seconds: 8),
+      Duration(seconds: 15),
+    ];
+    if (attempt < schedule.length) return schedule[attempt];
+    return const Duration(seconds: 30);
+  }
 
-      if (!snap.exists || existingSection != cleanKey) {
-        await userRef.set(
-          <String, dynamic>{
-            'sectionKey': cleanKey,
-            'quizCreatesToday': existingDay == today ? existingCount : 0,
-            'quizCreateDay': today,
-          },
-          SetOptions(merge: true),
-        );
-      }
-    } catch (_) {
-      // Offline: write optimistically so local Firestore cache updates.
-      await userRef.set(
-        <String, dynamic>{
-          'sectionKey': cleanKey,
-          'quizCreatesToday': 0,
-          'quizCreateDay': today,
-        },
-        SetOptions(merge: true),
-      );
+  /// Resiliently synchronizes `users/{uid}.sectionKey` and attaches a stream
+  /// listener, automatically re-syncing and retrying with backoff on errors
+  /// (including transient `PERMISSION_DENIED` races) until cancelled or stale.
+  static Stream<T> resilientWatch<T>({
+    required String sectionKey,
+    required Future<void> Function(bool forceServerSync) ensureUser,
+    required Stream<T> Function() openStream,
+    required bool Function() isStale,
+    void Function()? onErrorReset,
+    Duration Function(int attempt, Object error)? backoffBuilder,
+  }) {
+    final resolveBackoff = backoffBuilder ?? _defaultRetryBackoff;
+    late final StreamController<T> controller;
+    StreamSubscription<T>? innerSub;
+    Timer? retryTimer;
+    var cancelled = false;
+    var attempt = 0;
+
+    late final Future<void> Function({required bool forceServerSync}) connect;
+
+    void scheduleRetry(Object error) {
+      if (cancelled || controller.isClosed || isStale()) return;
+      onErrorReset?.call();
+      retryTimer?.cancel();
+      final delay = resolveBackoff(attempt, error);
+      attempt++;
+      retryTimer = Timer(delay, () {
+        if (cancelled || controller.isClosed || isStale()) return;
+        unawaited(connect(forceServerSync: true));
+      });
     }
 
-    return user.uid;
+    connect = ({required bool forceServerSync}) async {
+      if (cancelled || controller.isClosed || isStale()) return;
+      try {
+        await ensureUser(forceServerSync);
+      } catch (e) {
+        debugPrint('[SharedQuiz] watchSectionQuizzes($sectionKey) ensure error: $e');
+        scheduleRetry(e);
+        return;
+      }
+      if (cancelled || controller.isClosed || isStale()) return;
+
+      await innerSub?.cancel();
+      innerSub = null;
+      if (cancelled || controller.isClosed || isStale()) return;
+
+      innerSub = openStream().listen(
+        (data) {
+          attempt = 0;
+          if (!cancelled && !controller.isClosed) {
+            controller.add(data);
+          }
+        },
+        onError: (Object error, StackTrace stack) {
+          debugPrint('[SharedQuiz] watchSectionQuizzes($sectionKey) error: $error');
+          final subToCancel = innerSub;
+          innerSub = null;
+          unawaited(subToCancel?.cancel());
+          scheduleRetry(error);
+        },
+        onDone: () {
+          innerSub = null;
+        },
+      );
+    };
+
+    controller = StreamController<T>(
+      onListen: () {
+        unawaited(connect(forceServerSync: false));
+      },
+      onCancel: () async {
+        cancelled = true;
+        retryTimer?.cancel();
+        retryTimer = null;
+        await innerSub?.cancel();
+        innerSub = null;
+      },
+    );
+
+    return controller.stream;
   }
 
   /// Real-time stream of upcoming active quizzes for [sectionKey] (limit 30).
-  Stream<List<SharedQuizDoc>> watchSectionQuizzes(String sectionKey) async* {
+  Stream<List<SharedQuizDoc>> watchSectionQuizzes(String sectionKey) {
     final cleanKey = sectionKey.trim().toLowerCase();
     if (!SectionKey.isValid(cleanKey)) {
-      yield const <SharedQuizDoc>[];
-      return;
+      return Stream<List<SharedQuizDoc>>.value(const <SharedQuizDoc>[]);
     }
 
-    try {
-      await ensureAnonymousUser(sectionKey: cleanKey);
-    } catch (_) {
-      yield const <SharedQuizDoc>[];
-      return;
-    }
+    _coordinator.setDesiredSectionKey(cleanKey);
 
-    final startThreshold = Timestamp.fromDate(
-      DateTime.now().subtract(const Duration(minutes: 5)),
+    return resilientWatch<List<SharedQuizDoc>>(
+      sectionKey: cleanKey,
+      ensureUser: (forceServerSync) async {
+        await ensureAnonymousUser(
+          sectionKey: cleanKey,
+          forceServerSync: forceServerSync,
+        );
+      },
+      openStream: () {
+        final startThreshold = Timestamp.fromDate(
+          DateTime.now().subtract(const Duration(minutes: 5)),
+        );
+
+        final query = _firestore
+            .collection('sections')
+            .doc(cleanKey)
+            .collection('quizzes')
+            .where('status', isEqualTo: 'active')
+            .where('dateTime', isGreaterThanOrEqualTo: startThreshold)
+            .orderBy('dateTime')
+            .limit(queryLimit);
+
+        return query.snapshots(includeMetadataChanges: true).map((snapshot) {
+          return snapshot.docs
+              .map((doc) => _fromFirestore(doc, cleanKey))
+              .whereType<SharedQuizDoc>()
+              .toList(growable: false);
+        });
+      },
+      isStale: () => _coordinator.isStaleSectionKey(cleanKey),
+      onErrorReset: _coordinator.clearServerConfirmation,
     );
-
-    final query = _firestore
-        .collection('sections')
-        .doc(cleanKey)
-        .collection('quizzes')
-        .where('status', isEqualTo: 'active')
-        .where('dateTime', isGreaterThanOrEqualTo: startThreshold)
-        .orderBy('dateTime')
-        .limit(queryLimit);
-
-    yield* query.snapshots(includeMetadataChanges: true).map((snapshot) {
-      return snapshot.docs
-          .map((doc) => _fromFirestore(doc, cleanKey))
-          .whereType<SharedQuizDoc>()
-          .toList(growable: false);
-    });
   }
 
   static SharedQuizDoc? _fromFirestore(
@@ -215,60 +296,65 @@ class SharedQuizRepository {
       throw const ServerFailure('Quiz date must be within 120 days.');
     }
 
+    _coordinator.setDesiredSectionKey(cleanKey);
     final uid = await ensureAnonymousUser(sectionKey: cleanKey);
     final userRef = _firestore.collection('users').doc(uid);
     final today = _utcDayString(now);
-
-    var nextCount = 1;
-    try {
-      final snap = await userRef.get();
-      final data = snap.data();
-      if (data != null && data['quizCreateDay'] == today) {
-        final currentCount = data['quizCreatesToday'] is int
-            ? data['quizCreatesToday'] as int
-            : 0;
-        if (currentCount >= maxCreatesPerDay) {
-          throw const ServerFailure(
-            'Daily shared quiz limit (10) reached. You can still add a private quiz.',
-          );
-        }
-        nextCount = currentCount + 1;
-      }
-    } on AppFailure {
-      rethrow;
-    } catch (_) {
-      // Offline fallback: assume first create of the day.
-      nextCount = 1;
-    }
-
     final quizId = _uuid.v4().replaceAll('-', '');
-    final quizRef = _firestore
-        .collection('sections')
-        .doc(cleanKey)
-        .collection('quizzes')
-        .doc(quizId);
 
-    final batch = _firestore.batch();
-    batch.set(
-      userRef,
-      <String, dynamic>{
-        'sectionKey': cleanKey,
-        'quizCreatesToday': nextCount,
-        'quizCreateDay': today,
-      },
-      SetOptions(merge: true),
-    );
-    batch.set(quizRef, <String, dynamic>{
-      'subjectName': cleanSubject,
-      'topic': cleanTopic,
-      'dateTime': Timestamp.fromDate(dateTime),
-      'createdByUid': uid,
-      'createdAt': FieldValue.serverTimestamp(),
-      'status': 'active',
-      'reportCount': 0,
+    await _coordinator.runSerialized<void>(() async {
+      var nextCount = 1;
+      try {
+        final snap = await userRef.get();
+        final data = snap.data();
+        if (data != null && data['quizCreateDay'] == today) {
+          final currentCount = data['quizCreatesToday'] is int
+              ? data['quizCreatesToday'] as int
+              : 0;
+          if (currentCount >= maxCreatesPerDay) {
+            throw const ServerFailure(
+              'Daily shared quiz limit (10) reached. You can still add a private quiz.',
+            );
+          }
+          nextCount = currentCount + 1;
+        }
+      } on AppFailure {
+        rethrow;
+      } catch (_) {
+        // Offline fallback: assume first create of the day.
+        nextCount = 1;
+      }
+
+      final quizRef = _firestore
+          .collection('sections')
+          .doc(cleanKey)
+          .collection('quizzes')
+          .doc(quizId);
+
+      final batch = _firestore.batch();
+      batch.set(
+        userRef,
+        <String, dynamic>{
+          'sectionKey': cleanKey,
+          'quizCreatesToday': nextCount,
+          'quizCreateDay': today,
+        },
+        SetOptions(merge: true),
+      );
+      batch.set(quizRef, <String, dynamic>{
+        'subjectName': cleanSubject,
+        'topic': cleanTopic,
+        'dateTime': Timestamp.fromDate(dateTime),
+        'createdByUid': uid,
+        'createdAt': FieldValue.serverTimestamp(),
+        'status': 'active',
+        'reportCount': 0,
+      });
+
+      await batch.commit();
+      _coordinator.markServerConfirmed(uid: uid, sectionKey: cleanKey);
     });
 
-    await batch.commit();
     unawaited(_notifyWorker(sectionKey: cleanKey, quizId: quizId));
     return quizId;
   }

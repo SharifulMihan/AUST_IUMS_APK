@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../../../core/errors/app_failure.dart';
+import '../../../core/identity/section_key.dart';
 import '../../../core/network/aust_notice_service.dart';
 import '../../../core/network/iums_api_client.dart';
 import '../../../core/network/iums_endpoints.dart';
@@ -158,20 +159,41 @@ class LiveIumsRepository implements IumsRepository {
   Future<StudentProfile> fetchProfile() async {
     _ensureSession();
 
-    Map<String, dynamic> profileMap = const <String, dynamic>{};
+    Map<String, dynamic> profileMap = <String, dynamic>{};
     try {
       final response = await _client.getJson(IumsEndpoints.studentProfile);
-      profileMap = JsonParse.asMap(response.data);
+      profileMap = Map<String, dynamic>.from(JsonParse.asMap(response.data));
     } on SessionExpiredFailure {
       rethrow;
     } catch (_) {
       final fallback = await _client.getJson(IumsEndpoints.studentSummary);
-      profileMap = JsonParse.asMap(fallback.data);
+      profileMap = Map<String, dynamic>.from(JsonParse.asMap(fallback.data));
     }
 
-    // Grab `programId` from summary endpoint if detailed profile omitted it.
-    var summaryMap = const <String, dynamic>{};
-    if (JsonParse.asString(profileMap['programId']).isEmpty) {
+    // Fill missing identity/section/program fields from summary endpoint when
+    // the detailed profile endpoint omits them.
+    bool isBlank(Object? v) => v == null || v.toString().trim().isEmpty;
+    final needsSummary = isBlank(profileMap['programId']) ||
+        (isBlank(profileMap['programName']) &&
+            isBlank(profileMap['program']) &&
+            isBlank(profileMap['programShortName'])) ||
+        (isBlank(profileMap['departmentName']) &&
+            isBlank(profileMap['department']) &&
+            isBlank(profileMap['deptShortName']) &&
+            isBlank(profileMap['departmentShortName']) &&
+            isBlank(profileMap['deptName'])) ||
+        isBlank(profileMap['theorySection']) ||
+        isBlank(profileMap['sessionalSection']) ||
+        (JsonParse.asInt(profileMap['year'] ?? profileMap['currentYear']) <=
+            0) ||
+        (JsonParse.asInt(
+              profileMap['academicSemester'] ??
+                  profileMap['currentAcademicSemester'],
+            ) <=
+            0);
+
+    Map<String, dynamic> summaryMap = const <String, dynamic>{};
+    if (needsSummary) {
       try {
         final summaryRes = await _client.getJson(IumsEndpoints.studentSummary);
         summaryMap = JsonParse.asMap(summaryRes.data);
@@ -197,18 +219,39 @@ class LiveIumsRepository implements IumsRepository {
 
     if (profileMap.isEmpty) throw const ParseFailure();
 
-    var profile = StudentProfile.fromJson(profileMap);
-    if (profile.programId.isEmpty && summaryMap.isNotEmpty) {
-      profile = profile.copyWith(
-        programId: JsonParse.asString(summaryMap['programId']),
-      );
+    if (summaryMap.isNotEmpty) {
+      for (final key in const <String>[
+        'programId',
+        'programName',
+        'program',
+        'programShortName',
+        'departmentName',
+        'department',
+        'deptShortName',
+        'departmentShortName',
+        'deptName',
+        'theorySection',
+        'sessionalSection',
+        'section',
+        'year',
+        'currentYear',
+        'academicSemester',
+        'currentAcademicSemester',
+        'currentEnrolledSemesterName',
+      ]) {
+        if (isBlank(profileMap[key]) && !isBlank(summaryMap[key])) {
+          profileMap[key] = summaryMap[key];
+        }
+      }
     }
+
+    var profile = StudentProfile.fromJson(profileMap);
     if (profile.id != 'N/A' && profile.id.isNotEmpty) {
       _cachedStudentId = profile.id;
     }
 
     // Enrich CGPA, credits, and auto-promote level when all courses of latest
-    // semester already have published results.
+    // semester already have published results (or published GPA > 0).
     try {
       final results = await fetchResults();
       if (results.semesters.isNotEmpty) {
@@ -223,7 +266,9 @@ class LiveIumsRepository implements IumsRepository {
         var promotedLabel = profile.yearSemester;
         var promotedBatch = profile.batch;
 
-        if (latest.allCoursesGraded && latest.year > 0 && latest.semester > 0) {
+        if (latest.year > 0 &&
+            latest.semester > 0 &&
+            (latest.allCoursesGraded || latest.gpa > 0)) {
           final nextYear =
               latest.semester >= 2 ? latest.year + 1 : latest.year;
           final nextSem = latest.semester >= 2 ? 1 : 2;
@@ -252,7 +297,17 @@ class LiveIumsRepository implements IumsRepository {
           }
         }
 
+        // Disambiguate MPE students (ME vs IPE) from gradesheet course codes
+        // when the profile payload omits an explicit program name.
+        String? resolvedProgram;
+        if (SectionKey.tryDetectDepartmentCode(profile.program) == null &&
+            SectionKey.tryDetectDepartmentCode(profile.department) == null &&
+            SectionKey.normalizeDepartmentCode(profile.department) == 'mpe') {
+          resolvedProgram = _inferMpeProgramFromResults(results);
+        }
+
         profile = profile.copyWith(
+          program: resolvedProgram,
           cgpa: liveCgpa,
           cgpaDelta: results.semesters.length >= 2
               ? liveCgpa - previousCgpa
@@ -273,6 +328,45 @@ class LiveIumsRepository implements IumsRepository {
 
     _cachedProfile = profile;
     return profile;
+  }
+
+  /// Disambiguates `ME` vs `IPE` under the shared MPE department by counting
+  /// major course codes (preferring non-service courses whose 3rd digit != `8`).
+  static String? _inferMpeProgramFromResults(AcademicResults results) {
+    final codeRe = RegExp(r'\b(ME|IPE)\s*-?\s*\d{2}(\d)\d\b', caseSensitive: false);
+    var meMajor = 0;
+    var ipeMajor = 0;
+    var meAll = 0;
+    var ipeAll = 0;
+    for (final sem in results.semesters) {
+      for (final course in sem.courses) {
+        final match = codeRe.firstMatch(course.courseCode);
+        if (match == null) continue;
+        final prefix = match.group(1)!.toUpperCase();
+        final thirdDigit = match.group(2)!;
+        final isServiceCourse = thirdDigit == '8';
+        if (prefix == 'ME') {
+          meAll++;
+          if (!isServiceCourse) meMajor++;
+        } else if (prefix == 'IPE') {
+          ipeAll++;
+          if (!isServiceCourse) ipeMajor++;
+        }
+      }
+    }
+    if (meMajor > ipeMajor) {
+      return 'B.Sc. in Mechanical Engineering';
+    }
+    if (ipeMajor > meMajor) {
+      return 'B.Sc. in Industrial and Production Engineering';
+    }
+    if (meAll > ipeAll) {
+      return 'B.Sc. in Mechanical Engineering';
+    }
+    if (ipeAll > meAll) {
+      return 'B.Sc. in Industrial and Production Engineering';
+    }
+    return null;
   }
 
   @override

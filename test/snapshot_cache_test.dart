@@ -153,7 +153,7 @@ void main() {
       expect(decodedProfile.id, profile.id);
       expect(decodedProfile.name, profile.name);
       expect(decodedProfile.section, profile.section);
-      expect(decodedProfile.theorySection, profile.theorySection);
+      expect(decodedProfile.theorySection, 'B');
       expect(decodedProfile.year, profile.year);
       expect(decodedProfile.academicSemester, profile.academicSemester);
       expect(decodedProfile.cgpa, profile.cgpa);

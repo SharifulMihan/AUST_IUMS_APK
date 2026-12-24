@@ -62,6 +62,7 @@ class StudentProfile {
   }
 
   StudentProfile copyWith({
+    String? program,
     double? cgpa,
     double? cgpaDelta,
     double? completedCredits,
@@ -79,7 +80,7 @@ class StudentProfile {
       name: name,
       shortName: shortName,
       department: department,
-      program: program,
+      program: program ?? this.program,
       yearSemester: yearSemester ?? this.yearSemester,
       section: section,
       advisor: advisor,
@@ -181,27 +182,64 @@ class StudentProfile {
             fallback: 'Active Student',
           );
 
-    final theorySec = JsonParse.asString(json['theorySection']);
-    final sessionalSec = JsonParse.asString(json['sessionalSection']);
-    final explicitSection = JsonParse.asString(json['section']);
-    final combinedSection = explicitSection.isNotEmpty && sessionalSec.isEmpty
-        ? explicitSection
-        : theorySec.isNotEmpty
-            ? (sessionalSec.isNotEmpty
-                ? '$theorySec (Lab $sessionalSec)'
-                : theorySec)
-            : 'N/A';
+    final theorySec = JsonParse.asString(json['theorySection']).trim();
+    final sessionalSec = JsonParse.asString(json['sessionalSection']).trim();
+    final explicitSection = JsonParse.asString(json['section']).trim();
+    final hasValidExplicitSection = explicitSection.isNotEmpty &&
+        explicitSection != '—' &&
+        explicitSection != '-' &&
+        explicitSection.toUpperCase() != 'N/A';
+
+    String effectiveTheorySec = theorySec;
+    if (effectiveTheorySec.isEmpty && sessionalSec.isNotEmpty) {
+      final labLetter = RegExp(r'^([A-Za-z])\d').firstMatch(sessionalSec);
+      if (labLetter != null) {
+        effectiveTheorySec = labLetter.group(1)!.toUpperCase();
+      }
+    }
+    if (effectiveTheorySec.isEmpty && hasValidExplicitSection) {
+      final stripped = explicitSection
+          .replaceFirst(
+            RegExp(r'^(?:section|sec\.?)\s*[-:]?\s*', caseSensitive: false),
+            '',
+          )
+          .trim();
+      final secLetter =
+          RegExp(r'^([A-Za-z])(?:\b|\d|\s|\(|-)').firstMatch(stripped);
+      if (secLetter != null) {
+        effectiveTheorySec = secLetter.group(1)!.toUpperCase();
+      }
+    }
+
+    final String combinedSection;
+    if (hasValidExplicitSection && sessionalSec.isEmpty) {
+      combinedSection = explicitSection;
+    } else if (effectiveTheorySec.isNotEmpty) {
+      combinedSection = sessionalSec.isNotEmpty
+          ? '$effectiveTheorySec (Lab $sessionalSec)'
+          : effectiveTheorySec;
+    } else if (hasValidExplicitSection) {
+      combinedSection = explicitSection;
+    } else if (sessionalSec.isNotEmpty) {
+      combinedSection = sessionalSec;
+    } else {
+      combinedSection = 'N/A';
+    }
 
     return StudentProfile(
       id: JsonParse.asString(json['id'] ?? json['studentId'], fallback: 'N/A'),
       name: fullName,
       shortName: JsonParse.asString(json['shortName'], fallback: firstWord),
       department: JsonParse.asString(
-        json['departmentName'] ?? json['department'] ?? json['deptShortName'],
+        json['departmentName'] ??
+            json['department'] ??
+            json['deptShortName'] ??
+            json['departmentShortName'] ??
+            json['deptName'],
         fallback: 'AUST',
       ),
       program: JsonParse.asString(
-        json['programName'] ?? json['program'],
+        json['programName'] ?? json['program'] ?? json['programShortName'],
         fallback: 'B.Sc. Engineering',
       ),
       yearSemester: computedYearSem,
@@ -236,7 +274,7 @@ class StudentProfile {
       year: year,
       academicSemester: sem,
       programId: JsonParse.asString(json['programId']),
-      theorySection: theorySec,
+      theorySection: effectiveTheorySec,
     );
   }
 }

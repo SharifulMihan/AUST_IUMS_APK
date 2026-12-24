@@ -201,5 +201,171 @@ void main() {
       expect(afterSignOut.isAuthenticated, isFalse);
       expect(prefs.appIdentity, isNull);
     });
+
+    test('resolves all 8 AUST departments, self-heals BSCENGIN, and handles lab-only section', () {
+      // ME with explicit program under MPE
+      const meProfile = StudentProfile(
+        id: '20240108001',
+        name: 'ME Student',
+        shortName: 'ME',
+        department: 'Department of Mechanical and Production Engineering',
+        program: 'B.Sc. in Mechanical Engineering',
+        yearSemester: '2nd Year · 1st Semester',
+        section: 'A (Lab A1)',
+        advisor: 'Dr. Advisor',
+        email: 'me@aust.edu',
+        phone: '01700000000',
+        bloodGroup: 'A+',
+        batch: 'Fall, 2025',
+        cgpa: 3.5,
+        cgpaDelta: 0.0,
+        completedCredits: 40,
+        totalCredits: 160,
+        standing: 'Good',
+        year: 2,
+        academicSemester: 1,
+        programId: '21',
+        theorySection: 'A',
+      );
+      final meIdentity = AppIdentity.fromProfile(meProfile, termId: 'spring2026');
+      expect(meIdentity.departmentCode, 'ME');
+      expect(SectionKey.from(meIdentity, 'spring2026'), 'spring2026_me_2-1_a');
+
+      // MPE with generic fallback program never produces bscengin
+      const mpeGeneric = StudentProfile(
+        id: '20240108002',
+        name: 'MPE Student',
+        shortName: 'MPE',
+        department: 'Department of Mechanical and Production Engineering',
+        program: 'B.Sc. Engineering',
+        yearSemester: '2nd Year · 1st Semester',
+        section: 'A',
+        advisor: 'Dr. Advisor',
+        email: 'mpe@aust.edu',
+        phone: '01700000000',
+        bloodGroup: 'B+',
+        batch: 'Fall, 2025',
+        cgpa: 0.0,
+        cgpaDelta: 0.0,
+        completedCredits: 0,
+        totalCredits: 160,
+        standing: 'Active',
+        year: 2,
+        academicSemester: 1,
+        theorySection: 'A',
+      );
+      expect(AppIdentity.fromProfile(mpeGeneric).departmentCode, 'MPE');
+
+      // TE and ARCH with generic fallback program
+      const teProfile = StudentProfile(
+        id: '20240106001',
+        name: 'TE Student',
+        shortName: 'TE',
+        department: 'Department of Textile Engineering',
+        program: 'B.Sc. Engineering',
+        yearSemester: '1st Year · 2nd Semester',
+        section: 'B',
+        advisor: 'Dr. Advisor',
+        email: 'te@aust.edu',
+        phone: '01700000000',
+        bloodGroup: 'O+',
+        batch: 'AUST',
+        cgpa: 0.0,
+        cgpaDelta: 0.0,
+        completedCredits: 0,
+        totalCredits: 160,
+        standing: 'Active',
+        year: 1,
+        academicSemester: 2,
+        theorySection: 'B',
+      );
+      expect(AppIdentity.fromProfile(teProfile, termId: 'spring2026').departmentCode, 'TE');
+      expect(
+        SectionKey.from(AppIdentity.fromProfile(teProfile, termId: 'spring2026')),
+        'spring2026_te_1-2_b',
+      );
+
+      const archProfile = StudentProfile(
+        id: '20220101001',
+        name: 'ARCH Student',
+        shortName: 'ARCH',
+        department: 'Department of Architecture',
+        program: 'B.Sc. Engineering',
+        yearSemester: '5th Year · 1st Semester',
+        section: 'A',
+        advisor: 'Dr. Advisor',
+        email: 'arch@aust.edu',
+        phone: '01700000000',
+        bloodGroup: 'AB+',
+        batch: 'AUST',
+        cgpa: 0.0,
+        cgpaDelta: 0.0,
+        completedCredits: 0,
+        totalCredits: 200,
+        standing: 'Active',
+        year: 5,
+        academicSemester: 1,
+        theorySection: 'A',
+      );
+      expect(AppIdentity.fromProfile(archProfile, termId: 'spring2026').departmentCode, 'ARCH');
+      expect(
+        SectionKey.from(AppIdentity.fromProfile(archProfile, termId: 'spring2026')),
+        'spring2026_arch_5-1_a',
+      );
+
+      // Self-heal persisted broken BSCENGIN code using identity.department
+      const brokenIdentity = AppIdentity(
+        studentId: '20240106001',
+        name: 'TE Student',
+        department: 'Department of Textile Engineering',
+        departmentCode: 'BSCENGIN',
+        yearSemester: '2nd Year · 1st Semester',
+        section: 'A',
+        year: 2,
+        academicSemester: 1,
+        theorySection: 'A',
+        termId: 'fall2025',
+      );
+      expect(SectionKey.from(brokenIdentity, 'spring2026'), 'spring2026_te_2-1_a');
+      expect(SectionKey.displayLabel(brokenIdentity), 'TE · 2-1 · A');
+
+      // Empty theorySection with sessionalSection A1 derives theory section A
+      final labOnly = StudentProfile.fromJson(const <String, dynamic>{
+        'id': '20240108005',
+        'fullName': 'Lab Only ME',
+        'departmentName': 'Mechanical Engineering',
+        'year': 2,
+        'academicSemester': 1,
+        'theorySection': '',
+        'sessionalSection': 'A1',
+      });
+      expect(labOnly.theorySection, 'A');
+      expect(labOnly.section, 'A (Lab A1)');
+      expect(
+        SectionKey.from(AppIdentity.fromProfile(labOnly), 'spring2026'),
+        'spring2026_me_2-1_a',
+      );
+    });
+
+    test('currentTermIdProvider seeds synchronously from calendar default and AppPreferences', () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+
+      final defaultContainer = ProviderContainer(
+        overrides: [appPreferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(defaultContainer.dispose);
+      expect(defaultContainer.read(currentTermIdProvider), 'spring2026');
+
+      await prefs.setCachedCurrentTermId('fall2026');
+      final persistedContainer = ProviderContainer(
+        overrides: [appPreferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(persistedContainer.dispose);
+      expect(persistedContainer.read(currentTermIdProvider), 'fall2026');
+
+      await prefs.clearSession();
+      expect(prefs.cachedCurrentTermId, 'fall2026');
+    });
   });
 }

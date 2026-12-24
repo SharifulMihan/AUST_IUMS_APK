@@ -15,10 +15,9 @@ abstract final class SectionKey {
     final resolvedTerm = normalizeTermId(
       (termId != null && termId.trim().isNotEmpty) ? termId : identity.termId,
     );
-    final dept = normalizeDepartmentCode(
-      identity.departmentCode.trim().isNotEmpty
-          ? identity.departmentCode
-          : identity.department,
+    final dept = resolveDepartmentCode(
+      departmentCode: identity.departmentCode,
+      department: identity.department,
     );
     final yearSem = normalizeYearSemester(
       year: identity.year,
@@ -45,10 +44,9 @@ abstract final class SectionKey {
 
   /// Human-readable section chip label, e.g. `CSE · 3-2 · A`.
   static String displayLabel(AppIdentity identity) {
-    final dept = normalizeDepartmentCode(
-      identity.departmentCode.trim().isNotEmpty
-          ? identity.departmentCode
-          : identity.department,
+    final dept = resolveDepartmentCode(
+      departmentCode: identity.departmentCode,
+      department: identity.department,
     ).toUpperCase();
     final yearSem = normalizeYearSemester(
       year: identity.year,
@@ -81,13 +79,40 @@ abstract final class SectionKey {
     return cleaned.length > 14 ? cleaned.substring(0, 14) : cleaned;
   }
 
-  /// Normalizes department names or codes (e.g. `"Computer Science & Engineering"`,
-  /// `"CSE"`) → `"cse"`.
-  static String normalizeDepartmentCode(String raw) {
+  static bool _isGenericOrPlaceholderDept(String raw) {
     final upper = raw.trim().toUpperCase();
     if (upper.isEmpty || upper == 'N/A' || upper == 'AUST') {
-      return 'aust';
+      return true;
     }
+    final cleaned = upper.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return cleaned.isEmpty ||
+        cleaned == 'bscengin' ||
+        cleaned == 'bscengineering' ||
+        cleaned == 'bscinengineering' ||
+        cleaned == 'engineering' ||
+        cleaned == 'aust' ||
+        cleaned == 'na';
+  }
+
+  static bool _isCombinedMpe(String raw) {
+    final upper = raw.trim().toUpperCase();
+    if (upper.isEmpty) return false;
+    final hasIndustrial = upper.contains('INDUSTRIAL') ||
+        upper.contains('PRODUCTION') ||
+        RegExp(r'\bIPE\b').hasMatch(upper);
+    final hasMechanical = upper.contains('MECHANICAL') ||
+        RegExp(r'\bME\b').hasMatch(upper) ||
+        RegExp(r'\bM\.?E\.?\b').hasMatch(upper);
+    return (hasIndustrial && hasMechanical) || RegExp(r'\bMPE\b').hasMatch(upper);
+  }
+
+  /// Detects a canonical lowercase department code for any of AUST's 8
+  /// undergraduate departments (`cse`, `eee`, `ce`, `me`, `ipe`, `te`, `arch`,
+  /// `bba`), returning `null` for generic, empty, or ambiguous combined text
+  /// (such as `'B.Sc. Engineering'` or `'Mechanical & Production Engineering'`).
+  static String? tryDetectDepartmentCode(String raw) {
+    final upper = raw.trim().toUpperCase();
+    if (_isGenericOrPlaceholderDept(upper)) return null;
 
     if (upper.contains('COMPUTER SCIENCE') ||
         RegExp(r'\bCSE\b').hasMatch(upper)) {
@@ -102,8 +127,9 @@ abstract final class SectionKey {
     final hasIndustrial = upper.contains('INDUSTRIAL') ||
         upper.contains('PRODUCTION') ||
         RegExp(r'\bIPE\b').hasMatch(upper);
-    final hasMechanical =
-        upper.contains('MECHANICAL') || RegExp(r'\bME\b').hasMatch(upper);
+    final hasMechanical = upper.contains('MECHANICAL') ||
+        RegExp(r'\bME\b').hasMatch(upper) ||
+        RegExp(r'\bM\.?E\.?\b').hasMatch(upper);
     if (hasIndustrial && !hasMechanical) {
       return 'ipe';
     }
@@ -111,16 +137,61 @@ abstract final class SectionKey {
       return 'me';
     }
     if (hasIndustrial && hasMechanical) {
-      return 'mpe';
+      return null;
     }
-    if (upper.contains('TEXTILE') || RegExp(r'\bTE\b').hasMatch(upper)) {
+    if (upper.contains('TEXTILE') ||
+        RegExp(r'\bTE\b').hasMatch(upper) ||
+        RegExp(r'\bTXE\b').hasMatch(upper)) {
       return 'te';
     }
-    if (upper.contains('ARCHITECT') || RegExp(r'\bARCH\b').hasMatch(upper)) {
+    if (upper.contains('ARCHITECT') ||
+        RegExp(r'\bARCH\b').hasMatch(upper) ||
+        RegExp(r'\bB\.?\s*ARCH\b').hasMatch(upper)) {
       return 'arch';
     }
     if (upper.contains('BUSINESS') || RegExp(r'\bBBA\b').hasMatch(upper)) {
       return 'bba';
+    }
+    return null;
+  }
+
+  /// Resolves the canonical lowercase department code across [departmentCode],
+  /// [program], and [department], preferring specific matches over generic
+  /// placeholders (self-healing legacy values like `'BSCENGIN'`).
+  static String resolveDepartmentCode({
+    String departmentCode = '',
+    String program = '',
+    String department = '',
+  }) {
+    return tryDetectDepartmentCode(departmentCode) ??
+        tryDetectDepartmentCode(program) ??
+        tryDetectDepartmentCode(department) ??
+        (_isCombinedMpe(departmentCode) ||
+                _isCombinedMpe(program) ||
+                _isCombinedMpe(department)
+            ? 'mpe'
+            : (!_isGenericOrPlaceholderDept(department)
+                ? normalizeDepartmentCode(department)
+                : (!_isGenericOrPlaceholderDept(departmentCode)
+                    ? normalizeDepartmentCode(departmentCode)
+                    : (!_isGenericOrPlaceholderDept(program)
+                        ? normalizeDepartmentCode(program)
+                        : 'aust'))));
+  }
+
+  /// Normalizes department names or codes (e.g. `"Computer Science & Engineering"`,
+  /// `"CSE"`) → `"cse"`.
+  static String normalizeDepartmentCode(String raw) {
+    final upper = raw.trim().toUpperCase();
+    if (upper.isEmpty || upper == 'N/A' || upper == 'AUST') {
+      return 'aust';
+    }
+
+    final detected = tryDetectDepartmentCode(upper);
+    if (detected != null) return detected;
+
+    if (_isCombinedMpe(upper)) {
+      return 'mpe';
     }
 
     final cleaned = upper.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');

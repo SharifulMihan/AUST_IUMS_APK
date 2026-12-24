@@ -25,6 +25,8 @@ abstract final class SectionKeyHelper {
     '3-2',
     '4-1',
     '4-2',
+    '5-1',
+    '5-2',
   ];
 
   static const List<String> sections = <String>['a', 'b', 'c', 'd', 'all'];

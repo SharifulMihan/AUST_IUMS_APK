@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/background/background_tasks.dart';
+import '../core/identity/section_key.dart';
 import '../core/remote_config/data_manifest_service.dart';
 import '../design/theme/app_theme.dart';
 import 'providers.dart';
@@ -50,6 +51,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     if (!session.isAuthenticated || session.isDemo) return;
     final sectionKey = ref.read(sectionKeyProvider);
     if (sectionKey == null || sectionKey.isEmpty) return;
+    ref.read(userSectionCoordinatorProvider).setDesiredSectionKey(sectionKey);
     unawaited(
       ref.read(studentPresenceServiceProvider).recordActive(
             sectionKey: sectionKey,
@@ -79,8 +81,14 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
         final manifest = result.manifest;
         if (manifest != null) {
           if (manifest.currentTermId.isNotEmpty) {
-            ref.read(currentTermIdProvider.notifier).state =
-                manifest.currentTermId;
+            final normalizedTerm =
+                SectionKey.normalizeTermId(manifest.currentTermId);
+            ref.read(currentTermIdProvider.notifier).state = normalizedTerm;
+            unawaited(
+              ref
+                  .read(appPreferencesProvider)
+                  ?.setCachedCurrentTermId(normalizedTerm),
+            );
           }
           ref.read(syncWindowsProvider.notifier).state = manifest.syncWindows;
         }
@@ -124,6 +132,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
 
     ref.listen<String?>(sectionKeyProvider, (prev, next) {
       if (prev == next) return;
+      ref.read(userSectionCoordinatorProvider).setDesiredSectionKey(next);
       final prefs = ref.read(notificationPrefsProvider);
       unawaited(
         ref.read(pushServiceProvider).syncTopics(

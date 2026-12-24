@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 import '../../../core/identity/app_identity.dart';
+import '../../../core/identity/section_key.dart';
 import '../domain/models/routine_models.dart';
 import '../domain/models/student_profile.dart';
 
@@ -90,45 +91,20 @@ class RoutineCatalog {
     return null;
   }
 
-  /// Detects a student's department code (`BBA`, `CE`, `CSE`, `EEE`, `IPE`, `ME`)
-  /// from their IUMS profile program/department text.
+  /// Detects a student's department code (`ARCH`, `BBA`, `CE`, `CSE`, `EEE`,
+  /// `IPE`, `ME`, `TE`) from their IUMS profile program/department text.
   ///
   /// Checks `program` before `department` so both ME and IPE students under
   /// the shared Department of Mechanical and Production Engineering (MPE)
   /// resolve accurately.
   static String? detectDepartmentCode(StudentProfile profile) {
-    final programMatch = _matchDeptText(profile.program.toUpperCase());
+    final programMatch = _matchDeptText(profile.program);
     if (programMatch != null) return programMatch;
-    return _matchDeptText(profile.department.toUpperCase());
+    return _matchDeptText(profile.department);
   }
 
-  static String? _matchDeptText(String text) {
-    if (text.trim().isEmpty) return null;
-    if (text.contains('COMPUTER SCIENCE') || RegExp(r'\bCSE\b').hasMatch(text)) {
-      return 'CSE';
-    }
-    if (text.contains('ELECTRICAL') || RegExp(r'\bEEE\b').hasMatch(text)) {
-      return 'EEE';
-    }
-    if (text.contains('CIVIL') || RegExp(r'\bCE\b').hasMatch(text)) {
-      return 'CE';
-    }
-    final hasIndustrial = text.contains('INDUSTRIAL') ||
-        text.contains('PRODUCTION') ||
-        RegExp(r'\bIPE\b').hasMatch(text);
-    final hasMechanical =
-        text.contains('MECHANICAL') || RegExp(r'\bME\b').hasMatch(text);
-    if (hasIndustrial && !hasMechanical) {
-      return 'IPE';
-    }
-    if (hasMechanical && !hasIndustrial) {
-      return 'ME';
-    }
-    if (text.contains('BUSINESS') || RegExp(r'\bBBA\b').hasMatch(text)) {
-      return 'BBA';
-    }
-    return null;
-  }
+  static String? _matchDeptText(String text) =>
+      SectionKey.tryDetectDepartmentCode(text)?.toUpperCase();
 
   static String? detectTheorySection(StudentProfile profile) {
     final raw = profile.theorySection.isNotEmpty
@@ -237,8 +213,8 @@ class RoutineCatalog {
   /// Looks up the schedule using a persistent [AppIdentity] when the encrypted
   /// profile snapshot is unavailable or the IUMS session is expired.
   List<RoutineClass>? findRoutineForIdentity(AppIdentity identity) {
-    final deptCode = _matchDeptText(identity.departmentCode.toUpperCase()) ??
-        _matchDeptText(identity.department.toUpperCase());
+    final deptCode = _matchDeptText(identity.departmentCode) ??
+        _matchDeptText(identity.department);
     if (deptCode == null) return null;
 
     final yearSem = _resolveYearSemester(

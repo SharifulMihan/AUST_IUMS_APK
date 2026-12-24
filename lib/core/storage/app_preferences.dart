@@ -81,6 +81,7 @@ class AppPreferences {
   static const String _keySnoozedUpdateAtMs = 'snoozed_update_at_ms_v1';
   static const String _keyCachedUpdateJson = 'cached_update_manifest_json_v1';
   static const String _keyLastManifestFetchMs = 'last_manifest_fetch_ms_v1';
+  static const String _keyCachedCurrentTermId = 'cached_current_term_id_v1';
   static const String _keyNotificationPromptShown =
       'notification_prompt_shown_v1';
   static const String _keyNotifNotices = 'notif_notices_enabled_v1';
@@ -338,6 +339,20 @@ class AppPreferences {
       _keyLastManifestFetchMs,
       at.toUtc().millisecondsSinceEpoch,
     );
+  }
+
+  String? get cachedCurrentTermId {
+    final val = _prefs.getString(_keyCachedCurrentTermId)?.trim() ?? '';
+    return val.isEmpty ? null : val;
+  }
+
+  Future<void> setCachedCurrentTermId(String? termId) async {
+    final clean = termId?.trim() ?? '';
+    if (clean.isEmpty) {
+      await _prefs.remove(_keyCachedCurrentTermId);
+    } else {
+      await _prefs.setString(_keyCachedCurrentTermId, clean);
+    }
   }
 
   // ── Notification Permission Prompt ────────────────────────────────────────

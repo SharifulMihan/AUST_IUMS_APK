@@ -42,6 +42,8 @@ class HomeScreen extends ConsumerWidget {
     if (repo is CachedIumsRepository) {
       repo.requestForceRefresh();
     }
+    ref.read(userSectionCoordinatorProvider).clearServerConfirmation();
+    ref.invalidate(sectionSharedQuizzesProvider);
     ref.invalidate(profileProvider);
     ref.invalidate(profilePhotoProvider);
     ref.invalidate(resultsProvider);

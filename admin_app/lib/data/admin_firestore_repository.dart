@@ -219,6 +219,60 @@ class AdminFirestoreRepository {
     await batch.commit();
   }
 
+  /// Atomically moves an upcoming quiz from its current section key to
+  /// [targetSectionKey], deleting the old quiz and any attached reports.
+  Future<String> moveQuizSection({
+    required AdminQuizDoc quiz,
+    required String targetSectionKey,
+  }) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw StateError('Not signed in.');
+    }
+
+    final cleanTarget = targetSectionKey.trim().toLowerCase();
+    if (!SectionKeyHelper.isValid(cleanTarget)) {
+      throw ArgumentError('Invalid target section key.');
+    }
+    if (cleanTarget == quiz.sectionKey) {
+      throw ArgumentError('Target section is the same as the current section.');
+    }
+    if (!quiz.dateTime.isAfter(DateTime.now())) {
+      throw ArgumentError('Only upcoming quizzes can be moved.');
+    }
+
+    final oldQuizRef = _firestore
+        .collection('sections')
+        .doc(quiz.sectionKey)
+        .collection('quizzes')
+        .doc(quiz.id);
+    final reports = await oldQuizRef.collection('reports').get();
+
+    final newId = _uuid.v4().replaceAll('-', '');
+    final newQuizRef = _firestore
+        .collection('sections')
+        .doc(cleanTarget)
+        .collection('quizzes')
+        .doc(newId);
+
+    final batch = _firestore.batch();
+    batch.set(newQuizRef, <String, dynamic>{
+      'subjectName': quiz.subjectName.trim(),
+      'topic': quiz.topic.trim(),
+      'dateTime': Timestamp.fromDate(quiz.dateTime),
+      'createdByUid': user.uid,
+      'createdAt': FieldValue.serverTimestamp(),
+      'status': 'active',
+      'reportCount': 0,
+    });
+    for (final doc in reports.docs) {
+      batch.delete(doc.reference);
+    }
+    batch.delete(oldQuizRef);
+    await batch.commit();
+    return newId;
+  }
+
   Future<List<QuizReportDoc>> fetchQuizReports({
     required String sectionKey,
     required String quizId,

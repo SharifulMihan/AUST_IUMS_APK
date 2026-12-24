@@ -11,6 +11,7 @@ import '../core/cache/sync_policy.dart';
 import '../core/identity/app_identity.dart';
 import '../core/identity/section_key.dart';
 import '../core/identity/student_presence_service.dart';
+import '../core/identity/user_section_coordinator.dart';
 import '../core/network/feedback_service.dart';
 import '../core/network/iums_api_client.dart';
 import '../core/notifications/exam_notification_service.dart';
@@ -114,7 +115,17 @@ final syncWindowsProvider = StateProvider<List<SyncWindow>>(
 );
 
 /// Current academic term ID from the remote data manifest (e.g. `spring2026`).
-final currentTermIdProvider = StateProvider<String?>((ref) => null);
+/// Synchronously seeded from persisted cache (or bundled calendar default) so
+/// cold start never races between stale `fall2025_` and `spring2026_` keys.
+final currentTermIdProvider = StateProvider<String?>((ref) {
+  final cached = ref.watch(appPreferencesProvider)?.cachedCurrentTermId;
+  if (cached != null && cached.trim().isNotEmpty) {
+    return SectionKey.normalizeTermId(cached);
+  }
+  return SectionKey.normalizeTermId(
+    AustAcademicCalendar.defaultCalendar.termId,
+  );
+});
 
 /// Incremented whenever [DataManifestService.refresh] downloads an updated
 /// routine, academic calendar, or holiday dataset.
@@ -159,8 +170,14 @@ final pushServiceProvider = Provider<PushService>((ref) {
   return service;
 });
 
+final userSectionCoordinatorProvider = Provider<UserSectionCoordinator>(
+  (ref) => UserSectionCoordinator(),
+);
+
 final studentPresenceServiceProvider = Provider<StudentPresenceService>(
-  (ref) => StudentPresenceService(),
+  (ref) => StudentPresenceService(
+    coordinator: ref.watch(userSectionCoordinatorProvider),
+  ),
 );
 
 final dataManifestServiceProvider = Provider<DataManifestService>(
@@ -406,6 +423,7 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     try {
       await ref.read(studentPresenceServiceProvider).recordSignedOut();
     } catch (_) {}
+    ref.read(userSectionCoordinatorProvider).reset();
     final prefs = ref.read(appPreferencesProvider);
     await prefs?.clearSession();
     try {
@@ -520,7 +538,10 @@ final FutureProvider<StudentProfile> profileProvider =
       await ref.read(appPreferencesProvider)?.setLastStudentId(cleanId);
     } catch (_) {}
     if (!repo.isDemo) {
-      final identity = AppIdentity.fromProfile(profile);
+      final identity = AppIdentity.fromProfile(
+        profile,
+        termId: ref.read(currentTermIdProvider),
+      );
       await ref.read(appSessionProvider.notifier).saveIdentity(identity);
     }
   }
@@ -535,7 +556,10 @@ final appIdentityProvider = Provider<AppIdentity?>((ref) {
   }
   final profile = ref.watch(profileProvider).valueOrNull;
   if (profile == null) return null;
-  final derived = AppIdentity.fromProfile(profile);
+  final derived = AppIdentity.fromProfile(
+    profile,
+    termId: ref.read(currentTermIdProvider),
+  );
   return derived.isValid ? derived : null;
 });
 
@@ -925,7 +949,9 @@ final sharedQuizRepositoryProvider = Provider<SharedQuizRepository?>((ref) {
   if (!session.isAuthenticated || session.isDemo || repo.isDemo) return null;
   try {
     if (Firebase.apps.isEmpty) return null;
-    return SharedQuizRepository();
+    return SharedQuizRepository(
+      coordinator: ref.watch(userSectionCoordinatorProvider),
+    );
   } catch (_) {
     return null;
   }
@@ -959,6 +985,7 @@ final homeQuizzesProvider = Provider<List<ScheduledQuiz>>((ref) {
     pinnedSnapshots: personal.pinnedSnapshots,
     hiddenRemoteIds: personal.hiddenRemoteIds,
     currentUid: currentUid,
+    myCreatedRemoteIds: personal.myCreatedRemoteIds,
   );
 
   // Keep local countdown alarms synced with the merged visible list (including

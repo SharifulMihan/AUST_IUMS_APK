@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-import '../../features/shared/data/routine_catalog_service.dart';
 import '../../features/shared/domain/models/student_profile.dart';
 import '../utils/json_parse.dart';
 import 'section_key.dart';
@@ -53,10 +52,10 @@ class AppIdentity {
     StudentProfile profile, {
     String? termId,
   }) {
-    final detectedCode = RoutineCatalog.detectDepartmentCode(profile) ??
-        SectionKey.normalizeDepartmentCode(
-          profile.program.isNotEmpty ? profile.program : profile.department,
-        ).toUpperCase();
+    final detectedCode = SectionKey.resolveDepartmentCode(
+      program: profile.program,
+      department: profile.department,
+    ).toUpperCase();
 
     final normalizedTerm = SectionKey.normalizeTermId(
       (termId != null && termId.trim().isNotEmpty) ? termId : profile.batch,

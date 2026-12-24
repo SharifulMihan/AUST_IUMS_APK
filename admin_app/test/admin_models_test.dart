@@ -27,6 +27,21 @@ void main() {
       expect(fmt.label, 'CSE · 3-2 · A');
       expect(fmt.term, 'Spring 2026');
     });
+
+    test('supports Architecture 5th year semesters (5-1 and 5-2)', () {
+      expect(SectionKeyHelper.yearSemesters, containsAll(<String>['5-1', '5-2']));
+      final key = SectionKeyHelper.build(
+        term: 'spring2026',
+        dept: 'arch',
+        yearSem: '5-2',
+        section: 'a',
+      );
+      expect(key, 'spring2026_arch_5-2_a');
+      expect(SectionKeyHelper.isValid(key), isTrue);
+      final fmt = SectionKeyHelper.formatDisplay(key);
+      expect(fmt.label, 'ARCH · 5-2 · A');
+      expect(fmt.term, 'Spring 2026');
+    });
   });
 
   group('StudentStatsSummary', () {

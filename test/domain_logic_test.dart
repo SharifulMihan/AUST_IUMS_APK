@@ -3,7 +3,10 @@ import 'dart:io';
 
 import 'package:aust_iums/core/network/aust_notice_service.dart';
 import 'package:aust_iums/core/network/feedback_service.dart';
+import 'package:aust_iums/core/network/iums_api_client.dart';
 import 'package:aust_iums/core/network/iums_endpoints.dart';
+import 'package:aust_iums/core/identity/app_identity.dart';
+import 'package:aust_iums/core/identity/section_key.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/security/biometric_auth_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
@@ -14,6 +17,7 @@ import 'package:aust_iums/core/update/app_update_service.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
 import 'package:aust_iums/features/portal/presentation/iums_portal_screen.dart';
+import 'package:aust_iums/features/shared/data/live_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
 import 'package:aust_iums/features/shared/domain/models/attendance_models.dart';
 import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
@@ -785,6 +789,108 @@ void main() {
         message: 'Nice app!',
       );
       expect(blankPayload, contains('Sender: AUST Student'));
+    });
+
+    test('LiveIumsRepository promotes when gpa > 0 with ungraded carry and disambiguates MPE via gradesheet courses',
+        () async {
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      dio.httpClientAdapter = _StubDioAdapter((options) async {
+        final path = options.uri.path;
+        Object payload;
+        if (path.endsWith(IumsEndpoints.studentProfile)) {
+          payload = <String, dynamic>{
+            'id': '20240108011',
+            'fullName': 'ME Test Student',
+            'departmentName': 'Department of Mechanical and Production Engineering',
+            'year': 1,
+            'academicSemester': 2,
+            'theorySection': 'A',
+            'sessionalSection': 'A1',
+            'currentEnrolledSemesterName': 'Fall, 2025',
+          };
+        } else if (path.endsWith(IumsEndpoints.studentSummary)) {
+          payload = <String, dynamic>{
+            'id': '20240108011',
+            'programId': '110800',
+          };
+        } else if (path.contains('academic/gradesheet/')) {
+          payload = <Map<String, dynamic>>[
+            <String, dynamic>{
+              'semesterId': 202502,
+              'semesterName': 'Fall, 2025',
+              'year': 1,
+              'semester': 2,
+              'gpa': 3.55,
+              'cgpa': 3.55,
+              'semesterCrHr': 18.0,
+              'cumulativeCrHr': 36.0,
+              'regular': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'no': 'ME 1201',
+                  'title': 'Engineering Mechanics',
+                  'crhr': 3.0,
+                  'letterGrade': 'A',
+                  'gradePoint': 3.75,
+                },
+                <String, dynamic>{
+                  'no': 'ME 1203',
+                  'title': 'Thermodynamics',
+                  'crhr': 3.0,
+                  'letterGrade': 'A-',
+                  'gradePoint': 3.50,
+                },
+                <String, dynamic>{
+                  'no': 'IPE 1281',
+                  'title': 'Shop Practice',
+                  'crhr': 1.5,
+                  'letterGrade': 'A',
+                  'gradePoint': 3.75,
+                },
+              ],
+              'carry': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'no': 'MATH 1101',
+                  'title': 'Carry Math',
+                  'crhr': 3.0,
+                  'letterGrade': '',
+                  'gradePoint': 0.0,
+                },
+              ],
+            },
+          ];
+        } else {
+          payload = const <String, dynamic>{};
+        }
+        return ResponseBody.fromString(
+          jsonEncode(payload),
+          200,
+          headers: const <String, List<String>>{
+            Headers.contentTypeHeader: <String>['application/json'],
+          },
+        );
+      });
+
+      final client = IumsApiClient(
+        dioOverride: dio,
+        initialAccessToken: 'test_token',
+      );
+      final repo = LiveIumsRepository(client);
+      final profile = await repo.fetchProfile();
+
+      expect(profile.year, 2);
+      expect(profile.academicSemester, 1);
+      expect(profile.yearSemester, '2nd Year · 1st Semester');
+      expect(profile.batch, 'Spring, 2026');
+      expect(profile.program, 'B.Sc. in Mechanical Engineering');
+      expect(
+        SectionKey.from(AppIdentity.fromProfile(profile, termId: 'spring2026')),
+        'spring2026_me_2-1_a',
+      );
     });
 
     test('IumsPortalScreen validates initialUrl and trusted portal host', () {

@@ -50,9 +50,12 @@ class SharedQuizDoc {
   ScheduledQuiz toScheduledQuiz({
     required String? currentUid,
     required bool isPinned,
+    bool isKnownMine = false,
   }) {
-    final isMine =
-        currentUid != null && currentUid.isNotEmpty && createdByUid == currentUid;
+    final isMine = isKnownMine ||
+        (currentUid != null &&
+            currentUid.isNotEmpty &&
+            createdByUid == currentUid);
     return ScheduledQuiz(
       id: 'shared_${sectionKey}_$id',
       subjectName: subjectName,
@@ -112,6 +115,7 @@ abstract final class QuizListMerger {
     required List<ScheduledQuiz> pinnedSnapshots,
     required Set<String> hiddenRemoteIds,
     required String? currentUid,
+    Set<String> myCreatedRemoteIds = const <String>{},
   }) {
     final pinnedByRemoteId = <String, ScheduledQuiz>{
       for (final p in pinnedSnapshots)
@@ -128,9 +132,11 @@ abstract final class QuizListMerger {
       if (!doc.isActive) continue;
       activeRemoteIds.add(doc.id);
 
-      final isMine = currentUid != null &&
-          currentUid.isNotEmpty &&
-          doc.createdByUid == currentUid;
+      final isKnownMine = myCreatedRemoteIds.contains(doc.id);
+      final isMine = isKnownMine ||
+          (currentUid != null &&
+              currentUid.isNotEmpty &&
+              doc.createdByUid == currentUid);
       final isPinned = pinnedByRemoteId.containsKey(doc.id);
 
       // Local hide (unless pinned? Hide always hides from home).
@@ -145,6 +151,7 @@ abstract final class QuizListMerger {
         doc.toScheduledQuiz(
           currentUid: currentUid,
           isPinned: isPinned,
+          isKnownMine: isKnownMine,
         ),
       );
     }

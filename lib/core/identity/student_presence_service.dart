@@ -6,6 +6,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 import 'section_key.dart';
+import 'user_section_coordinator.dart';
 
 /// Privacy-preserving login & activity heartbeat writer for `users/{uid}`.
 ///
@@ -16,6 +17,7 @@ class StudentPresenceService {
   StudentPresenceService({
     this._auth,
     this._firestore,
+    this._coordinator,
     this.throttle = const Duration(minutes: 15),
     DateTime Function()? nowProvider,
     this._onWriteActive,
@@ -24,6 +26,7 @@ class StudentPresenceService {
 
   final FirebaseAuth? _auth;
   final FirebaseFirestore? _firestore;
+  final UserSectionCoordinator? _coordinator;
   final Duration throttle;
   final DateTime Function() _nowProvider;
   final Future<void> Function({
@@ -63,6 +66,7 @@ class StudentPresenceService {
   }) async {
     final cleanKey = sectionKey.trim().toLowerCase();
     if (!SectionKey.isValid(cleanKey)) return;
+    if (_coordinator?.isStaleSectionKey(cleanKey) == true) return;
 
     final now = _nowProvider();
     if (!force &&
@@ -93,7 +97,9 @@ class StudentPresenceService {
 
     if (!_hasFirebaseReady) return;
 
-    try {
+    Future<void> writePresence() async {
+      if (_coordinator?.isStaleSectionKey(cleanKey) == true) return;
+
       final auth = _auth ?? FirebaseAuth.instance;
       final firestore = _firestore ?? FirebaseFirestore.instance;
 
@@ -103,44 +109,48 @@ class StudentPresenceService {
         user = cred.user;
       }
       if (user == null) return;
+      if (_coordinator?.isStaleSectionKey(cleanKey) == true) return;
 
       final userRef = firestore.collection('users').doc(user.uid);
-      final today = _utcDayString(now);
-
-      var quizCreatesToday = 0;
-      var quizCreateDay = today;
-      try {
-        final snap = await userRef.get();
-        final data = snap.data();
-        if (data != null) {
-          final existingDay = (data['quizCreateDay'] ?? '').toString();
-          final existingCount = data['quizCreatesToday'] is int
-              ? data['quizCreatesToday'] as int
-              : 0;
-          if (existingDay.isNotEmpty &&
-              RegExp(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$').hasMatch(existingDay)) {
-            quizCreateDay = existingDay;
-            quizCreatesToday =
-                existingCount.clamp(0, 10);
-          }
-        }
-      } catch (_) {
-        // Offline or cold cache: fall back to safe defaults for merge write.
-      }
-
-      final payload = <String, dynamic>{
+      final updatePayload = <String, dynamic>{
         'sectionKey': cleanKey,
-        'quizCreatesToday': quizCreatesToday,
-        'quizCreateDay': quizCreateDay,
         'isLoggedIn': true,
         'lastSeenAt': FieldValue.serverTimestamp(),
         'platform': platform,
         'appVersion': ?normalizedVersion,
       };
 
-      await userRef.set(payload, SetOptions(merge: true));
+      try {
+        await userRef.update(updatePayload);
+      } on FirebaseException catch (e) {
+        if (e.code != 'not-found') rethrow;
+        final today = _utcDayString(now);
+        await userRef.set(
+          <String, dynamic>{
+            'sectionKey': cleanKey,
+            'quizCreatesToday': 0,
+            'quizCreateDay': today,
+            'isLoggedIn': true,
+            'lastSeenAt': FieldValue.serverTimestamp(),
+            'platform': platform,
+            'appVersion': ?normalizedVersion,
+          },
+          SetOptions(merge: true),
+        );
+      }
+
+      _coordinator?.markServerConfirmed(uid: user.uid, sectionKey: cleanKey);
       _lastHeartbeatAt = now;
       _lastSectionKey = cleanKey;
+    }
+
+    try {
+      final coordinator = _coordinator;
+      if (coordinator != null) {
+        await coordinator.runSerialized(writePresence);
+      } else {
+        await writePresence();
+      }
     } catch (_) {
       // Presence tracking is strictly best-effort and must never disrupt UX.
     }
@@ -150,6 +160,7 @@ class StudentPresenceService {
   Future<void> recordSignedOut({String? sectionKey}) async {
     _lastHeartbeatAt = null;
     _lastSectionKey = null;
+    _coordinator?.reset();
 
     if (_onWriteSignedOut != null) {
       await _onWriteSignedOut();
@@ -158,7 +169,7 @@ class StudentPresenceService {
 
     if (!_hasFirebaseReady) return;
 
-    try {
+    Future<void> writeSignOut() async {
       final auth = _auth ?? FirebaseAuth.instance;
       final user = auth.currentUser;
       if (user == null) return;
@@ -169,6 +180,15 @@ class StudentPresenceService {
         'isLoggedIn': false,
         'lastSeenAt': FieldValue.serverTimestamp(),
       }).timeout(const Duration(seconds: 3));
+    }
+
+    try {
+      final coordinator = _coordinator;
+      if (coordinator != null) {
+        await coordinator.runSerialized(writeSignOut);
+      } else {
+        await writeSignOut();
+      }
     } catch (_) {
       // No-op if offline, doc does not exist, or request times out.
     }
