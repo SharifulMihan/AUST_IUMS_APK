@@ -19,6 +19,7 @@ class ProfileScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final profileAsync = ref.watch(profileProvider);
     final photoBytes = ref.watch(profilePhotoProvider).valueOrNull;
+    final cgpaUnlocked = ref.watch(cgpaUnlockedProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Student Profile')),
@@ -122,7 +123,9 @@ class ProfileScreen extends ConsumerWidget {
                   _DetailRow(
                     icon: Icons.verified_outlined,
                     label: 'Academic Standing',
-                    value: profile.standing,
+                    value: cgpaUnlocked
+                        ? profile.standing
+                        : 'Locked (unlock in Results)',
                   ),
                 ],
               ),

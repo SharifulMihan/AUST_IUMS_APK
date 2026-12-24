@@ -115,6 +115,9 @@ class PushService {
 
   bool get isFcmAvailable => _fcmAvailable;
 
+  @visibleForTesting
+  String? get debugLastSectionKey => _lastSectionKey;
+
   static String? _defaultCurrentUid() {
     try {
       if (Firebase.apps.isEmpty) return null;
@@ -307,9 +310,7 @@ class PushService {
     bool forceResubscribe = false,
   }) async {
     _lastPrefs = prefs;
-    if (sectionKey != null) {
-      _lastSectionKey = sectionKey;
-    }
+    _lastSectionKey = sectionKey;
     final transport = _resolveTransport();
     if (transport == null) return;
 
@@ -343,6 +344,7 @@ class PushService {
   /// Unsubscribes the active section topic on explicit sign-out while keeping
   /// `all_users` active for public notices.
   Future<void> unsubscribeSectionTopic() async {
+    _lastSectionKey = null;
     final transport = _resolveTransport();
     final previous = _prefs?.subscribedSectionTopic;
     if (previous != null && transport != null) {

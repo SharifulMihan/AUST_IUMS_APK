@@ -1,4 +1,5 @@
 import 'package:aust_iums/core/background/background_tasks.dart';
+import 'package:aust_iums/core/identity/app_identity.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/notifications/notification_channels.dart';
 import 'package:aust_iums/core/push/push_service.dart';
@@ -73,6 +74,30 @@ void main() {
       expect(
         PushDeepLink.resolveFromLocalPayload('route:/notices'),
         '/notices',
+      );
+      expect(
+        PushDeepLink.resolveFromData(
+          const <String, dynamic>{'route': '/holidays'},
+        ),
+        '/holidays',
+      );
+      expect(
+        PushDeepLink.resolveFromData(
+          const <String, dynamic>{'route': '/portal?url=https://evil.example'},
+        ),
+        isNull,
+      );
+      expect(
+        PushDeepLink.resolveFromData(
+          const <String, dynamic>{'route': '/signin'},
+        ),
+        isNull,
+      );
+      expect(
+        PushDeepLink.resolveFromData(
+          const <String, dynamic>{'route': '//evil.example/path'},
+        ),
+        isNull,
       );
     });
   });
@@ -223,6 +248,41 @@ void main() {
           .length;
       expect(countAfter, 2);
     });
+
+    test('clears cached section key on sign-out and null syncTopics so token refresh never re-subscribes',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      final transport = _FakeTopicTransport();
+      final service = PushService(
+        notificationService: ExamNotificationService(),
+        prefs: prefs,
+        transport: transport,
+      );
+
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        sectionKey: 'spring2026_cse_3-2_a',
+      );
+      expect(service.debugLastSectionKey, 'spring2026_cse_3-2_a');
+
+      // Explicit sign-out clears the in-memory section key.
+      await service.unsubscribeSectionTopic();
+      expect(service.debugLastSectionKey, isNull);
+
+      // Re-subscribe then pass null sectionKey -> also clears in-memory key.
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        sectionKey: 'spring2026_cse_3-2_a',
+      );
+      expect(service.debugLastSectionKey, 'spring2026_cse_3-2_a');
+
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        sectionKey: null,
+      );
+      expect(service.debugLastSectionKey, isNull);
+    });
   });
 
   group('BackgroundTasks fallback notice diffing', () {
@@ -251,6 +311,37 @@ void main() {
         seenIds: const <String>{'101'},
       );
       expect(unseen.map((n) => n.id).toList(), ['102']);
+    });
+
+    test('resolves active student account ID for scoped seen-notice keys',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+
+      expect(BackgroundTasks.resolveAccountId(prefs), isNull);
+
+      await prefs.setLastStudentId('20230104099');
+      expect(BackgroundTasks.resolveAccountId(prefs), '20230104099');
+
+      await prefs.saveAppIdentity(
+        const AppIdentity(
+          studentId: '20230104088',
+          name: 'Test Student',
+          department: 'Computer Science and Engineering',
+          departmentCode: 'CSE',
+          yearSemester: '3rd Year · 2nd Semester',
+          section: 'A',
+        ),
+      );
+      expect(BackgroundTasks.resolveAccountId(prefs), '20230104088');
+
+      // Writing seen IDs under the resolved account does not leak into legacy key.
+      await prefs.markNoticesSeenFor(
+        BackgroundTasks.resolveAccountId(prefs),
+        const <String>['5001'],
+      );
+      expect(prefs.seenNoticeIdsFor('20230104088'), contains('5001'));
+      expect(prefs.seenNoticeIds, isEmpty);
     });
   });
 }

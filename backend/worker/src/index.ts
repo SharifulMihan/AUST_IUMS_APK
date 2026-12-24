@@ -1,13 +1,14 @@
 import { verifyBearerSecret, verifyFirebaseIdToken } from './auth';
 import { sendFcmTopicMessage } from './fcm';
 import { cleanupExpiredQuizzes, isAdminUser, readQuizDocument } from './firestore';
-import { checkAndPushNewNotices } from './notices';
+import { checkAndPushNewNotices, getOfficialNotices } from './notices';
 import type { Env } from './types';
 
 const SECTION_KEY_RE = /^[a-z0-9_-]{5,40}$/;
 const QUIZ_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const MAX_QUIZ_AGE_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_QUIZ_NOTIFIES_PER_DAY = 10;
+const MAX_FEEDBACK_PER_DAY = 5;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -90,20 +91,27 @@ async function handleQuizNotify(request: Request, env: Env): Promise<Response> {
   const title = `New quiz added: ${quiz.subjectName}`;
   const msgBody = `${quiz.subjectName} · ${when}. Added by a classmate.`;
 
-  await sendFcmTopicMessage(env, {
-    topic: `sec_${sectionKey}`,
-    title,
-    body: msgBody,
-    channelId: 'quizzes',
-    data: {
-      type: 'quiz_new',
-      sectionKey,
-      quizId,
-      createdByUid: verified.uid,
+  // Claim the dedupe slot before the FCM call to narrow concurrent TOCTOU races.
+  await env.STATE.put(dedupeKey, 'pending', { expirationTtl: 7 * 24 * 60 * 60 });
+  try {
+    await sendFcmTopicMessage(env, {
+      topic: `sec_${sectionKey}`,
       title,
       body: msgBody,
-    },
-  });
+      channelId: 'quizzes',
+      data: {
+        type: 'quiz_new',
+        sectionKey,
+        quizId,
+        createdByUid: verified.uid,
+        title,
+        body: msgBody,
+      },
+    });
+  } catch (err) {
+    await env.STATE.delete(dedupeKey);
+    throw err;
+  }
 
   await env.STATE.put(dedupeKey, '1', { expirationTtl: 7 * 24 * 60 * 60 });
   await env.STATE.put(rateKey, String(currentCount + 1), {
@@ -128,7 +136,8 @@ async function handleAdminQuizNotify(request: Request, env: Env): Promise<Respon
     return json({ error: 'Forbidden' }, 403);
   }
 
-  const authorized = verified.adminClaim || (await isAdminUser(env, verified.uid));
+  // Always check live Firestore admin status so revocations take effect immediately.
+  const authorized = await isAdminUser(env, verified.uid);
   if (!authorized) {
     return json({ error: 'Admin access required' }, 403);
   }
@@ -188,7 +197,7 @@ async function handleAdminQuizNotify(request: Request, env: Env): Promise<Respon
 }
 
 async function handleAdminDataUpdated(request: Request, env: Env): Promise<Response> {
-  if (!verifyBearerSecret(request.headers.get('Authorization'), env.ADMIN_PUSH_KEY)) {
+  if (!(await verifyBearerSecret(request.headers.get('Authorization'), env.ADMIN_PUSH_KEY))) {
     return json({ error: 'Unauthorized' }, 401);
   }
 
@@ -203,7 +212,7 @@ async function handleAdminDataUpdated(request: Request, env: Env): Promise<Respo
 }
 
 async function handleAdminTestNotice(request: Request, env: Env): Promise<Response> {
-  if (!verifyBearerSecret(request.headers.get('Authorization'), env.ADMIN_PUSH_KEY)) {
+  if (!(await verifyBearerSecret(request.headers.get('Authorization'), env.ADMIN_PUSH_KEY))) {
     return json({ error: 'Unauthorized' }, 401);
   }
 
@@ -235,27 +244,157 @@ async function handleAdminTestNotice(request: Request, env: Env): Promise<Respon
   return json({ ok: true });
 }
 
+function sanitizeAsciiHeader(input: string, maxLen = 100): string {
+  const cleaned = input
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[^\x20-\x7E]/g, '')
+    .trim();
+  if (!cleaned) return 'AUST IUMS Student Feedback';
+  return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
+}
+
+function ntfyTagsForCategory(category: string): string {
+  const lower = category.toLowerCase();
+  if (lower.includes('bug')) return 'bug,mobile_phone';
+  if (lower.includes('feature') || lower.includes('idea')) return 'bulb,sparkles';
+  if (lower.includes('ui') || lower.includes('design')) return 'art,sparkles';
+  return 'speech_balloon,mortar_board';
+}
+
+async function handleFeedback(request: Request, env: Env): Promise<Response> {
+  const auth = request.headers.get('Authorization') ?? '';
+  if (!auth.startsWith('Bearer ')) {
+    return json({ error: 'Missing Firebase ID token' }, 401);
+  }
+
+  const verified = await verifyFirebaseIdToken(env, auth.slice(7).trim());
+  if (!verified) {
+    return json({ error: 'Invalid Firebase ID token' }, 401);
+  }
+
+  const topic = (env.NTFY_FEEDBACK_TOPIC ?? '').trim();
+  if (!topic) {
+    return json({ error: 'Feedback service not configured' }, 503);
+  }
+
+  let body: {
+    senderName?: unknown;
+    category?: unknown;
+    subject?: unknown;
+    message?: unknown;
+  };
+  try {
+    body = (await request.json()) as {
+      senderName?: unknown;
+      category?: unknown;
+      subject?: unknown;
+      message?: unknown;
+    };
+  } catch {
+    return json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const rawSender = typeof body.senderName === 'string' ? body.senderName.trim() : '';
+  const senderName = (rawSender || 'AUST Student').slice(0, 80);
+  const rawCategory = typeof body.category === 'string' ? body.category.trim() : '';
+  const category = (rawCategory || 'General').slice(0, 40);
+  const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+
+  if (subject.length < 3 || subject.length > 120) {
+    return json({ error: 'Subject must be 3 to 120 characters' }, 400);
+  }
+  if (message.length < 8 || message.length > 2000) {
+    return json({ error: 'Message must be 8 to 2000 characters' }, 400);
+  }
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const rateKey = `feedbackrate:${verified.uid}:${todayKey}`;
+  const currentCount = Number.parseInt((await env.STATE.get(rateKey)) ?? '0', 10) || 0;
+  if (currentCount >= MAX_FEEDBACK_PER_DAY) {
+    return json({ error: 'Daily feedback limit reached' }, 429);
+  }
+
+  const payload = [
+    `Sender: ${senderName}`,
+    `Topic: ${category}`,
+    `Subject: ${subject}`,
+    '---',
+    message,
+  ].join('\n');
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'text/plain; charset=utf-8',
+    Title: sanitizeAsciiHeader(`[${category}] ${subject}`),
+    Tags: ntfyTagsForCategory(category),
+    Priority: 'default',
+  };
+  const ntfyToken = (env.NTFY_AUTH_TOKEN ?? '').trim();
+  if (ntfyToken) {
+    headers.Authorization = `Bearer ${ntfyToken}`;
+  }
+
+  const ntfyRes = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+    method: 'POST',
+    headers,
+    body: payload,
+  });
+
+  if (!ntfyRes.ok) {
+    return json({ error: 'Failed to deliver feedback' }, 502);
+  }
+
+  await env.STATE.put(rateKey, String(currentCount + 1), {
+    expirationTtl: 36 * 60 * 60,
+  });
+
+  return json({ ok: true });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, '') || '/';
+    try {
+      const url = new URL(request.url);
+      const path = url.pathname.replace(/\/+$/, '') || '/';
 
-    if (request.method === 'GET' && path === '/health') {
-      return json({ ok: true, service: 'aust-iums-worker' });
+      if (request.method === 'GET' && path === '/health') {
+        return json({ ok: true, service: 'aust-iums-worker' });
+      }
+      if (request.method === 'GET' && path === '/notices') {
+        try {
+          const payload = await getOfficialNotices(env);
+          return new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'public, max-age=300',
+            },
+          });
+        } catch (err) {
+          console.error('Failed to serve /notices', err);
+          return json({ error: 'Unable to fetch AUST notices' }, 502);
+        }
+      }
+      if (request.method === 'POST' && path === '/feedback') {
+        return await handleFeedback(request, env);
+      }
+      if (request.method === 'POST' && path === '/quiz/notify') {
+        return await handleQuizNotify(request, env);
+      }
+      if (request.method === 'POST' && path === '/admin/quiz/notify') {
+        return await handleAdminQuizNotify(request, env);
+      }
+      if (request.method === 'POST' && path === '/admin/data-updated') {
+        return await handleAdminDataUpdated(request, env);
+      }
+      if (request.method === 'POST' && path === '/admin/test-notice') {
+        return await handleAdminTestNotice(request, env);
+      }
+      return json({ error: 'Not found' }, 404);
+    } catch (err) {
+      console.error('Unhandled worker error', err);
+      return json({ error: 'Internal server error' }, 500);
     }
-    if (request.method === 'POST' && path === '/quiz/notify') {
-      return handleQuizNotify(request, env);
-    }
-    if (request.method === 'POST' && path === '/admin/quiz/notify') {
-      return handleAdminQuizNotify(request, env);
-    }
-    if (request.method === 'POST' && path === '/admin/data-updated') {
-      return handleAdminDataUpdated(request, env);
-    }
-    if (request.method === 'POST' && path === '/admin/test-notice') {
-      return handleAdminTestNotice(request, env);
-    }
-    return json({ error: 'Not found' }, 404);
   },
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {

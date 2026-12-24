@@ -160,15 +160,52 @@ class UserSectionCoordinator {
           (forceServerSync && (!readFromServer || isFromCache));
 
       if (needsWrite) {
-        await userRef.set(
-          <String, dynamic>{
+        if (exists) {
+          final updatePayload = <String, dynamic>{
             'sectionKey': cleanKey,
-            'quizCreatesToday': existingDay == today ? existingCount : 0,
-            'quizCreateDay': today,
-          },
-          SetOptions(merge: true),
-        );
-        markServerConfirmed(uid: uid, sectionKey: cleanKey);
+            if (existingSection != cleanKey)
+              'sectionChangedAt': FieldValue.serverTimestamp(),
+            if (existingDay != today && readFromServer && !isFromCache) ...<String, dynamic>{
+              'quizCreatesToday': 0,
+              'quizCreateDay': today,
+            },
+          };
+          await userRef.set(updatePayload, SetOptions(merge: true));
+          markServerConfirmed(uid: uid, sectionKey: cleanKey);
+        } else if (readFromServer) {
+          await userRef.set(
+            <String, dynamic>{
+              'sectionKey': cleanKey,
+              'quizCreatesToday': existingDay == today ? existingCount : 0,
+              'quizCreateDay': today,
+              'sectionChangedAt': FieldValue.serverTimestamp(),
+            },
+            SetOptions(merge: true),
+          );
+          markServerConfirmed(uid: uid, sectionKey: cleanKey);
+        } else {
+          // Offline/unverified read: avoid overwriting quizCreatesToday on an
+          // existing server document.
+          try {
+            await userRef.update(<String, dynamic>{
+              'sectionKey': cleanKey,
+              'sectionChangedAt': FieldValue.serverTimestamp(),
+            });
+            markServerConfirmed(uid: uid, sectionKey: cleanKey);
+          } on FirebaseException catch (e) {
+            if (e.code != 'not-found') rethrow;
+            await userRef.set(
+              <String, dynamic>{
+                'sectionKey': cleanKey,
+                'quizCreatesToday': 0,
+                'quizCreateDay': today,
+                'sectionChangedAt': FieldValue.serverTimestamp(),
+              },
+              SetOptions(merge: true),
+            );
+            markServerConfirmed(uid: uid, sectionKey: cleanKey);
+          }
+        }
       } else if (readFromServer && !isFromCache && existingSection == cleanKey) {
         markServerConfirmed(uid: uid, sectionKey: cleanKey);
       }

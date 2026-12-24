@@ -3,7 +3,93 @@ import type { Env } from './types';
 
 const NOTICE_URL = 'https://aust.edu/notice';
 const KV_LAST_NOTICE_IDS = 'lastNoticeIds';
+const KV_CACHED_NOTICES = 'cachedNoticesPayload_v1';
+const KV_STALE_NOTICES = 'cachedNoticesStale_v1';
 const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
+const MAX_PARSED_NOTICES = 100;
+const MAX_STORED_NOTICE_IDS = 250;
+const MAX_CACHED_NOTICES = 60;
+const NOTICES_CACHE_TTL_SEC = 900; // 15 minutes
+const NOTICES_STALE_TTL_SEC = 604800; // 7 days
+
+const BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+export interface CachedNoticesPayload {
+  fetchedAtMs: number;
+  notices: ScrapedNotice[];
+}
+
+function parseCachedNoticesPayload(raw: string | null): CachedNoticesPayload | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<CachedNoticesPayload>;
+    if (typeof parsed.fetchedAtMs === 'number' && Array.isArray(parsed.notices)) {
+      return {
+        fetchedAtMs: parsed.fetchedAtMs,
+        notices: parsed.notices,
+      };
+    }
+  } catch {
+    // Ignore malformed cache entry.
+  }
+  return null;
+}
+
+/**
+ * Returns official AUST notices cached in KV (`15m` fresh, `7d` stale fallback)
+ * so mobile clients blocked by carrier/TLS/WAF issues can fetch via the edge.
+ */
+export async function getOfficialNotices(env: Env): Promise<CachedNoticesPayload> {
+  const cached = parseCachedNoticesPayload(await env.STATE.get(KV_CACHED_NOTICES));
+  if (cached && cached.notices.length > 0) {
+    return cached;
+  }
+
+  let fetchError: unknown = null;
+  try {
+    const res = await fetch(NOTICE_URL, {
+      headers: {
+        Accept: 'text/html,application/xhtml+xml,*/*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'User-Agent': BROWSER_USER_AGENT,
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`aust.edu/notice returned HTTP ${res.status}`);
+    }
+    const html = await res.text();
+    const notices = parseNoticeListHtml(html).slice(0, MAX_CACHED_NOTICES);
+    if (notices.length > 0) {
+      const payload: CachedNoticesPayload = {
+        fetchedAtMs: Date.now(),
+        notices,
+      };
+      const serialized = JSON.stringify(payload);
+      await Promise.all([
+        env.STATE.put(KV_CACHED_NOTICES, serialized, {
+          expirationTtl: NOTICES_CACHE_TTL_SEC,
+        }),
+        env.STATE.put(KV_STALE_NOTICES, serialized, {
+          expirationTtl: NOTICES_STALE_TTL_SEC,
+        }),
+      ]);
+      return payload;
+    }
+    fetchError = new Error('No notices parsed from aust.edu/notice');
+  } catch (err) {
+    fetchError = err;
+  }
+
+  const stale = parseCachedNoticesPayload(await env.STATE.get(KV_STALE_NOTICES));
+  if (stale && stale.notices.length > 0) {
+    return stale;
+  }
+
+  throw fetchError instanceof Error
+    ? fetchError
+    : new Error('Unable to fetch AUST notices');
+}
 
 export interface ScrapedNotice {
   id: string;
@@ -157,7 +243,8 @@ export async function checkAndPushNewNotices(env: Env): Promise<{
     return { seeded: false, pushed: 0 };
   }
 
-  const latestIds = parsed.slice(0, 50).map((n) => n.id);
+  const windowParsed = parsed.slice(0, MAX_PARSED_NOTICES);
+  const latestIds = windowParsed.map((n) => n.id);
   const storedRaw = await env.STATE.get(KV_LAST_NOTICE_IDS);
 
   // First run: only seed KV so existing notices do not cause a push storm.
@@ -166,8 +253,21 @@ export async function checkAndPushNewNotices(env: Env): Promise<{
     return { seeded: true, pushed: 0 };
   }
 
-  const seenSet = new Set<string>(JSON.parse(storedRaw) as string[]);
-  const recent = filterRecentNotices(parsed, Date.now());
+  let storedList: unknown;
+  try {
+    storedList = JSON.parse(storedRaw);
+  } catch {
+    storedList = null;
+  }
+  if (!Array.isArray(storedList)) {
+    await env.STATE.put(KV_LAST_NOTICE_IDS, JSON.stringify(latestIds));
+    return { seeded: true, pushed: 0 };
+  }
+
+  const seenSet = new Set<string>(
+    storedList.filter((v): v is string => typeof v === 'string'),
+  );
+  const recent = filterRecentNotices(windowParsed, Date.now());
   const fresh = recent.filter((n) => !seenSet.has(n.id));
 
   if (fresh.length === 0) {
@@ -206,8 +306,12 @@ export async function checkAndPushNewNotices(env: Env): Promise<{
     });
   }
 
-  const mergedIds = [...latestIds, ...Array.from(seenSet)];
-  const deduped = Array.from(new Set(mergedIds)).slice(0, 50);
+  const mergedIds = [
+    ...fresh.map((n) => n.id),
+    ...latestIds,
+    ...Array.from(seenSet),
+  ];
+  const deduped = Array.from(new Set(mergedIds)).slice(0, MAX_STORED_NOTICE_IDS);
   await env.STATE.put(KV_LAST_NOTICE_IDS, JSON.stringify(deduped));
 
   return { seeded: false, pushed: fresh.length };

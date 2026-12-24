@@ -122,9 +122,21 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
           session.studentId ??
           ref.read(appPreferencesProvider)?.lastStudentId ??
           '';
+      final lockedId = normalizeStudentAccountId(defaultId);
 
       final entered = await _showCredentialDialog(defaultStudentId: defaultId);
       if (entered == null || !mounted) return;
+
+      if (lockedId != null && entered.studentId != lockedId) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Sign out first before enabling Auto-Sync for a different account.',
+            ),
+          ),
+        );
+        return;
+      }
 
       if (!session.isDemo) {
         final ok = await ref.read(iumsApiClientProvider).silentLogin(
@@ -167,8 +179,9 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
   Future<({String studentId, String password})?> _showCredentialDialog({
     required String defaultStudentId,
   }) {
+    final lockedId = normalizeStudentAccountId(defaultStudentId);
     final idController = TextEditingController(
-      text: defaultStudentId == 'N/A' ? '' : defaultStudentId,
+      text: lockedId ?? (defaultStudentId == 'N/A' ? '' : defaultStudentId),
     );
     final pwController = TextEditingController();
     var obscure = true;
@@ -189,9 +202,13 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
               const SizedBox(height: AppSpacing.md),
               TextField(
                 controller: idController,
-                decoration: const InputDecoration(
+                readOnly: lockedId != null,
+                decoration: InputDecoration(
                   labelText: 'IUMS Student ID',
-                  prefixIcon: Icon(Icons.badge_outlined),
+                  prefixIcon: const Icon(Icons.badge_outlined),
+                  helperText: lockedId != null
+                      ? 'Sign out first to use a different account'
+                      : null,
                 ),
               ),
               const SizedBox(height: AppSpacing.sm),

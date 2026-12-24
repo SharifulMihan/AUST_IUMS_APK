@@ -26,19 +26,19 @@ jobs:
 
       - name: Validate datasets against JSON Schemas (fail fast on invalid data)
         run: |
-          npm install --no-save ajv-cli
-          npx ajv validate -s schemas/manifest.schema.json -d manifest.json
+          npm install --no-save --ignore-scripts ajv-cli@5.0.0
+          npx --no-install ajv validate -s schemas/manifest.schema.json -d manifest.json
           for f in routines/*.json; do
             echo "Validating $f..."
-            npx ajv validate -s schemas/routine.schema.json -d "$f"
+            npx --no-install ajv validate -s schemas/routine.schema.json -d "$f"
           done
           for f in calendar/*.json; do
             echo "Validating $f..."
-            npx ajv validate -s schemas/calendar.schema.json -d "$f"
+            npx --no-install ajv validate -s schemas/calendar.schema.json -d "$f"
           done
           for f in holidays/*.json; do
             echo "Validating $f..."
-            npx ajv validate -s schemas/holidays.schema.json -d "$f"
+            npx --no-install ajv validate -s schemas/holidays.schema.json -d "$f"
           done
 
       - name: Recompute SHA-256 checksums and auto-bump changed versions

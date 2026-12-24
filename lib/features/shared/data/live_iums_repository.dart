@@ -266,11 +266,21 @@ class LiveIumsRepository implements IumsRepository {
         var promotedLabel = profile.yearSemester;
         var promotedBatch = profile.batch;
 
+        final deptCode = SectionKey.resolveDepartmentCode(
+          program: profile.program,
+          department: profile.department,
+        );
+        final maxYear = deptCode == 'arch' ? 5 : 4;
+        final isFinalTermCompleted =
+            latest.year >= maxYear && latest.semester >= 2;
+
         if (latest.year > 0 &&
             latest.semester > 0 &&
+            !isFinalTermCompleted &&
             (latest.allCoursesGraded || latest.gpa > 0)) {
-          final nextYear =
+          final rawNextYear =
               latest.semester >= 2 ? latest.year + 1 : latest.year;
+          final nextYear = rawNextYear > maxYear ? maxYear : rawNextYear;
           final nextSem = latest.semester >= 2 ? 1 : 2;
           final shouldPromote = (promotedYear == 0) ||
               (nextYear > promotedYear) ||
@@ -673,15 +683,18 @@ class LiveIumsRepository implements IumsRepository {
 
   @override
   Future<List<NoticeItem>> fetchNotices() async {
-    // Primary: live official notices from https://aust.edu/notice
+    // Primary: live official notices from https://aust.edu/notice (with Worker fallback)
+    Object? officialError;
     try {
       final official = await _noticeService.fetchOfficialNotices();
       if (official.isNotEmpty) {
         return AustNoticeService.filterRecent(official, _clock());
       }
-    } catch (_) {}
+    } catch (err) {
+      officialError = err;
+    }
 
-    // Secondary fallback: IUMS personal notifications if aust.edu is unreachable
+    // Secondary fallback: IUMS personal notifications if aust.edu & Worker are unreachable
     if (_client.hasToken) {
       try {
         final response = await _client.getJson(IumsEndpoints.notifications);
@@ -689,10 +702,19 @@ class LiveIumsRepository implements IumsRepository {
             ? JsonParse.asMapList(response.data)
             : JsonParse.asMapList(JsonParse.asMap(response.data)['entries']);
         final parsed = entries.map(NoticeItem.fromJson).toList(growable: false);
-        return AustNoticeService.filterRecent(parsed, _clock());
+        if (parsed.isNotEmpty) {
+          return AustNoticeService.filterRecent(parsed, _clock());
+        }
       } on SessionExpiredFailure {
         rethrow;
       } catch (_) {}
+    }
+
+    if (officialError != null) {
+      if (officialError is AppFailure) throw officialError;
+      throw const NetworkFailure(
+        'Could not load AUST notices. Check your connection and retry.',
+      );
     }
 
     return const <NoticeItem>[];

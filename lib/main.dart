@@ -80,7 +80,13 @@ Future<void> main() async {
     if (savedStudentId != null) {
       final rawQuizzes = prefs?.getScheduledQuizzesJson(savedStudentId);
       final savedQuizzes = ScheduledQuiz.decodeList(rawQuizzes);
-      unawaited(notificationService.syncReminders(quizzes: savedQuizzes));
+      final rawPinned = prefs?.getPinnedQuizzesJson(savedStudentId);
+      final pinnedQuizzes = ScheduledQuiz.decodeList(rawPinned);
+      final merged = <String, ScheduledQuiz>{
+        for (final q in pinnedQuizzes) q.id: q,
+        for (final q in savedQuizzes) q.id: q,
+      }.values.toList(growable: false);
+      unawaited(notificationService.syncReminders(quizzes: merged));
     }
   }
 }

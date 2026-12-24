@@ -1,7 +1,9 @@
 import 'package:aust_iums/app/providers.dart';
+import 'package:aust_iums/core/cache/snapshot_cache.dart';
 import 'package:aust_iums/core/identity/app_identity.dart';
 import 'package:aust_iums/core/identity/section_key.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/core/storage/secure_credential_store.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -366,6 +368,107 @@ void main() {
 
       await prefs.clearSession();
       expect(prefs.cachedCurrentTermId, 'fall2026');
+    });
+
+    test('enterLiveSession clears cached data and resets CGPA lock on account switch',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      FlutterSecureStorage.setMockInitialValues(<String, String>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      final cache = SnapshotCache();
+      final credStore = SecureCredentialStore();
+
+      final studentAIdentity = _identity(
+        studentId: '20230104088',
+        departmentCode: 'CSE',
+        termId: 'spring2026',
+      );
+      await prefs.saveAppIdentity(studentAIdentity);
+      await prefs.setAutoSyncEnabled(true);
+      await credStore.saveCredentials(
+        studentId: '20230104088',
+        password: 'pwA',
+      );
+      await cache.writeProfile(
+        const StudentProfile(
+          id: '20230104088',
+          name: 'Student A',
+          shortName: 'A',
+          department: 'CSE',
+          program: 'B.Sc. CSE',
+          yearSemester: '3rd Year · 2nd Semester',
+          section: 'A',
+          advisor: 'Advisor',
+          email: 'a@aust.edu',
+          phone: '01700000000',
+          bloodGroup: 'O+',
+          batch: 'Spring, 2026',
+          cgpa: 3.9,
+          cgpaDelta: 0.1,
+          completedCredits: 100,
+          totalCredits: 160,
+          standing: 'Good',
+        ),
+        studentId: '20230104088',
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          snapshotCacheProvider.overrideWithValue(cache),
+          secureCredentialStoreProvider.overrideWithValue(credStore),
+          initialAccessTokenProvider.overrideWithValue(null),
+          webViewSessionCleanerProvider.overrideWithValue(() async {}),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(cgpaUnlockedProvider.notifier).state = true;
+      expect(container.read(appSessionProvider).studentId, '20230104088');
+
+      // Switch to Student B -> must wipe Student A cache, identity, credentials, and CGPA unlock.
+      await container.read(appSessionProvider.notifier).enterLiveSession(
+            accessToken: 'Bearer student-b-token',
+            studentId: '20230104099',
+          );
+
+      expect(container.read(appSessionProvider).studentId, '20230104099');
+      expect(container.read(appSessionProvider).identity, isNull);
+      expect(container.read(cgpaUnlockedProvider), isFalse);
+      expect(await cache.readProfile(), isNull);
+      expect(await credStore.readCredentials(), isNull);
+      expect(prefs.autoSyncEnabled, isFalse);
+
+      // Re-auth with unknown identity clears previous student cache and studentId.
+      await cache.writeProfile(
+        const StudentProfile(
+          id: '20230104099',
+          name: 'Student B',
+          shortName: 'B',
+          department: 'EEE',
+          program: 'B.Sc. EEE',
+          yearSemester: '2nd Year · 1st Semester',
+          section: 'B',
+          advisor: 'Advisor',
+          email: 'b@aust.edu',
+          phone: '01700000001',
+          bloodGroup: 'A+',
+          batch: 'Spring, 2026',
+          cgpa: 3.5,
+          cgpaDelta: 0.0,
+          completedCredits: 40,
+          totalCredits: 160,
+          standing: 'Good',
+        ),
+        studentId: '20230104099',
+      );
+      await container.read(appSessionProvider.notifier).enterLiveSession(
+            accessToken: 'Bearer unknown-webview-token',
+            studentId: null,
+            clearCachedDataIfIdentityUnknown: true,
+          );
+      expect(container.read(appSessionProvider).studentId, isNull);
+      expect(await cache.readProfile(), isNull);
     });
   });
 }

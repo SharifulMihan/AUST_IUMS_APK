@@ -123,20 +123,31 @@ class StudentPresenceService {
       try {
         await userRef.update(updatePayload);
       } on FirebaseException catch (e) {
-        if (e.code != 'not-found') rethrow;
-        final today = _utcDayString(now);
-        await userRef.set(
-          <String, dynamic>{
-            'sectionKey': cleanKey,
-            'quizCreatesToday': 0,
-            'quizCreateDay': today,
-            'isLoggedIn': true,
-            'lastSeenAt': FieldValue.serverTimestamp(),
-            'platform': platform,
-            'appVersion': ?normalizedVersion,
-          },
-          SetOptions(merge: true),
-        );
+        if (e.code == 'permission-denied') {
+          // If the server-side sectionKey differs from cleanKey, Firestore
+          // requires sectionChangedAt == request.time on section updates.
+          await userRef.update(<String, dynamic>{
+            ...updatePayload,
+            'sectionChangedAt': FieldValue.serverTimestamp(),
+          });
+        } else if (e.code == 'not-found') {
+          final today = _utcDayString(now);
+          await userRef.set(
+            <String, dynamic>{
+              'sectionKey': cleanKey,
+              'quizCreatesToday': 0,
+              'quizCreateDay': today,
+              'sectionChangedAt': FieldValue.serverTimestamp(),
+              'isLoggedIn': true,
+              'lastSeenAt': FieldValue.serverTimestamp(),
+              'platform': platform,
+              'appVersion': ?normalizedVersion,
+            },
+            SetOptions(merge: true),
+          );
+        } else {
+          rethrow;
+        }
       }
 
       _coordinator?.markServerConfirmed(uid: user.uid, sectionKey: cleanKey);

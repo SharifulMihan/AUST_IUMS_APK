@@ -74,7 +74,7 @@ class _HolidaysScreenState extends ConsumerState<HolidaysScreen> {
             SectionHeader(
               title: _filter == _HolidayFilter.upcoming
                   ? 'Upcoming Holidays'
-                  : 'Complete 2027 Holiday List',
+                  : 'Complete$yearSuffix Holiday List',
               countLabel: '${items.length}',
             ),
             const SizedBox(height: AppSpacing.xs),

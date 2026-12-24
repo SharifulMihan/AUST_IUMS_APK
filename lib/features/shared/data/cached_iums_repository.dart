@@ -34,6 +34,8 @@ class CachedIumsRepository implements IumsRepository {
     required this._hasLiveToken,
     RoutineCatalogService? routineCatalog,
     this._readIdentity,
+    this._readActiveStudentId,
+    this._readSessionRevision,
     this._shouldAutoRefresh,
     this._onSynced,
     this._onSessionExpired,
@@ -54,12 +56,29 @@ class CachedIumsRepository implements IumsRepository {
   final bool Function() _hasLiveToken;
   final RoutineCatalogService _routineCatalog;
   final AppIdentity? Function()? _readIdentity;
+  final String? Function()? _readActiveStudentId;
+  final int Function()? _readSessionRevision;
   final AutoRefreshDecider? _shouldAutoRefresh;
   final void Function(DateTime syncedAt)? _onSynced;
   final void Function()? _onSessionExpired;
   final void Function(String scope)? _onBackgroundRefreshed;
   final DateTime Function() _clock;
   final Duration _backgroundRefreshCooldown;
+
+  String? _activeStudentId() {
+    final raw =
+        _readActiveStudentId?.call() ?? _readIdentity?.call()?.studentId;
+    final clean = raw?.trim() ?? '';
+    final lower = clean.toLowerCase();
+    if (clean.isEmpty ||
+        lower == 'n/a' ||
+        lower == 'na' ||
+        lower == 'null' ||
+        lower == 'unknown') {
+      return null;
+    }
+    return clean;
+  }
 
   final Set<String> _inFlight = <String>{};
   final Set<String> _forceRefreshScopes = <String>{};
@@ -163,18 +182,30 @@ class CachedIumsRepository implements IumsRepository {
     bool Function(T data)? shouldCache,
   }) {
     if (!_inFlight.add(scope)) return;
+    final startRevision = _readSessionRevision?.call();
     unawaited(() async {
       try {
         final fresh = await fetchRemote();
+        if (_readSessionRevision != null &&
+            _readSessionRevision() != startRevision) {
+          return;
+        }
         final now = _clock().toUtc();
         if (shouldCache == null || shouldCache(fresh)) {
           await writeCache(fresh, now);
+          if (_readSessionRevision != null &&
+              _readSessionRevision() != startRevision) {
+            return;
+          }
           _lastBackgroundRefreshAt[scope] = now;
           _onSynced?.call(now);
           _onBackgroundRefreshed?.call(scope);
         }
       } on SessionExpiredFailure {
-        _onSessionExpired?.call();
+        if (_readSessionRevision == null ||
+            _readSessionRevision() == startRevision) {
+          _onSessionExpired?.call();
+        }
       } catch (_) {
         // Keep cached data silently on transient offline/network errors.
       } finally {
@@ -190,7 +221,9 @@ class CachedIumsRepository implements IumsRepository {
       final catalog = await _routineCatalog.loadCatalog(
         forceReload: forceReload,
       );
-      final cachedProfile = await _cache.readProfile();
+      final cachedProfile = await _cache.readProfile(
+        studentId: _activeStudentId(),
+      );
       if (cachedProfile != null) {
         final byProfile = catalog.findRoutineForProfile(cachedProfile.data);
         if (byProfile != null && byProfile.isNotEmpty) {
@@ -212,34 +245,46 @@ class CachedIumsRepository implements IumsRepository {
   @override
   Future<StudentProfile> fetchProfile() => _fetchWithCache<StudentProfile>(
         scope: scopeProfile,
-        readCache: _cache.readProfile,
+        readCache: () => _cache.readProfile(studentId: _activeStudentId()),
         fetchRemote: _remote.fetchProfile,
-        writeCache: (data, syncedAt) =>
-            _cache.writeProfile(data, syncedAt: syncedAt),
+        writeCache: (data, syncedAt) => _cache.writeProfile(
+          data,
+          syncedAt: syncedAt,
+          studentId: data.id.trim().isNotEmpty && data.id.trim() != 'N/A'
+              ? data.id
+              : _activeStudentId(),
+        ),
       );
 
   @override
   Future<AcademicResults> fetchResults() => _fetchWithCache<AcademicResults>(
         scope: scopeResults,
-        readCache: _cache.readResults,
+        readCache: () => _cache.readResults(studentId: _activeStudentId()),
         fetchRemote: _remote.fetchResults,
-        writeCache: (data, syncedAt) =>
-            _cache.writeResults(data, syncedAt: syncedAt),
+        writeCache: (data, syncedAt) => _cache.writeResults(
+          data,
+          syncedAt: syncedAt,
+          studentId: _activeStudentId(),
+        ),
       );
 
   @override
   Future<PaymentSummary> fetchPayments() => _fetchWithCache<PaymentSummary>(
         scope: scopePayments,
-        readCache: _cache.readPayments,
+        readCache: () => _cache.readPayments(studentId: _activeStudentId()),
         fetchRemote: _remote.fetchPayments,
-        writeCache: (data, syncedAt) =>
-            _cache.writePayments(data, syncedAt: syncedAt),
+        writeCache: (data, syncedAt) => _cache.writePayments(
+          data,
+          syncedAt: syncedAt,
+          studentId: _activeStudentId(),
+        ),
       );
 
   @override
   Future<List<RoutineClass>> fetchRoutine() async {
     final force = _consumeForceRefresh(scopeRoutine);
-    final cached = await _cache.readRoutine();
+    final studentId = _activeStudentId();
+    final cached = await _cache.readRoutine(studentId: studentId);
     final validCached =
         (cached != null && cached.data.isNotEmpty) ? cached : null;
 
@@ -249,8 +294,11 @@ class CachedIumsRepository implements IumsRepository {
         _scheduleBackgroundRefresh<List<RoutineClass>>(
           scope: scopeRoutine,
           fetchRemote: _remote.fetchRoutine,
-          writeCache: (data, syncedAt) =>
-              _cache.writeRoutine(data, syncedAt: syncedAt),
+          writeCache: (data, syncedAt) => _cache.writeRoutine(
+            data,
+            syncedAt: syncedAt,
+            studentId: studentId,
+          ),
           shouldCache: (slots) => slots.isNotEmpty,
         );
       }
@@ -276,7 +324,11 @@ class CachedIumsRepository implements IumsRepository {
       final fresh = await _remote.fetchRoutine();
       if (fresh.isNotEmpty) {
         final now = _clock().toUtc();
-        await _cache.writeRoutine(fresh, syncedAt: now);
+        await _cache.writeRoutine(
+          fresh,
+          syncedAt: now,
+          studentId: _activeStudentId() ?? studentId,
+        );
         _onSynced?.call(now);
         return fresh;
       }

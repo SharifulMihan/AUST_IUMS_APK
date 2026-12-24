@@ -266,9 +266,11 @@ void main() {
           matching: find.byType(Scrollable),
         )
         .first;
-    await tester.drag(moreScrollable, const Offset(0, -560));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.ensureVisible(find.text('About App'));
+    await tester.scrollUntilVisible(
+      find.text('About App'),
+      200,
+      scrollable: moreScrollable,
+    );
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Sign Out'), findsNothing);
 
@@ -1026,9 +1028,11 @@ void main() {
           matching: find.byType(Scrollable),
         )
         .first;
-    await tester.drag(moreScrollable, const Offset(0, -600));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.ensureVisible(find.text('Check for Updates'));
+    await tester.scrollUntilVisible(
+      find.text('Check for Updates'),
+      200,
+      scrollable: moreScrollable,
+    );
     await tester.pump(const Duration(milliseconds: 100));
 
     // Up to date case: no red update dot on More tab

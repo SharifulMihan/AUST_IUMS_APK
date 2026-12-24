@@ -27,9 +27,10 @@ void backgroundTaskDispatcher() {
       final service = AustNoticeService();
       final rawNotices = await service.fetchOfficialNotices();
       final recent = AustNoticeService.filterRecent(rawNotices, DateTime.now());
+      final accountId = BackgroundTasks.resolveAccountId(prefs);
       final unseen = BackgroundTasks.findUnseenRecentNotices(
         recentNotices: recent,
-        seenIds: prefs.seenNoticeIds,
+        seenIds: prefs.seenNoticeIdsFor(accountId),
       );
 
       if (unseen.isEmpty) return true;
@@ -57,7 +58,7 @@ void backgroundTaskDispatcher() {
         );
       }
 
-      await prefs.markNoticesSeen(unseen.map((n) => n.id));
+      await prefs.markNoticesSeenFor(accountId, unseen.map((n) => n.id));
     } catch (_) {
       // Never crash WorkManager; let Android retry on the next 6h window.
     }
@@ -67,6 +68,11 @@ void backgroundTaskDispatcher() {
 
 abstract final class BackgroundTasks {
   static bool _initialized = false;
+
+  /// Resolves the active student account ID used to scope `seen_notice_ids_v2_*`
+  /// storage keys consistently with the foreground notices screen.
+  static String? resolveAccountId(AppPreferences prefs) =>
+      prefs.appIdentity?.studentId ?? prefs.lastStudentId;
 
   /// Pure filter identifying recent notices not yet recorded in [seenIds].
   static List<NoticeItem> findUnseenRecentNotices({

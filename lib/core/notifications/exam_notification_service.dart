@@ -26,16 +26,26 @@ class PlannedExamNotification {
   final String payload;
 }
 
-/// Pure reminder scheduler: computes 24-hour-before push notifications for all
-/// upcoming major AUST exams (Midterm & Final) and every student-scheduled quiz.
+/// Pure reminder scheduler: computes advance push notifications for all
+/// upcoming major AUST exams (Midterm & Final: 24h before) and every
+/// student-scheduled quiz (3 days before + 24h before, with 1h/15m fallback).
 abstract final class ExamNotificationPlanner {
-  static int _stableQuizNotificationId(String quizId) {
-    // Stable positive 31-bit integer in [10000, 999999]
+  static int _stableQuizHash(String quizId) {
     var hash = 5381;
     for (final unit in quizId.codeUnits) {
       hash = ((hash << 5) + hash + unit) & 0x7FFFFFFF;
     }
-    return 10000 + (hash % 900000);
+    return hash;
+  }
+
+  static int _stableQuizNotificationId(String quizId) {
+    // Stable positive 31-bit integer in [10000, 499999]
+    return 10000 + (_stableQuizHash(quizId) % 490000);
+  }
+
+  static int _stableQuiz3DayNotificationId(String quizId) {
+    // Stable positive 31-bit integer in [500000, 989999]
+    return 500000 + (_stableQuizHash(quizId) % 490000);
   }
 
   static List<PlannedExamNotification> buildReminders({
@@ -65,18 +75,32 @@ abstract final class ExamNotificationPlanner {
       }
     }
 
-    // 2. Student-scheduled Quizzes -> 24 hours before (or 1 hour fallback if
-    //    scheduled less than 24 hours ahead so the student is still reminded).
+    // 2. Student-scheduled Quizzes -> 3 days before + 24 hours before
+    //    (with 1 hour / 15 minute fallback when scheduled closer).
     for (final quiz in quizzes) {
       if (!quiz.isUpcomingAt(now)) continue;
 
       final topicSuffix =
           quiz.topic.trim().isNotEmpty ? ' · ${quiz.topic.trim()}' : '';
+      final threeDaysBefore = quiz.dateTime.subtract(const Duration(days: 3));
       final twentyFourHoursBefore =
           quiz.dateTime.subtract(const Duration(hours: 24));
       final oneHourBefore = quiz.dateTime.subtract(const Duration(hours: 1));
       final fifteenMinutesBefore =
           quiz.dateTime.subtract(const Duration(minutes: 15));
+
+      if (threeDaysBefore.isAfter(now)) {
+        reminders.add(
+          PlannedExamNotification(
+            id: _stableQuiz3DayNotificationId(quiz.id),
+            title: 'Quiz in 3 Days: ${quiz.subjectName}',
+            body:
+                'Scheduled on ${timeFmt.format(quiz.dateTime)}$topicSuffix',
+            scheduledAt: threeDaysBefore,
+            payload: 'quiz:${quiz.id}',
+          ),
+        );
+      }
 
       if (twentyFourHoursBefore.isAfter(now)) {
         reminders.add(
@@ -121,6 +145,9 @@ abstract final class ExamNotificationPlanner {
   /// Returns a concise label describing when the scheduled reminder will fire,
   /// or `null` if the quiz is too soon for an advance reminder.
   static String? reminderLeadLabel(DateTime quizDateTime, DateTime now) {
+    if (quizDateTime.subtract(const Duration(days: 3)).isAfter(now)) {
+      return '3d & 24h before';
+    }
     if (quizDateTime.subtract(const Duration(hours: 24)).isAfter(now)) {
       return '24h before';
     }

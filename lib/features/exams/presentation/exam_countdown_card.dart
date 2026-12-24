@@ -14,12 +14,14 @@ class MajorExamCountdownCard extends StatefulWidget {
   const MajorExamCountdownCard({
     required this.exam,
     super.key,
+    this.termLabel,
     this.onTap,
     this.showTapHint = true,
     this.compact = false,
   });
 
   final AcademicExamEvent exam;
+  final String? termLabel;
   final VoidCallback? onTap;
   final bool showTapHint;
   final bool compact;
@@ -138,9 +140,12 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard>
                       children: [
                         Flexible(
                           child: _SemesterTermBadge(
-                            label: isOngoing
-                                ? 'ONGOING · SPRING 2026'
-                                : 'SPRING 2026',
+                            label: () {
+                              final raw = widget.termLabel?.trim() ?? '';
+                              final term = (raw.isNotEmpty ? raw : 'Spring 2026')
+                                  .toUpperCase();
+                              return isOngoing ? 'ONGOING · $term' : term;
+                            }(),
                             isLive: isOngoing,
                           ),
                         ),

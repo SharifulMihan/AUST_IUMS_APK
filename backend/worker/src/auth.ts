@@ -120,13 +120,27 @@ interface JwkKey extends JsonWebKey {
   kid: string;
 }
 
-async function getGoogleJwks(env: Env): Promise<JwkKey[]> {
-  const cached = await env.STATE.get(KV_GOOGLE_JWKS);
-  if (cached) {
-    try {
-      return (JSON.parse(cached) as { keys: JwkKey[] }).keys ?? [];
-    } catch {
-      // Fall through and refetch.
+function parseMaxAgeSeconds(cacheControl: string | null): number {
+  if (!cacheControl) return 3600;
+  const match = cacheControl.match(/max-age=(\d+)/i);
+  if (!match) return 3600;
+  const parsed = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(parsed)) return 3600;
+  return Math.max(60, Math.min(3600, parsed));
+}
+
+async function getGoogleJwks(
+  env: Env,
+  forceRefresh = false,
+): Promise<JwkKey[]> {
+  if (!forceRefresh) {
+    const cached = await env.STATE.get(KV_GOOGLE_JWKS);
+    if (cached) {
+      try {
+        return (JSON.parse(cached) as { keys: JwkKey[] }).keys ?? [];
+      } catch {
+        // Fall through and refetch.
+      }
     }
   }
 
@@ -135,7 +149,8 @@ async function getGoogleJwks(env: Env): Promise<JwkKey[]> {
     throw new Error(`Failed to fetch Google JWKs: HTTP ${res.status}`);
   }
   const text = await res.text();
-  await env.STATE.put(KV_GOOGLE_JWKS, text, { expirationTtl: 3600 });
+  const ttl = parseMaxAgeSeconds(res.headers.get('cache-control'));
+  await env.STATE.put(KV_GOOGLE_JWKS, text, { expirationTtl: ttl });
   return (JSON.parse(text) as { keys: JwkKey[] }).keys ?? [];
 }
 
@@ -166,6 +181,7 @@ export async function verifyFirebaseIdToken(
       sub?: string;
       exp?: number;
       iat?: number;
+      auth_time?: number;
       admin?: boolean;
       firebase?: {
         sign_in_provider?: string;
@@ -179,17 +195,26 @@ export async function verifyFirebaseIdToken(
       !header.kid ||
       payload.aud !== projectId ||
       payload.iss !== `https://securetoken.google.com/${projectId}` ||
-      !payload.sub ||
+      typeof payload.sub !== 'string' ||
+      payload.sub.length === 0 ||
+      payload.sub.length > 128 ||
       typeof payload.exp !== 'number' ||
       payload.exp <= now ||
       typeof payload.iat !== 'number' ||
-      payload.iat > now + 300
+      payload.iat > now + 300 ||
+      (payload.auth_time !== undefined &&
+        (typeof payload.auth_time !== 'number' ||
+          payload.auth_time > now + 300))
     ) {
       return null;
     }
 
-    const keys = await getGoogleJwks(env);
-    const jwk = keys.find((k) => k.kid === header.kid);
+    let keys = await getGoogleJwks(env);
+    let jwk = keys.find((k) => k.kid === header.kid);
+    if (!jwk) {
+      keys = await getGoogleJwks(env, true);
+      jwk = keys.find((k) => k.kid === header.kid);
+    }
     if (!jwk) return null;
 
     const cryptoKey = await crypto.subtle.importKey(
@@ -217,19 +242,34 @@ export async function verifyFirebaseIdToken(
   }
 }
 
-export function verifyBearerSecret(
+export async function verifyBearerSecret(
   authHeader: string | null,
   expectedSecret: string,
-): boolean {
+): Promise<boolean> {
   if (!authHeader || !expectedSecret) return false;
   const prefix = 'Bearer ';
   if (!authHeader.startsWith(prefix)) return false;
   const provided = authHeader.slice(prefix.length).trim();
-  if (provided.length !== expectedSecret.length) return false;
+  if (!provided) return false;
 
+  const encoder = new TextEncoder();
+  const [providedHash, expectedHash] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(provided)),
+    crypto.subtle.digest('SHA-256', encoder.encode(expectedSecret)),
+  ]);
+
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?: (a: BufferSource, b: BufferSource) => boolean;
+  };
+  if (typeof subtle.timingSafeEqual === 'function') {
+    return subtle.timingSafeEqual(providedHash, expectedHash);
+  }
+
+  const a = new Uint8Array(providedHash);
+  const b = new Uint8Array(expectedHash);
   let diff = 0;
-  for (let i = 0; i < provided.length; i++) {
-    diff |= provided.charCodeAt(i) ^ expectedSecret.charCodeAt(i);
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
   }
   return diff === 0;
 }

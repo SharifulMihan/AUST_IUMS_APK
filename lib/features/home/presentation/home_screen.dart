@@ -163,6 +163,8 @@ class HomeScreen extends ConsumerWidget {
     final paymentsAsync = ref.watch(paymentsProvider);
     final unreadCount = ref.watch(unreadNoticeCountProvider);
     final scheduledQuizzes = ref.watch(homeQuizzesProvider);
+    final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
+        AustAcademicCalendar.defaultCalendar;
     final isCgpaUnlocked = ref.watch(cgpaUnlockedProvider);
     final availableUpdate = ref.watch(availableAppUpdateProvider);
     final session = ref.watch(appSessionProvider);
@@ -359,6 +361,7 @@ class HomeScreen extends ConsumerWidget {
                         MajorExamCountdownItem(:final exam) =>
                           MajorExamCountdownCard(
                             exam: exam,
+                            termLabel: calendar.termLabel,
                             onTap: () => context.push('/exams'),
                           ),
                         QuizCountdownItem(:final quiz) => QuizCountdownCard(

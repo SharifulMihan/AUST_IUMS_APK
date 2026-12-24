@@ -210,6 +210,7 @@ class _AppShellState extends ConsumerState<AppShell>
     final semantic = context.semantic;
     final primary = context.colors.primary;
     final hasUpdate = ref.watch(availableAppUpdateProvider) != null;
+    final hasUnvisitedMore = ref.watch(hasUnvisitedMoreSectionsProvider);
 
     if (isTablet) {
       final railSurface = Theme.of(context).cardTheme.color ??
@@ -296,10 +297,12 @@ class _AppShellState extends ConsumerState<AppShell>
                       icon: _MoreNavIcon(
                         selected: false,
                         showUpdateDot: hasUpdate,
+                        showExploreDot: hasUnvisitedMore,
                       ),
                       selectedIcon: _MoreNavIcon(
                         selected: true,
                         showUpdateDot: hasUpdate,
+                        showExploreDot: hasUnvisitedMore,
                       ),
                       label: const Text('More'),
                     ),
@@ -401,10 +404,12 @@ class _AppShellState extends ConsumerState<AppShell>
                   icon: _MoreNavIcon(
                     selected: false,
                     showUpdateDot: hasUpdate,
+                    showExploreDot: hasUnvisitedMore,
                   ),
                   selectedIcon: _MoreNavIcon(
                     selected: true,
                     showUpdateDot: hasUpdate,
+                    showExploreDot: hasUnvisitedMore,
                   ),
                   label: 'More',
                 ),
@@ -421,19 +426,21 @@ class _MoreNavIcon extends StatelessWidget {
   const _MoreNavIcon({
     required this.selected,
     required this.showUpdateDot,
+    required this.showExploreDot,
   });
 
   final bool selected;
   final bool showUpdateDot;
+  final bool showExploreDot;
 
   @override
   Widget build(BuildContext context) {
     final icon = Icon(
       selected ? Icons.grid_view_rounded : Icons.grid_view_outlined,
     );
-    if (!showUpdateDot) return icon;
+    if (!showUpdateDot && !showExploreDot) return icon;
     return Badge(
-      key: const Key('more_tab_update_dot'),
+      key: Key(showUpdateDot ? 'more_tab_update_dot' : 'more_tab_explore_dot'),
       smallSize: 8,
       backgroundColor: const Color(0xFFEF4444),
       child: icon,

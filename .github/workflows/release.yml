@@ -22,10 +22,32 @@ jobs:
           cp "releases/AUST IUMS (armeabi-v7a).apk" dist/app-armeabi-v7a-release.apk
           cp "releases/AUST IUMS (x86_64).apk" dist/app-x86_64-release.apk
           node -e '
+            const crypto = require("crypto");
             const fs = require("fs");
+            const tag = process.env.GITHUB_REF_NAME;
             const m = JSON.parse(fs.readFileSync("releases/latest.json", "utf8"));
-            fs.writeFileSync("dist/release_title.txt", m.name || ("AUST IUMS " + process.env.GITHUB_REF_NAME));
-            fs.writeFileSync("dist/release_notes.md", m.body || ("Release " + process.env.GITHUB_REF_NAME));
+            if (m.tag_name !== tag) {
+              throw new Error(`Manifest tag_name (${m.tag_name}) does not match pushed tag (${tag})`);
+            }
+            const fileMap = {
+              "app-arm64-v8a-release.apk": "dist/app-arm64-v8a-release.apk",
+              "app-armeabi-v7a-release.apk": "dist/app-armeabi-v7a-release.apk",
+              "app-x86_64-release.apk": "dist/app-x86_64-release.apk",
+            };
+            const assets = Array.isArray(m.assets) ? m.assets : [];
+            for (const [assetName, localPath] of Object.entries(fileMap)) {
+              const entry = assets.find((a) => a && a.name === assetName);
+              if (!entry || typeof entry.digest !== "string" || !entry.digest.startsWith("sha256:")) {
+                throw new Error(`Missing sha256 digest in releases/latest.json for ${assetName}`);
+              }
+              const expected = entry.digest.slice("sha256:".length).toLowerCase();
+              const actual = crypto.createHash("sha256").update(fs.readFileSync(localPath)).digest("hex").toLowerCase();
+              if (actual !== expected) {
+                throw new Error(`SHA-256 mismatch for ${assetName}: expected ${expected}, got ${actual}`);
+              }
+            }
+            fs.writeFileSync("dist/release_title.txt", m.name || ("AUST IUMS " + tag));
+            fs.writeFileSync("dist/release_notes.md", m.body || ("Release " + tag));
           '
 
       - name: Create or update GitHub Release

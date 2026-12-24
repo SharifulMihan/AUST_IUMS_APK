@@ -25,6 +25,7 @@ class _QuizEditorSheetState extends ConsumerState<QuizEditorSheet> {
   late final TextEditingController _subjectController;
   late final TextEditingController _topicController;
   late final TextEditingController _customSectionController;
+  late final TextEditingController _termController;
 
   bool _useCustomSection = false;
   String _term = 'spring2026';
@@ -63,6 +64,7 @@ class _QuizEditorSheetState extends ConsumerState<QuizEditorSheet> {
         _useCustomSection = true;
       }
     }
+    _termController = TextEditingController(text: _term);
 
     if (existing != null) {
       _selectedDateTime = existing.dateTime.toLocal();
@@ -77,6 +79,7 @@ class _QuizEditorSheetState extends ConsumerState<QuizEditorSheet> {
     _subjectController.dispose();
     _topicController.dispose();
     _customSectionController.dispose();
+    _termController.dispose();
     super.dispose();
   }
 
@@ -102,6 +105,7 @@ class _QuizEditorSheetState extends ConsumerState<QuizEditorSheet> {
           SectionKeyHelper.sections.contains(parts[3])) {
         _useCustomSection = false;
         _term = parts[0];
+        _termController.text = _term;
         _dept = parts[1];
         _yearSem = parts[2];
         _section = parts[3];
@@ -288,7 +292,7 @@ class _QuizEditorSheetState extends ConsumerState<QuizEditorSheet> {
                     children: [
                       Expanded(
                         child: TextFormField(
-                          initialValue: _term,
+                          controller: _termController,
                           decoration: const InputDecoration(labelText: 'Term ID'),
                           onChanged: (v) => setState(() => _term = v),
                         ),
@@ -296,6 +300,7 @@ class _QuizEditorSheetState extends ConsumerState<QuizEditorSheet> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('dept_$_dept'),
                           initialValue: _dept,
                           decoration: const InputDecoration(labelText: 'Dept'),
                           items: [
@@ -317,6 +322,7 @@ class _QuizEditorSheetState extends ConsumerState<QuizEditorSheet> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('ys_$_yearSem'),
                           initialValue: _yearSem,
                           decoration: const InputDecoration(labelText: 'Year-Sem'),
                           items: [
@@ -331,6 +337,7 @@ class _QuizEditorSheetState extends ConsumerState<QuizEditorSheet> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: DropdownButtonFormField<String>(
+                          key: ValueKey('sec_$_section'),
                           initialValue: _section,
                           decoration: const InputDecoration(labelText: 'Section'),
                           items: [

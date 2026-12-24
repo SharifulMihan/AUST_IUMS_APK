@@ -24,6 +24,18 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
   String _query = '';
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = ref.read(noticesProvider);
+      if (state.hasError || (state.hasValue && state.requireValue.isEmpty)) {
+        ref.invalidate(noticesProvider);
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
@@ -31,10 +43,14 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
 
   Future<void> _refresh() async {
     ref.invalidate(noticesProvider);
-    final items = await ref.read(noticesProvider.future);
-    await ref
-        .read(seenNoticeIdsProvider.notifier)
-        .markSeen(items.map((e) => e.id));
+    try {
+      final items = await ref.read(noticesProvider.future);
+      await ref
+          .read(seenNoticeIdsProvider.notifier)
+          .markSeen(items.map((e) => e.id));
+    } catch (_) {
+      // ErrorStateView renders the failure while RefreshIndicator finishes cleanly.
+    }
   }
 
   void _markAllVisibleSeen(List<NoticeItem> items) {

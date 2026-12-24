@@ -643,14 +643,17 @@ class AppUpdateService {
         throw const AppUpdateException('Incomplete download. Please retry.');
       }
 
-      final expectedSha = update.asset.sha256Hex;
-      if (expectedSha != null) {
-        final actualSha = digestOutput.value?.toString().toLowerCase();
-        if (actualSha != expectedSha) {
-          throw const AppUpdateException(
-            'Update integrity check failed (SHA-256 mismatch).',
-          );
-        }
+      final expectedSha = update.asset.sha256Hex?.trim().toLowerCase();
+      if (expectedSha == null || expectedSha.isEmpty) {
+        throw const AppUpdateException(
+          'Update integrity digest is missing. Cannot verify package.',
+        );
+      }
+      final actualSha = digestOutput.value?.toString().toLowerCase();
+      if (actualSha != expectedSha) {
+        throw const AppUpdateException(
+          'Update integrity check failed (SHA-256 mismatch).',
+        );
       }
 
       if (await targetFile.exists()) {

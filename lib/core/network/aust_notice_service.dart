@@ -2,32 +2,169 @@ import 'package:dio/dio.dart';
 import 'package:html/parser.dart' as html_parser;
 
 import '../../features/shared/domain/models/notice_models.dart';
+import '../errors/app_failure.dart';
 import 'iums_endpoints.dart';
 
-/// Fetches and parses official public notices from https://aust.edu/notice.
+/// Fetches and parses official public notices from https://aust.edu/notice,
+/// falling back to the Cloudflare Worker edge proxy (`GET /notices`) when
+/// direct access fails due to carrier/TLS/WAF issues on a mobile network.
 class AustNoticeService {
-  AustNoticeService({Dio? dio})
-      : _dio = dio ??
+  AustNoticeService({
+    Dio? dio,
+    String? workerBaseUrl,
+  })  : _dio = dio ??
             Dio(
               BaseOptions(
-                connectTimeout: const Duration(seconds: 15),
+                connectTimeout: const Duration(seconds: 12),
                 receiveTimeout: const Duration(seconds: 15),
+                followRedirects: true,
+                maxRedirects: 5,
                 headers: const <String, String>{
-                  'Accept': 'text/html,application/xhtml+xml,*/*',
-                  'User-Agent': 'AUST-IUMS-Android/1.0',
+                  'Accept':
+                      'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                  'Accept-Language': 'en-US,en;q=0.9',
+                  'User-Agent': _browserUserAgent,
                 },
               ),
-            );
+            ),
+        _workerBaseUrl = (workerBaseUrl ?? defaultWorkerBaseUrl).trim();
+
+  static const String defaultWorkerBaseUrl = String.fromEnvironment(
+    'AUST_WORKER_URL',
+    defaultValue: 'https://aust-iums-worker.mihanshariful.workers.dev',
+  );
+
+  static const String _browserUserAgent =
+      'Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+  static const List<String> _shortMonths = <String>[
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
 
   final Dio _dio;
+  final String _workerBaseUrl;
 
   Future<List<NoticeItem>> fetchOfficialNotices() async {
-    final response = await _dio.get<String>(IumsEndpoints.officialNoticeUrl);
-    final html = response.data;
-    if (response.statusCode != 200 || html == null || html.isEmpty) {
-      return const <NoticeItem>[];
+    Object? directError;
+    try {
+      final response = await _dio.get<String>(
+        IumsEndpoints.officialNoticeUrl,
+        options: Options(responseType: ResponseType.plain),
+      );
+      final html = response.data;
+      if (response.statusCode == 200 && html != null && html.isNotEmpty) {
+        final parsed = parseNoticeListHtml(html);
+        if (parsed.isNotEmpty) {
+          return parsed;
+        }
+      }
+    } catch (err) {
+      directError = err;
     }
-    return parseNoticeListHtml(html);
+
+    if (_workerBaseUrl.startsWith('https://')) {
+      final endpoint =
+          '${_workerBaseUrl.replaceAll(RegExp(r'/+$'), '')}/notices';
+      try {
+        final workerRes = await _dio.get<dynamic>(
+          endpoint,
+          options: Options(
+            responseType: ResponseType.json,
+            headers: const <String, String>{
+              'Accept': 'application/json',
+            },
+          ),
+        );
+        if (workerRes.statusCode == 200) {
+          final fallbackNotices = parseWorkerNoticesJson(workerRes.data);
+          if (fallbackNotices.isNotEmpty) {
+            return fallbackNotices;
+          }
+        }
+      } catch (_) {
+        // Fall through to throw a clean NetworkFailure below.
+      }
+    }
+
+    if (directError != null) {
+      throw const NetworkFailure(
+        'Could not load AUST notices. Please check your connection and try again.',
+      );
+    }
+    throw const NetworkFailure(
+      'Could not load AUST notices. Please check your connection and try again.',
+    );
+  }
+
+  /// Parses JSON returned by the Cloudflare Worker `GET /notices` fallback.
+  static List<NoticeItem> parseWorkerNoticesJson(dynamic payload) {
+    if (payload is! Map) return const <NoticeItem>[];
+    final rawList = payload['notices'];
+    if (rawList is! List) return const <NoticeItem>[];
+
+    final results = <NoticeItem>[];
+    final seenUrls = <String>{};
+
+    for (final entry in rawList) {
+      if (entry is! Map) continue;
+      final title = (entry['title'] ?? '')
+          .toString()
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (title.isEmpty) continue;
+
+      final fullUrl = _normalizeNoticeUrl((entry['url'] ?? '').toString());
+      if (fullUrl != null && !seenUrls.add(fullUrl)) continue;
+
+      final rawSummary = (entry['summary'] ?? '')
+          .toString()
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final summary = rawSummary.isNotEmpty ? rawSummary : title;
+
+      final rawId = (entry['id'] ?? '').toString().trim();
+      final id = rawId.isNotEmpty ? rawId : '${results.length + 1}';
+
+      DateTime? publishedAt;
+      var dateLabel = 'AUST Notice';
+      final rawMs = entry['publishedAtMs'];
+      final ms = rawMs is num
+          ? rawMs.toInt()
+          : (rawMs is String ? int.tryParse(rawMs) : null);
+      if (ms != null && ms > 0) {
+        final utc = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+        publishedAt = DateTime(utc.year, utc.month, utc.day);
+        dateLabel = '${utc.day} ${_shortMonths[utc.month - 1]} ${utc.year}';
+      }
+
+      results.add(
+        NoticeItem(
+          id: id,
+          title: title,
+          summary: summary,
+          body: summary,
+          publishedAtLabel: dateLabel,
+          publishedAt: publishedAt,
+          category: NoticeItem.inferCategory('', '$title $summary'),
+          isUnread: results.length < 10,
+          url: fullUrl,
+        ),
+      );
+    }
+
+    return results;
   }
 
   static String? _normalizeNoticeUrl(String href) {

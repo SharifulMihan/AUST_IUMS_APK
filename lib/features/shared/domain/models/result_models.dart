@@ -52,7 +52,7 @@ class CourseGrade {
       ),
       credits: JsonParse.asDouble(
         json['crhr'] ?? json['credits'] ?? json['credit'],
-        fallback: 3.0,
+        fallback: 0.0,
       ),
       gradeLetter: rawLetter,
       gradePoint: JsonParse.asDouble(
@@ -306,6 +306,9 @@ abstract final class CgpaCalculator {
     var runningGradedCredits = 0.0;
     var runningQualityPoints = 0.0;
     var runningEarnedCredits = 0.0;
+    // Track latest graded attempt per normalized course code so retakes/carry
+    // courses replace prior attempts instead of double-counting credits.
+    final latestAttemptByCode = <String, CourseGrade>{};
 
     final enriched = <SemesterResult>[];
 
@@ -343,14 +346,46 @@ abstract final class CgpaCalculator {
         runningGradedCredits = sem.cumulativeCredits;
         runningQualityPoints = sem.cumulativeCredits * sem.cumulativeCgpa;
         runningEarnedCredits = sem.cumulativeCredits;
-      } else if (courseGradedCredits > 0) {
-        runningGradedCredits += courseGradedCredits;
-        runningQualityPoints += courseQualityPoints;
-        runningEarnedCredits += courseEarnedCredits;
-      } else if (effectiveCredits > 0 && effectiveGpa > 0) {
-        runningGradedCredits += effectiveCredits;
-        runningQualityPoints += effectiveCredits * effectiveGpa;
-        runningEarnedCredits += effectiveCredits;
+        for (final course in gradedCourses) {
+          final codeKey = course.courseCode
+              .trim()
+              .toUpperCase()
+              .replaceAll(RegExp(r'\s+'), '');
+          if (codeKey.isNotEmpty) {
+            latestAttemptByCode[codeKey] = course;
+          }
+        }
+      } else {
+        for (final course in gradedCourses) {
+          if (course.credits <= 0) continue;
+          final codeKey = course.courseCode
+              .trim()
+              .toUpperCase()
+              .replaceAll(RegExp(r'\s+'), '');
+          final prior = codeKey.isNotEmpty ? latestAttemptByCode[codeKey] : null;
+          if (prior != null && prior.credits > 0 && prior.gradePoint > 0) {
+            runningGradedCredits =
+                (runningGradedCredits - prior.credits).clamp(0.0, double.infinity);
+            runningEarnedCredits =
+                (runningEarnedCredits - prior.credits).clamp(0.0, double.infinity);
+            runningQualityPoints =
+                (runningQualityPoints - (prior.credits * prior.gradePoint))
+                    .clamp(0.0, double.infinity);
+          }
+          if (course.gradePoint > 0) {
+            runningGradedCredits += course.credits;
+            runningEarnedCredits += course.credits;
+            runningQualityPoints += course.credits * course.gradePoint;
+          }
+          if (codeKey.isNotEmpty) {
+            latestAttemptByCode[codeKey] = course;
+          }
+        }
+        if (gradedCourses.isEmpty && effectiveCredits > 0 && effectiveGpa > 0) {
+          runningGradedCredits += effectiveCredits;
+          runningQualityPoints += effectiveCredits * effectiveGpa;
+          runningEarnedCredits += effectiveCredits;
+        }
       }
 
       final computedCgpa = runningGradedCredits > 0

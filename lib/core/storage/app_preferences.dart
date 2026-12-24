@@ -90,6 +90,7 @@ class AppPreferences {
   static const String _keyNotifSync = 'notif_sync_enabled_v1';
   static const String _keySubscribedSectionTopic =
       'fcm_subscribed_section_topic_v1';
+  static const String _keyVisitedMoreSections = 'visited_more_sections_v1';
 
   final SharedPreferences _prefs;
 
@@ -394,5 +395,21 @@ class AppPreferences {
     } else {
       await _prefs.setString(_keySubscribedSectionTopic, clean);
     }
+  }
+
+  // ── First-Time More Tab Exploration Dots ──────────────────────────────────
+
+  Set<String> get visitedMoreSections {
+    final list =
+        _prefs.getStringList(_keyVisitedMoreSections) ?? const <String>[];
+    return list.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+  }
+
+  Future<Set<String>> markMoreSectionVisited(String sectionId) async {
+    final clean = sectionId.trim();
+    if (clean.isEmpty) return visitedMoreSections;
+    final next = visitedMoreSections..add(clean);
+    await _prefs.setStringList(_keyVisitedMoreSections, next.toList());
+    return next;
   }
 }

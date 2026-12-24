@@ -57,66 +57,116 @@ class SnapshotCache {
   final FlutterSecureStorage _storage;
   final Future<Directory> Function() _directoryProvider;
 
+  static String? _normalizeStudentId(String? studentId) {
+    final clean = studentId?.trim() ?? '';
+    final lower = clean.toLowerCase();
+    if (clean.isEmpty ||
+        lower == 'n/a' ||
+        lower == 'na' ||
+        lower == 'null' ||
+        lower == 'unknown') {
+      return null;
+    }
+    return clean;
+  }
+
   // ── Profile ───────────────────────────────────────────────────────────────
 
-  Future<CachedSnapshot<StudentProfile>?> readProfile() =>
+  Future<CachedSnapshot<StudentProfile>?> readProfile({String? studentId}) =>
       _readEnvelope<StudentProfile>(
         _keyProfile,
         (raw) => StudentProfile.fromJson(JsonParse.asMap(raw)),
+        studentId: studentId,
       );
 
   Future<void> writeProfile(
     StudentProfile profile, {
     DateTime? syncedAt,
+    String? studentId,
   }) =>
-      _writeEnvelope(_keyProfile, profile.toJson(), syncedAt: syncedAt);
+      _writeEnvelope(
+        _keyProfile,
+        profile.toJson(),
+        syncedAt: syncedAt,
+        studentId: studentId ?? profile.id,
+      );
+
+  /// Returns the student ID embedded in the cached profile envelope, if any.
+  Future<String?> readCachedStudentId() async {
+    try {
+      final raw = await _storage.read(key: _keyProfile);
+      if (raw == null || raw.trim().isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      return _normalizeStudentId(JsonParse.asString(decoded['studentId']));
+    } catch (_) {
+      return null;
+    }
+  }
 
   // ── Results / CGPA ────────────────────────────────────────────────────────
 
-  Future<CachedSnapshot<AcademicResults>?> readResults() =>
+  Future<CachedSnapshot<AcademicResults>?> readResults({String? studentId}) =>
       _readEnvelope<AcademicResults>(
         _keyResults,
         (raw) => AcademicResults.fromJson(JsonParse.asMap(raw)),
+        studentId: studentId,
       );
 
   Future<void> writeResults(
     AcademicResults results, {
     DateTime? syncedAt,
+    String? studentId,
   }) =>
-      _writeEnvelope(_keyResults, results.toJson(), syncedAt: syncedAt);
+      _writeEnvelope(
+        _keyResults,
+        results.toJson(),
+        syncedAt: syncedAt,
+        studentId: studentId,
+      );
 
   // ── Payments ──────────────────────────────────────────────────────────────
 
-  Future<CachedSnapshot<PaymentSummary>?> readPayments() =>
+  Future<CachedSnapshot<PaymentSummary>?> readPayments({String? studentId}) =>
       _readEnvelope<PaymentSummary>(
         _keyPayments,
         (raw) => PaymentSummary.fromJson(JsonParse.asMap(raw)),
+        studentId: studentId,
       );
 
   Future<void> writePayments(
     PaymentSummary summary, {
     DateTime? syncedAt,
+    String? studentId,
   }) =>
-      _writeEnvelope(_keyPayments, summary.toJson(), syncedAt: syncedAt);
+      _writeEnvelope(
+        _keyPayments,
+        summary.toJson(),
+        syncedAt: syncedAt,
+        studentId: studentId,
+      );
 
   // ── Routine ───────────────────────────────────────────────────────────────
 
-  Future<CachedSnapshot<List<RoutineClass>>?> readRoutine() =>
+  Future<CachedSnapshot<List<RoutineClass>>?> readRoutine({String? studentId}) =>
       _readEnvelope<List<RoutineClass>>(
         _keyRoutine,
         (raw) => JsonParse.asMapList(raw)
             .map(RoutineClass.fromJson)
             .toList(growable: false),
+        studentId: studentId,
       );
 
   Future<void> writeRoutine(
     List<RoutineClass> routine, {
     DateTime? syncedAt,
+    String? studentId,
   }) =>
       _writeEnvelope(
         _keyRoutine,
         routine.map((r) => r.toJson()).toList(growable: false),
         syncedAt: syncedAt,
+        studentId: studentId,
       );
 
   // ── Encrypted Profile Photo File ──────────────────────────────────────────
@@ -251,8 +301,9 @@ class SnapshotCache {
 
   Future<CachedSnapshot<T>?> _readEnvelope<T>(
     String key,
-    T Function(dynamic rawData) decoder,
-  ) async {
+    T Function(dynamic rawData) decoder, {
+    String? studentId,
+  }) async {
     try {
       final raw = await _storage.read(key: key);
       if (raw == null || raw.trim().isEmpty) return null;
@@ -263,6 +314,12 @@ class SnapshotCache {
 
       final schemaVersion = JsonParse.asInt(map['schemaVersion']);
       if (schemaVersion != currentSchemaVersion) return null;
+
+      final expectedId = _normalizeStudentId(studentId);
+      final storedId = _normalizeStudentId(JsonParse.asString(map['studentId']));
+      if (expectedId != null && storedId != null && storedId != expectedId) {
+        return null;
+      }
 
       final syncedAt = DateTime.tryParse(JsonParse.asString(map['syncedAt']));
       if (syncedAt == null || !map.containsKey('data')) return null;
@@ -293,11 +350,14 @@ class SnapshotCache {
     String key,
     Object data, {
     DateTime? syncedAt,
+    String? studentId,
   }) async {
     final now = (syncedAt ?? DateTime.now()).toUtc();
+    final cleanStudentId = _normalizeStudentId(studentId);
     final encoded = jsonEncode(<String, dynamic>{
       'schemaVersion': currentSchemaVersion,
       'syncedAt': now.toIso8601String(),
+      'studentId': ?cleanStudentId,
       'data': data,
     });
     await _storage.write(key: key, value: encoded);

@@ -184,7 +184,7 @@ void main() {
           service.readCachedJson(DataManifestService.keyRoutine),
     );
     final catalog = await routineService.loadCatalog();
-    expect(catalog.departments.length, 6);
+    expect(catalog.departments.length, 7);
 
     // Within 6h throttle -> does NOT hit network again.
     adapter.requestedPaths.clear();

@@ -667,6 +667,7 @@ class _MoveQuizSectionDialogState extends State<_MoveQuizSectionDialog> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: DropdownButtonFormField<String>(
+                    key: ValueKey('move_dept_$_dept'),
                     initialValue: _dept,
                     decoration: const InputDecoration(labelText: 'Dept'),
                     items: [
@@ -685,6 +686,7 @@ class _MoveQuizSectionDialogState extends State<_MoveQuizSectionDialog> {
               children: [
                 Expanded(
                   child: DropdownButtonFormField<String>(
+                    key: ValueKey('move_ys_$_yearSem'),
                     initialValue: _yearSem,
                     decoration: const InputDecoration(labelText: 'Year-Sem'),
                     items: [
@@ -699,6 +701,7 @@ class _MoveQuizSectionDialogState extends State<_MoveQuizSectionDialog> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: DropdownButtonFormField<String>(
+                    key: ValueKey('move_sec_$_section'),
                     initialValue: _section,
                     decoration: const InputDecoration(labelText: 'Section'),
                     items: [

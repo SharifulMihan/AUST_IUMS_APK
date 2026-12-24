@@ -5,8 +5,8 @@
   "files": {
     "routine": {
       "path": "routines/spring2026.json",
-      "version": 1,
-      "sha256": "afcfdd7cc56c3dde81236cfe952361e76864828e29c4550d299e834560f5d93a"
+      "version": 2,
+      "sha256": "038b3a4f7874a4032c007e82fd204e64e7d0df3b33a0b8363f46a6032afa2abf"
     },
     "calendar": {
       "path": "calendar/spring2026.json",
@@ -26,5 +26,5 @@
       "reason": "results"
     }
   ],
-  "updatedAt": "2026-12-23T14:30:00Z"
+  "updatedAt": "2026-12-24T14:14:43Z"
 }

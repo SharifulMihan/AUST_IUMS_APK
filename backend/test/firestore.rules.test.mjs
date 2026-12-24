@@ -27,7 +27,7 @@ import {
 const PROJECT_ID = 'aust-iums-companion';
 const SECTION_A = 'spring2026_cse_3-2_a';
 const SECTION_B = 'spring2026_cse_3-2_b';
-const TODAY = '2026-12-23';
+const TODAY = new Date().toISOString().slice(0, 10);
 
 let testEnv;
 
@@ -106,6 +106,66 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
     // Bob cannot read or delete Alice's user doc.
     await assertFails(getDoc(doc(bobDb, 'users', 'alice')));
     await assertFails(deleteDoc(doc(aliceDb, 'users', 'alice')));
+  });
+
+  it('prevents quizCreatesToday reset, day backdating, and rapid section hopping', async () => {
+    await seedUser('alice', SECTION_A, 5);
+    const aliceDb = testEnv.authenticatedContext('alice').firestore();
+
+    // Direct reset of quizCreatesToday on the same UTC day fails.
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        quizCreatesToday: 0,
+      }),
+    );
+
+    // Backdating quizCreateDay fails.
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        quizCreateDay: '2020-01-01',
+        quizCreatesToday: 0,
+      }),
+    );
+
+    // First section change on a legacy doc (no sectionChangedAt) succeeds when setting sectionChangedAt.
+    await assertSucceeds(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        sectionKey: SECTION_B,
+        sectionChangedAt: serverTimestamp(),
+      }),
+    );
+
+    // Immediate second section change within 12h cooldown fails.
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        sectionKey: SECTION_A,
+        sectionChangedAt: serverTimestamp(),
+      }),
+    );
+
+    // Section change without sectionChangedAt fails even after cooldown.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(
+        doc(ctx.firestore(), 'users', 'alice'),
+        {
+          sectionChangedAt: Timestamp.fromMillis(Date.now() - 24 * 60 * 60 * 1000),
+        },
+        { merge: true },
+      );
+    });
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        sectionKey: SECTION_A,
+      }),
+    );
+
+    // Section change after 12h cooldown with serverTimestamp succeeds.
+    await assertSucceeds(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        sectionKey: SECTION_A,
+        sectionChangedAt: serverTimestamp(),
+      }),
+    );
   });
 
   it('allows same-section quiz create + list query and blocks cross-section reads', async () => {

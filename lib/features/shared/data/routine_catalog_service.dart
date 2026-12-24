@@ -94,13 +94,19 @@ class RoutineCatalog {
   /// Detects a student's department code (`ARCH`, `BBA`, `CE`, `CSE`, `EEE`,
   /// `IPE`, `ME`, `TE`) from their IUMS profile program/department text.
   ///
-  /// Checks `program` before `department` so both ME and IPE students under
-  /// the shared Department of Mechanical and Production Engineering (MPE)
-  /// resolve accurately.
+  /// Checks `program` before `department` so explicit IPE and ME programs under
+  /// MPE resolve accurately. If only ambiguous `MPE` is present, defaults to
+  /// `ME`.
   static String? detectDepartmentCode(StudentProfile profile) {
     final programMatch = _matchDeptText(profile.program);
     if (programMatch != null) return programMatch;
-    return _matchDeptText(profile.department);
+    final deptMatch = _matchDeptText(profile.department);
+    if (deptMatch != null) return deptMatch;
+    if (SectionKey.normalizeDepartmentCode(profile.program) == 'mpe' ||
+        SectionKey.normalizeDepartmentCode(profile.department) == 'mpe') {
+      return 'ME';
+    }
+    return null;
   }
 
   static String? _matchDeptText(String text) =>
@@ -213,8 +219,13 @@ class RoutineCatalog {
   /// Looks up the schedule using a persistent [AppIdentity] when the encrypted
   /// profile snapshot is unavailable or the IUMS session is expired.
   List<RoutineClass>? findRoutineForIdentity(AppIdentity identity) {
-    final deptCode = _matchDeptText(identity.departmentCode) ??
+    var deptCode = _matchDeptText(identity.departmentCode) ??
         _matchDeptText(identity.department);
+    if (deptCode == null &&
+        (identity.departmentCode.trim().toLowerCase() == 'mpe' ||
+            SectionKey.normalizeDepartmentCode(identity.department) == 'mpe')) {
+      deptCode = 'ME';
+    }
     if (deptCode == null) return null;
 
     final yearSem = _resolveYearSemester(

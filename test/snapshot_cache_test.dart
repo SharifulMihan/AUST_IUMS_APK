@@ -256,6 +256,49 @@ void main() {
       expect(await cache.readRoutine(), isNull);
       expect(await encFile.exists(), isFalse);
     });
+
+    test('isolates profile, results, payments, and routine snapshots by studentId',
+        () async {
+      const demo = DemoIumsRepository();
+      final cache = SnapshotCache(directoryProvider: () async => tempDir);
+      final t1 = DateTime.utc(2026, 12, 24, 9, 0);
+
+      final profile = await demo.fetchProfile();
+      final results = await demo.fetchResults();
+      final payments = await demo.fetchPayments();
+      final routine = await demo.fetchRoutine();
+
+      await cache.writeProfile(profile, syncedAt: t1, studentId: '20230104088');
+      await cache.writeResults(results, syncedAt: t1, studentId: '20230104088');
+      await cache.writePayments(payments, syncedAt: t1, studentId: '20230104088');
+      await cache.writeRoutine(routine, syncedAt: t1, studentId: '20230104088');
+
+      expect(await cache.readCachedStudentId(), '20230104088');
+
+      // Matching student reads succeed.
+      expect(
+        (await cache.readProfile(studentId: '20230104088'))?.data.id,
+        profile.id,
+      );
+      expect(
+        (await cache.readResults(studentId: '20230104088'))?.data.cgpa,
+        results.cgpa,
+      );
+      expect(
+        (await cache.readPayments(studentId: '20230104088'))?.data.totalDueBdt,
+        payments.totalDueBdt,
+      );
+      expect(
+        (await cache.readRoutine(studentId: '20230104088'))?.data.length,
+        routine.length,
+      );
+
+      // Different student must receive null across all envelopes.
+      expect(await cache.readProfile(studentId: '20230104099'), isNull);
+      expect(await cache.readResults(studentId: '20230104099'), isNull);
+      expect(await cache.readPayments(studentId: '20230104099'), isNull);
+      expect(await cache.readRoutine(studentId: '20230104099'), isNull);
+    });
   });
 
   group('CachedIumsRepository', () {
@@ -503,6 +546,49 @@ void main() {
       await expectLater(
         liveRepo.fetchRoutine(),
         throwsA(isA<SessionExpiredFailure>()),
+      );
+    });
+
+    test('drops in-flight background refresh when sessionRevision changes mid-flight',
+        () async {
+      const demo = DemoIumsRepository();
+      final initialProfile = await demo.fetchProfile();
+      final staleUpdatedProfile = initialProfile.copyWith(cgpa: 1.99);
+
+      final cache = SnapshotCache(directoryProvider: () async => tempDir);
+      await cache.writeProfile(
+        initialProfile,
+        syncedAt: DateTime.utc(2026, 12, 20),
+        studentId: initialProfile.id,
+      );
+
+      var revision = 1;
+      final remote = _FakeRemoteRepository(profile: staleUpdatedProfile);
+      var refreshedCallbacks = 0;
+
+      final repo = CachedIumsRepository(
+        remote: remote,
+        cache: cache,
+        hasLiveToken: () => true,
+        readActiveStudentId: () => initialProfile.id,
+        readSessionRevision: () {
+          // Advance session revision while background fetch is executing.
+          if (remote.profileCalls > 0) {
+            revision = 2;
+          }
+          return revision;
+        },
+        onBackgroundRefreshed: (_) => refreshedCallbacks++,
+      );
+
+      final first = await repo.fetchProfile();
+      expect(first.cgpa, initialProfile.cgpa);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(refreshedCallbacks, 0);
+      expect(
+        (await cache.readProfile(studentId: initialProfile.id))?.data.cgpa,
+        initialProfile.cgpa,
       );
     });
   });

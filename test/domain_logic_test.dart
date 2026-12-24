@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aust_iums/core/errors/app_failure.dart';
 import 'package:aust_iums/core/network/aust_notice_service.dart';
 import 'package:aust_iums/core/network/feedback_service.dart';
 import 'package:aust_iums/core/network/iums_api_client.dart';
@@ -251,6 +252,78 @@ void main() {
       expect(latest.cumulativeCgpa, closeTo(3.6039, 0.001));
       expect(latest.cumulativeCredits, closeTo(40.5, 0.01));
     });
+
+    test('CourseGrade defaults missing credit hours to 0.0 and deduplicates retakes',
+        () {
+      final missingCr = CourseGrade.fromJson(<String, dynamic>{
+        'no': 'CSE1100',
+        'title': 'Seminar',
+        'letterGrade': 'A',
+        'gradePoint': 3.75,
+      });
+      expect(missingCr.credits, 0.0);
+
+      final sem1 = SemesterResult.fromJson(<String, dynamic>{
+        'semesterId': 202501,
+        'semesterName': 'Spring, 2025',
+        'year': 1,
+        'semester': 1,
+        'gpa': 3.0,
+        'cgpa': 3.0,
+        'semesterCrHr': 3.0,
+        'cumulativeCrHr': 3.0,
+        'regular': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'no': 'CSE 1101',
+            'title': 'Programming',
+            'crhr': 3.0,
+            'letterGrade': 'B',
+            'gradePoint': 3.0,
+          },
+          <String, dynamic>{
+            'no': 'MATH 1101',
+            'title': 'Calculus',
+            'crhr': 3.0,
+            'letterGrade': 'F',
+            'gradePoint': 0.0,
+          },
+        ],
+      });
+
+      final sem2 = SemesterResult.fromJson(<String, dynamic>{
+        'semesterId': 202502,
+        'semesterName': 'Fall, 2025',
+        'year': 1,
+        'semester': 2,
+        'gpa': 0.0,
+        'cgpa': 0.0,
+        'semesterCrHr': 0.0,
+        'cumulativeCrHr': 0.0,
+        'regular': <Map<String, dynamic>>[
+          // Retake CSE 1101 (improves B -> A, replaces 3 cr instead of doubling).
+          <String, dynamic>{
+            'no': 'CSE1101',
+            'title': 'Programming',
+            'crhr': 3.0,
+            'letterGrade': 'A',
+            'gradePoint': 3.75,
+          },
+          // Still failed -> should not inflate earned credits.
+          <String, dynamic>{
+            'no': 'MATH 1101',
+            'title': 'Calculus',
+            'crhr': 3.0,
+            'letterGrade': 'F',
+            'gradePoint': 0.0,
+          },
+        ],
+      });
+
+      final enriched = CgpaCalculator.enrichSemesters([sem2, sem1]);
+      final latest = enriched.first;
+      expect(latest.cumulativeCredits, closeTo(3.0, 0.001));
+      expect(latest.cumulativeCgpa, closeTo(3.75, 0.001));
+    });
   });
 
   group('AustNoticeService.parseNoticeListHtml', () {
@@ -295,6 +368,102 @@ void main() {
       expect(notices[1].id, '3535');
       expect(notices[1].url, 'https://aust.edu/notice/3535');
       expect(notices[1].category, NoticeCategory.admin);
+    });
+
+    test('falls back to Worker GET /notices when direct aust.edu fails',
+        () async {
+      final dio = Dio();
+      final requestedUrls = <String>[];
+      dio.httpClientAdapter = _StubDioAdapter((options) async {
+        requestedUrls.add(options.uri.toString());
+        if (options.uri.host == 'aust.edu') {
+          return ResponseBody.fromString('Forbidden', 403);
+        }
+        if (options.uri.path == '/notices') {
+          return ResponseBody.fromString(
+            jsonEncode(<String, dynamic>{
+              'fetchedAtMs': DateTime.utc(2026, 12, 24).millisecondsSinceEpoch,
+              'notices': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': '3540',
+                  'title': 'Spring 2026 Class Schedule Notice',
+                  'summary': 'Classes resume next week.',
+                  'url': 'https://aust.edu/notice/3540',
+                  'publishedAtMs':
+                      DateTime.utc(2026, 12, 23).millisecondsSinceEpoch,
+                },
+              ],
+            }),
+            200,
+            headers: const <String, List<String>>{
+              Headers.contentTypeHeader: <String>['application/json'],
+            },
+          );
+        }
+        return ResponseBody.fromString('Not found', 404);
+      });
+
+      final service = AustNoticeService(
+        dio: dio,
+        workerBaseUrl: 'https://aust-iums-worker.example.workers.dev',
+      );
+      final notices = await service.fetchOfficialNotices();
+
+      expect(requestedUrls, <String>[
+        'https://aust.edu/notice',
+        'https://aust-iums-worker.example.workers.dev/notices',
+      ]);
+      expect(notices, hasLength(1));
+      expect(notices.first.id, '3540');
+      expect(notices.first.title, 'Spring 2026 Class Schedule Notice');
+      expect(notices.first.publishedAtLabel, '23 Dec 2026');
+      expect(notices.first.publishedAt, DateTime(2026, 12, 23));
+      expect(notices.first.url, 'https://aust.edu/notice/3540');
+    });
+
+    test('throws NetworkFailure when both direct aust.edu and Worker fail',
+        () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _StubDioAdapter((options) async {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+          message: 'Network unreachable',
+        );
+      });
+
+      final service = AustNoticeService(
+        dio: dio,
+        workerBaseUrl: 'https://aust-iums-worker.example.workers.dev',
+      );
+      await expectLater(
+        service.fetchOfficialNotices(),
+        throwsA(isA<NetworkFailure>()),
+      );
+    });
+
+    test('LiveIumsRepository.fetchNotices throws NetworkFailure when all sources fail',
+        () async {
+      final dio = Dio();
+      dio.httpClientAdapter = _StubDioAdapter((options) async {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+          message: 'No route to host',
+        );
+      });
+
+      final client = IumsApiClient(dioOverride: dio);
+      final noticeService = AustNoticeService(
+        dio: dio,
+        workerBaseUrl: 'https://aust-iums-worker.example.workers.dev',
+      );
+      final repo = LiveIumsRepository(client, noticeService: noticeService);
+
+      await expectLater(
+        repo.fetchNotices(),
+        throwsA(isA<NetworkFailure>()),
+      );
     });
   });
 
@@ -357,16 +526,23 @@ void main() {
     });
   });
 
-  group('RoutineCatalog (6-Department Database)', () {
-    test('loads all 6 departments and resolves profiles by dept, semester & section',
+  group('RoutineCatalog (7-Department Spring 2026 Database)', () {
+    test('loads all 7 departments and resolves profiles by dept, semester & section',
         () {
       final raw = File('assets/data/aust_routines.json').readAsStringSync();
       final catalog = RoutineCatalog.fromJsonString(raw);
 
       expect(
         catalog.departments.map((d) => d.code).toList(),
-        containsAll(<String>['BBA', 'CE', 'CSE', 'EEE', 'IPE', 'ME']),
+        containsAll(<String>['BBA', 'CE', 'CSE', 'EEE', 'IPE', 'ME', 'TE']),
       );
+
+      expect(catalog.findDepartment('BBA')!.term, 'Spring 2026');
+      expect(catalog.findDepartment('BBA')!.findSemester(1, 2)!.sectionNames,
+          <String>['A', 'B', 'C']);
+      expect(catalog.findDepartment('TE')!.term, 'Spring 2026');
+      expect(catalog.findDepartment('TE')!.findSemester(1, 1)!.sectionNames,
+          <String>['A', 'B', 'C']);
 
       final meDept = catalog.findDepartment('ME')!;
       expect(meDept.term, 'Spring 2026');
@@ -374,6 +550,34 @@ void main() {
       for (final sem in meDept.semesters) {
         expect(sem.sectionNames, <String>['A', 'B']);
       }
+
+      // ME 1/2 A Sunday has ME 1220 starting at 12:10 PM and NO HUM theory class
+      final me12ASunday = meDept
+          .findSemester(1, 2)!
+          .slotsForSection('A')
+          .where((s) => s.dayIndex == 1)
+          .toList();
+      expect(me12ASunday.any((s) => s.courseCode.startsWith('HUM')), isFalse);
+      expect(
+        me12ASunday.any(
+          (s) =>
+              s.courseCode.startsWith('ME 1220') &&
+              s.startMinutes == 730 &&
+              s.endMinutes == 930,
+        ),
+        isTrue,
+      );
+
+      // Ambiguous MPE department defaults to ME
+      final mpeProfile = StudentProfile.fromJson(<String, dynamic>{
+        'id': '20260108999',
+        'fullName': 'MPE Student',
+        'departmentName': 'Department of Mechanical and Production Engineering',
+        'year': 1,
+        'academicSemester': 2,
+        'theorySection': 'A',
+      });
+      expect(RoutineCatalog.detectDepartmentCode(mpeProfile), 'ME');
 
       final cseProfile = StudentProfile.fromJson(<String, dynamic>{
         'id': '00725105101069',
@@ -611,8 +815,8 @@ void main() {
     });
   });
 
-  group('ExamNotificationPlanner (24h auto reminders)', () {
-    test('schedules reminders 24 hours before Midterm, Final, and Quizzes', () {
+  group('ExamNotificationPlanner (3d + 24h auto reminders)', () {
+    test('schedules reminders 3 days and 24 hours before quizzes, and 24 hours before major exams', () {
       final now = DateTime(2026, 12, 18, 22, 0);
       final quizFar = ScheduledQuiz(
         id: 'quiz_far',
@@ -631,20 +835,25 @@ void main() {
         quizzes: [quizFar, quizSoon],
       );
 
-      // Expect 4 reminders: quizSoon (1h before), quizFar (24h before), Midterm (24h before), Final (24h before)
-      expect(reminders.length, 4);
+      // Expect 5 reminders: quizSoon (1h), quizFar (3d), quizFar (24h), Midterm (24h), Final (24h)
+      expect(reminders.length, 5);
       expect(reminders[0].scheduledAt, DateTime(2026, 12, 19, 9, 0));
       expect(reminders[0].title, contains('Quiz in 1 Hour'));
 
-      expect(reminders[1].scheduledAt, DateTime(2027, 1, 9, 10, 30));
-      expect(reminders[1].title, 'Quiz Tomorrow: CSE 2103 Quiz 1');
+      expect(reminders[1].scheduledAt, DateTime(2027, 1, 7, 10, 30));
+      expect(reminders[1].title, 'Quiz in 3 Days: CSE 2103 Quiz 1');
       expect(reminders[1].body, contains('Linked Lists'));
+      expect(reminders[1].id, isNot(equals(reminders[2].id)));
 
-      expect(reminders[2].scheduledAt, DateTime(2027, 1, 30, 9, 0));
-      expect(reminders[2].title, 'Midterm Examinations Tomorrow');
+      expect(reminders[2].scheduledAt, DateTime(2027, 1, 9, 10, 30));
+      expect(reminders[2].title, 'Quiz Tomorrow: CSE 2103 Quiz 1');
+      expect(reminders[2].body, contains('Linked Lists'));
 
-      expect(reminders[3].scheduledAt, DateTime(2027, 4, 17, 9, 0));
-      expect(reminders[3].title, 'Semester Final Examinations Tomorrow');
+      expect(reminders[3].scheduledAt, DateTime(2027, 1, 30, 9, 0));
+      expect(reminders[3].title, 'Midterm Examinations Tomorrow');
+
+      expect(reminders[4].scheduledAt, DateTime(2027, 4, 17, 9, 0));
+      expect(reminders[4].title, 'Semester Final Examinations Tomorrow');
     });
 
     test('uses 15-minute fallback for quizzes under 1 hour away and computes lead labels', () {
@@ -663,6 +872,13 @@ void main() {
       expect(reminders.length, 1);
       expect(reminders.first.scheduledAt, DateTime(2026, 12, 23, 10, 15));
       expect(reminders.first.title, 'Quiz in 15 Minutes: MATH 2101 Quiz');
+      expect(
+        ExamNotificationPlanner.reminderLeadLabel(
+          DateTime(2026, 12, 27, 10, 0),
+          now,
+        ),
+        '3d & 24h before',
+      );
       expect(
         ExamNotificationPlanner.reminderLeadLabel(
           DateTime(2026, 12, 25, 10, 0),
@@ -741,6 +957,20 @@ void main() {
       expect(
         StudentProfile.nextAcademicTerm('Spring, 2026'),
         'Fall, 2026',
+      );
+    });
+
+    test('monotonic lockout cannot be bypassed by advancing wall clock', () async {
+      final store = CgpaPinStore(useMemoryFallbackForTest: true);
+      await store.savePin('20230104088', '1234');
+      final base = DateTime(2026, 12, 24, 10, 0);
+      for (var i = 0; i < CgpaPinStore.maxAttemptsBeforeLockout; i++) {
+        await store.verifyPin('20230104088', '0000', now: base);
+      }
+      final jumpedClock = base.add(const Duration(minutes: 10));
+      expect(
+        store.remainingLockout('20230104088', now: jumpedClock),
+        greaterThan(const Duration(seconds: 20)),
       );
     });
   });
@@ -893,6 +1123,118 @@ void main() {
       );
     });
 
+    test('LiveIumsRepository caps auto-promotion at 4-2 for CSE and 5-2 for ARCH',
+        () async {
+      Future<StudentProfile> fetchWith({
+        required String department,
+        required String program,
+        required int year,
+        required int semester,
+        required String semesterName,
+      }) async {
+        final dio = Dio(
+          BaseOptions(
+            baseUrl: IumsEndpoints.serviceBaseUrl,
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        dio.httpClientAdapter = _StubDioAdapter((options) async {
+          final path = options.uri.path;
+          Object payload;
+          if (path.endsWith(IumsEndpoints.studentProfile)) {
+            payload = <String, dynamic>{
+              'id': '20210104001',
+              'fullName': 'Senior Student',
+              'departmentName': department,
+              'programName': program,
+              'year': year,
+              'academicSemester': semester,
+              'theorySection': 'A',
+              'sessionalSection': 'A1',
+              'currentEnrolledSemesterName': semesterName,
+            };
+          } else if (path.endsWith(IumsEndpoints.studentSummary)) {
+            payload = <String, dynamic>{
+              'id': '20210104001',
+              'programId': '110500',
+            };
+          } else if (path.contains('academic/gradesheet/')) {
+            payload = <Map<String, dynamic>>[
+              <String, dynamic>{
+                'semesterId': 202502,
+                'semesterName': semesterName,
+                'year': year,
+                'semester': semester,
+                'gpa': 3.70,
+                'cgpa': 3.65,
+                'semesterCrHr': 20.0,
+                'cumulativeCrHr': 160.0,
+                'regular': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'no': 'CS4201',
+                    'title': 'Thesis',
+                    'crhr': 3.0,
+                    'letterGrade': 'A',
+                    'gradePoint': 3.75,
+                  },
+                ],
+              },
+            ];
+          } else {
+            payload = const <String, dynamic>{};
+          }
+          return ResponseBody.fromString(
+            jsonEncode(payload),
+            200,
+            headers: const <String, List<String>>{
+              Headers.contentTypeHeader: <String>['application/json'],
+            },
+          );
+        });
+        final client = IumsApiClient(
+          dioOverride: dio,
+          initialAccessToken: 'test_token',
+        );
+        return LiveIumsRepository(client).fetchProfile();
+      }
+
+      final cseFinal = await fetchWith(
+        department: 'Computer Science and Engineering',
+        program: 'B.Sc. in CSE',
+        year: 4,
+        semester: 2,
+        semesterName: 'Fall, 2025',
+      );
+      expect(cseFinal.year, 4);
+      expect(cseFinal.academicSemester, 2);
+      expect(cseFinal.yearSemester, '4th Year · 2nd Semester');
+      expect(cseFinal.batch, 'Fall, 2025');
+
+      final archPromoted = await fetchWith(
+        department: 'Architecture',
+        program: 'Bachelor of Architecture',
+        year: 4,
+        semester: 2,
+        semesterName: 'Fall, 2025',
+      );
+      expect(archPromoted.year, 5);
+      expect(archPromoted.academicSemester, 1);
+      expect(archPromoted.yearSemester, '5th Year · 1st Semester');
+      expect(archPromoted.batch, 'Spring, 2026');
+
+      final archFinal = await fetchWith(
+        department: 'Architecture',
+        program: 'Bachelor of Architecture',
+        year: 5,
+        semester: 2,
+        semesterName: 'Fall, 2026',
+      );
+      expect(archFinal.year, 5);
+      expect(archFinal.academicSemester, 2);
+      expect(archFinal.yearSemester, '5th Year · 2nd Semester');
+      expect(archFinal.batch, 'Fall, 2026');
+    });
+
     test('IumsPortalScreen validates initialUrl and trusted portal host', () {
       expect(
         IumsPortalScreen.isTrustedIumsPortalUrl(
@@ -986,7 +1328,8 @@ void main() {
           greaterThan(Duration.zero));
       // Correct PIN is rejected while locked out
       expect(await store.verifyPin('20230104088', '4826', now: t0), isFalse);
-      // Succeeds again after cooldown expires
+      // Succeeds again after both monotonic and wall-clock cooldown expire
+      store.debugExpireMonotonicLockout('20230104088');
       final afterCooldown = t0.add(const Duration(seconds: 31));
       expect(
         await store.verifyPin('20230104088', '4826', now: afterCooldown),

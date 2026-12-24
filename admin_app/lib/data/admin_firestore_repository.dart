@@ -40,8 +40,28 @@ class AdminFirestoreRepository {
   final Dio _workerDio;
   final Uuid _uuid;
 
+  static const int _maxBatchOps = 450;
+
+  Future<void> _commitDeletesInChunks(
+    List<DocumentReference<Map<String, dynamic>>> refs,
+  ) async {
+    for (var i = 0; i < refs.length; i += _maxBatchOps) {
+      final end = (i + _maxBatchOps < refs.length) ? i + _maxBatchOps : refs.length;
+      final batch = _firestore.batch();
+      for (var j = i; j < end; j++) {
+        batch.delete(refs[j]);
+      }
+      await batch.commit();
+    }
+  }
+
   Stream<List<StudentDeviceDoc>> watchUsers() {
-    return _firestore.collection('users').snapshots().map((snapshot) {
+    return _firestore
+        .collection('users')
+        .orderBy('lastSeenAt', descending: true)
+        .limit(500)
+        .snapshots()
+        .map((snapshot) {
       return snapshot.docs.map((doc) {
         final data = doc.data();
         final lastSeenRaw = data['lastSeenAt'];
@@ -69,6 +89,7 @@ class AdminFirestoreRepository {
     return _firestore
         .collectionGroup('quizzes')
         .orderBy('dateTime')
+        .limit(300)
         .snapshots()
         .map((snapshot) {
       final result = <AdminQuizDoc>[];
@@ -211,12 +232,10 @@ class AdminFirestoreRepository {
         .doc(quizId);
 
     final reports = await quizRef.collection('reports').get();
-    final batch = _firestore.batch();
-    for (final doc in reports.docs) {
-      batch.delete(doc.reference);
-    }
-    batch.delete(quizRef);
-    await batch.commit();
+    await _commitDeletesInChunks([
+      for (final doc in reports.docs) doc.reference,
+      quizRef,
+    ]);
   }
 
   /// Atomically moves an upcoming quiz from its current section key to
@@ -255,8 +274,7 @@ class AdminFirestoreRepository {
         .collection('quizzes')
         .doc(newId);
 
-    final batch = _firestore.batch();
-    batch.set(newQuizRef, <String, dynamic>{
+    await newQuizRef.set(<String, dynamic>{
       'subjectName': quiz.subjectName.trim(),
       'topic': quiz.topic.trim(),
       'dateTime': Timestamp.fromDate(quiz.dateTime),
@@ -265,11 +283,10 @@ class AdminFirestoreRepository {
       'status': 'active',
       'reportCount': 0,
     });
-    for (final doc in reports.docs) {
-      batch.delete(doc.reference);
-    }
-    batch.delete(oldQuizRef);
-    await batch.commit();
+    await _commitDeletesInChunks([
+      for (final doc in reports.docs) doc.reference,
+      oldQuizRef,
+    ]);
     return newId;
   }
 
@@ -313,12 +330,10 @@ class AdminFirestoreRepository {
         .doc(quizId);
 
     final reports = await quizRef.collection('reports').get();
-    final batch = _firestore.batch();
-    for (final doc in reports.docs) {
-      batch.delete(doc.reference);
-    }
-    batch.update(quizRef, <String, dynamic>{'reportCount': 0});
-    await batch.commit();
+    await _commitDeletesInChunks([
+      for (final doc in reports.docs) doc.reference,
+    ]);
+    await quizRef.update(<String, dynamic>{'reportCount': 0});
   }
 
   Future<String> notifySectionForQuiz({

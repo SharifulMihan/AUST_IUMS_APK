@@ -53,6 +53,11 @@ console.log(
     : 'No BLOB_READ_WRITE_TOKEN set; using current Vercel CLI auth.',
 );
 
+function quoteWindowsArg(arg) {
+  if (/^[\w./:@=-]+$/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '""')}"`;
+}
+
 for (const entry of FILES) {
   const fullPath = resolve(STAGE_DIR, entry.file);
   console.log(`Uploading ${entry.pathname} (private)...`);
@@ -70,11 +75,19 @@ for (const entry of FILES) {
     '--content-type',
     entry.contentType,
   ];
-  execFileSync(npxCmd, args, {
-    stdio: 'inherit',
-    env: process.env,
-    shell: process.platform === 'win32',
-  });
+  if (process.platform === 'win32') {
+    const commandLine = [npxCmd, ...args].map(quoteWindowsArg).join(' ');
+    execFileSync('cmd.exe', ['/d', '/s', '/c', commandLine], {
+      stdio: 'inherit',
+      env: process.env,
+      windowsVerbatimArguments: true,
+    });
+  } else {
+    execFileSync(npxCmd, args, {
+      stdio: 'inherit',
+      env: process.env,
+    });
+  }
 }
 
 console.log('Done. Private Admin v* APKs and admin-latest.json are live in Vercel Blob.');

@@ -3,6 +3,8 @@ export interface Env {
   FCM_SERVICE_ACCOUNT_JSON: string;
   ADMIN_PUSH_KEY: string;
   FIREBASE_PROJECT_ID: string;
+  NTFY_FEEDBACK_TOPIC?: string;
+  NTFY_AUTH_TOKEN?: string;
 }
 
 export interface ServiceAccount {

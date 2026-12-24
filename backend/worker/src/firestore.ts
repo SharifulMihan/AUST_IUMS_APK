@@ -83,8 +83,34 @@ export async function isAdminUser(env: Env, uid: string): Promise<boolean> {
 }
 
 /**
+ * Deletes documents inside a quiz's `reports` subcollection so expired quiz
+ * removal does not leave orphaned report docs behind.
+ */
+async function deleteQuizReportsSubcollection(
+  docName: string,
+  token: string,
+): Promise<void> {
+  const listUrl = `https://firestore.googleapis.com/v1/${docName}/reports?pageSize=300`;
+  const listRes = await fetch(listUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!listRes.ok) return;
+  const body = (await listRes.json()) as {
+    documents?: Array<{ name?: string }>;
+  };
+  const docs = body.documents ?? [];
+  for (const reportDoc of docs) {
+    if (!reportDoc.name) continue;
+    await fetch(`https://firestore.googleapis.com/v1/${reportDoc.name}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  }
+}
+
+/**
  * Daily cron (`0 3 * * *`): deletes quiz documents whose `dateTime` is more
- * than 2 days in the past.
+ * than 2 days in the past, including any attached `reports` subcollection docs.
  */
 export async function cleanupExpiredQuizzes(env: Env): Promise<number> {
   const token = await getGoogleAccessToken(env);
@@ -124,6 +150,7 @@ export async function cleanupExpiredQuizzes(env: Env): Promise<number> {
   for (const row of rows) {
     const docName = row.document?.name;
     if (!docName) continue;
+    await deleteQuizReportsSubcollection(docName, token);
     const delRes = await fetch(`https://firestore.googleapis.com/v1/${docName}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },

@@ -66,6 +66,8 @@ class CgpaPinStore {
   final Map<String, String> _memoryFallback = <String, String>{};
   final Map<String, int> _failedAttempts = <String, int>{};
   final Map<String, DateTime> _lockoutUntil = <String, DateTime>{};
+  final Map<String, ({Stopwatch stopwatch, Duration initial})>
+      _monotonicLockouts = <String, ({Stopwatch stopwatch, Duration initial})>{};
   final Set<String> _hydratedLockoutKeys = <String>{};
   final Random _secureRandom = Random.secure();
 
@@ -337,6 +339,11 @@ class CgpaPinStore {
       _readRaw(_pinKeyFor(studentId), mirrorToPrefsIfValidHashOnly: true);
 
   @visibleForTesting
+  void debugExpireMonotonicLockout(String studentId) {
+    _monotonicLockouts.remove(_sanitize(studentId));
+  }
+
+  @visibleForTesting
   Future<void> debugSeedLegacyPlaintextPin(String studentId, String pin) =>
       _writeRaw(
         _pinKeyFor(studentId),
@@ -348,20 +355,35 @@ class CgpaPinStore {
   Duration remainingLockout(String studentId, {DateTime? now}) {
     final key = _sanitize(studentId);
     _hydrateLockoutFromPrefs(key);
-    final until = _lockoutUntil[key];
-    if (until == null) return Duration.zero;
-    final current = now ?? DateTime.now();
-    final diff = until.difference(current);
-    if (diff <= Duration.zero) {
-      _lockoutUntil.remove(key);
-      return Duration.zero;
-    }
     const maxLockout = Duration(seconds: _maxLockoutSeconds);
-    if (diff > maxLockout) {
-      _lockoutUntil[key] = current.add(maxLockout);
-      return maxLockout;
+
+    Duration wallRemaining = Duration.zero;
+    final until = _lockoutUntil[key];
+    if (until != null) {
+      final current = now ?? DateTime.now();
+      final diff = until.difference(current);
+      if (diff <= Duration.zero) {
+        _lockoutUntil.remove(key);
+      } else if (diff > maxLockout) {
+        _lockoutUntil[key] = current.add(maxLockout);
+        wallRemaining = maxLockout;
+      } else {
+        wallRemaining = diff;
+      }
     }
-    return diff;
+
+    Duration monoRemaining = Duration.zero;
+    final mono = _monotonicLockouts[key];
+    if (mono != null) {
+      final diff = mono.initial - mono.stopwatch.elapsed;
+      if (diff <= Duration.zero) {
+        _monotonicLockouts.remove(key);
+      } else {
+        monoRemaining = diff > maxLockout ? maxLockout : diff;
+      }
+    }
+
+    return monoRemaining > wallRemaining ? monoRemaining : wallRemaining;
   }
 
   int failedAttempts(String studentId) {
@@ -375,6 +397,7 @@ class CgpaPinStore {
     _hydratedLockoutKeys.add(key);
     _failedAttempts.remove(key);
     _lockoutUntil.remove(key);
+    _monotonicLockouts.remove(key);
     if (_useMemoryOnly) return;
     final prefs = await _resolvePrefs();
     if (prefs != null) {
@@ -393,8 +416,13 @@ class CgpaPinStore {
     if (next >= maxAttemptsBeforeLockout) {
       final over = (next - maxAttemptsBeforeLockout).clamp(0, 4);
       final seconds = min(_maxLockoutSeconds, 30 * (1 << over));
-      until = now.add(Duration(seconds: seconds));
+      final duration = Duration(seconds: seconds);
+      until = now.add(duration);
       _lockoutUntil[key] = until;
+      _monotonicLockouts[key] = (
+        stopwatch: Stopwatch()..start(),
+        initial: duration,
+      );
     } else {
       until = _lockoutUntil[key];
     }

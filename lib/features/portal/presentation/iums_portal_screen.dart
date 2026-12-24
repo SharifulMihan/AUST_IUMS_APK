@@ -172,8 +172,8 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
         ),
       );
 
-    if (widget.captureSessionMode && !ref.read(appSessionProvider).isAuthenticated) {
-      unawaited(_clearLocalStorageAndLoad(targetUri));
+    if (widget.captureSessionMode) {
+      unawaited(_clearSessionAndLoad(targetUri));
     } else {
       _controller.loadRequest(targetUri);
     }
@@ -186,9 +186,17 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
     }
   }
 
-  Future<void> _clearLocalStorageAndLoad(Uri targetUri) async {
+  Future<void> _clearSessionAndLoad(Uri targetUri) async {
+    try {
+      await WebViewCookieManager().clearCookies();
+    } catch (_) {}
     try {
       await _controller.clearLocalStorage();
+    } catch (_) {}
+    try {
+      await _controller.runJavaScript(
+        'try { window.sessionStorage.removeItem("${IumsEndpoints.sessionStorageTokenKey}"); } catch (e) {}',
+      );
     } catch (_) {}
     if (!mounted) return;
     await _controller.loadRequest(targetUri);
@@ -211,11 +219,16 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
           await ref.read(secureCredentialStoreProvider).readRawTokenJson();
       if (rawJson == null || rawJson.isEmpty) return;
       final encoded = jsonEncode(rawJson);
-      await _controller.runJavaScript(
-        'try { if (!window.sessionStorage.getItem("${IumsEndpoints.sessionStorageTokenKey}")) { '
+      final result = await _controller.runJavaScriptReturningResult(
+        '(function() { try { '
+        'if (!window.sessionStorage.getItem("${IumsEndpoints.sessionStorageTokenKey}")) { '
         'window.sessionStorage.setItem("${IumsEndpoints.sessionStorageTokenKey}", $encoded); '
-        '} } catch (e) {}',
+        'return "injected"; '
+        '} return "present"; } catch (e) { return "error"; } })()',
       );
+      if (result.toString().contains('injected') && mounted) {
+        await _controller.reload();
+      }
     } catch (_) {}
   }
 
@@ -248,10 +261,12 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
       if (widget.captureSessionMode) {
         _handoffCompleted = true;
         _sessionPollTimer?.cancel();
+        final tokenStudentId = _extractStudentIdFromTokenJson(parsed.rawJson);
         await ref.read(appSessionProvider.notifier).enterLiveSession(
               accessToken: parsed.accessToken,
               rawTokenJson: parsed.rawJson,
-              studentId: widget.prefillStudentId,
+              studentId: tokenStudentId,
+              clearCachedDataIfIdentityUnknown: tokenStudentId == null,
             );
         if (!mounted) return;
         if (widget.returnToCaller) {
@@ -296,6 +311,21 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
       }
     } catch (_) {}
 
+    return null;
+  }
+
+  static String? _extractStudentIdFromTokenJson(String rawJson) {
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is Map) {
+        for (final key in const <String>['userId', 'studentId', 'username']) {
+          final value = decoded[key]?.toString().trim() ?? '';
+          if (value.isNotEmpty && value.toLowerCase() != 'n/a') {
+            return value;
+          }
+        }
+      }
+    } catch (_) {}
     return null;
   }
 

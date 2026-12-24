@@ -41,6 +41,29 @@ abstract final class PushDeepLink {
     };
   }
 
+  static const Set<String> _allowedExplicitRoutes = <String>{
+    '/home',
+    '/routine',
+    '/all-routines',
+    '/exams',
+    '/results',
+    '/payments',
+    '/notices',
+    '/profile',
+    '/settings',
+    '/holidays',
+    '/more',
+  };
+
+  static String? _sanitizeExplicitRoute(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.hasScheme || uri.hasAuthority) return null;
+    if (!_allowedExplicitRoutes.contains(uri.path)) return null;
+    return trimmed;
+  }
+
   /// Resolves a GoRouter destination path from an FCM `data` map, or `null`
   /// for silent messages that should not navigate.
   static String? resolveFromData(Map<String, dynamic> data) {
@@ -62,9 +85,8 @@ abstract final class PushDeepLink {
       case PushMessageTypes.dataUpdated:
         return null;
       default:
-        final explicitRoute = (data['route'] ?? '').toString().trim();
-        if (explicitRoute.startsWith('/')) return explicitRoute;
-        return null;
+        final explicitRoute = (data['route'] ?? '').toString();
+        return _sanitizeExplicitRoute(explicitRoute);
     }
   }
 

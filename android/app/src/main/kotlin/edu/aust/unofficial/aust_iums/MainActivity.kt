@@ -215,11 +215,15 @@ class MainActivity : FlutterFragmentActivity() {
 
                 val installedSigners = extractSignerDigests(installedInfo)
                 val archiveSigners = extractSignerDigests(archiveInfo)
-                if (
-                    installedSigners.isNotEmpty() &&
-                    archiveSigners.isNotEmpty() &&
-                    installedSigners.intersect(archiveSigners).isEmpty()
-                ) {
+                if (installedSigners.isEmpty() || archiveSigners.isEmpty()) {
+                    postError(
+                        result,
+                        "signature_verification_failed",
+                        "Could not verify the APK signing certificate.",
+                    )
+                    return@Thread
+                }
+                if (installedSigners.intersect(archiveSigners).isEmpty()) {
                     postError(
                         result,
                         "signature_mismatch",
@@ -316,10 +320,11 @@ class MainActivity : FlutterFragmentActivity() {
         val md = MessageDigest.getInstance("SHA-256")
         val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val signingInfo = info.signingInfo ?: return emptySet()
-            if (signingInfo.hasMultipleSigners()) {
-                signingInfo.apkContentsSigners
+            val currentSigners = signingInfo.apkContentsSigners
+            if (!currentSigners.isNullOrEmpty()) {
+                currentSigners
             } else {
-                signingInfo.signingCertificateHistory ?: signingInfo.apkContentsSigners
+                signingInfo.signingCertificateHistory
             }
         } else {
             @Suppress("DEPRECATION")

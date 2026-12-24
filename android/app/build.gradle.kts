@@ -58,6 +58,11 @@ android {
         release {
             // Uses private release keystore from android/key.properties when present;
             // falls back to debug signing only for local sideload testing.
+            val allowDebugReleaseSigning = (project.findProperty("allowDebugReleaseSigning") as String?)?.toBoolean() == true
+            val isReleaseTaskRequested = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
+            if (!hasReleaseKeystore && !allowDebugReleaseSigning && isReleaseTaskRequested) {
+                throw GradleException("Release keystore missing (android/key.properties). Configure android/key.properties or pass -PallowDebugReleaseSigning=true for local testing.")
+            }
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {

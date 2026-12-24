@@ -123,15 +123,21 @@ class _ReportedQuizCard extends ConsumerWidget {
                     child: OutlinedButton(
                       onPressed: () async {
                         final messenger = ScaffoldMessenger.of(context);
-                        await ref
-                            .read(adminFirestoreRepositoryProvider)
-                            .clearQuizReports(
-                              sectionKey: quiz.sectionKey,
-                              quizId: quiz.id,
-                            );
-                        messenger.showSnackBar(
-                          const SnackBar(content: Text('Reports cleared.')),
-                        );
+                        try {
+                          await ref
+                              .read(adminFirestoreRepositoryProvider)
+                              .clearQuizReports(
+                                sectionKey: quiz.sectionKey,
+                                quizId: quiz.id,
+                              );
+                          messenger.showSnackBar(
+                            const SnackBar(content: Text('Reports cleared.')),
+                          );
+                        } catch (e) {
+                          messenger.showSnackBar(
+                            SnackBar(content: Text('Clear failed: $e')),
+                          );
+                        }
                       },
                       child: const Text('Clear'),
                     ),
@@ -141,20 +147,26 @@ class _ReportedQuizCard extends ConsumerWidget {
                     child: OutlinedButton(
                       onPressed: () async {
                         final messenger = ScaffoldMessenger.of(context);
-                        await ref
-                            .read(adminFirestoreRepositoryProvider)
-                            .setQuizStatus(
-                              sectionKey: quiz.sectionKey,
-                              quizId: quiz.id,
-                              active: quiz.isWithdrawn,
-                            );
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              quiz.isWithdrawn ? 'Quiz restored.' : 'Quiz withdrawn.',
+                        try {
+                          await ref
+                              .read(adminFirestoreRepositoryProvider)
+                              .setQuizStatus(
+                                sectionKey: quiz.sectionKey,
+                                quizId: quiz.id,
+                                active: quiz.isWithdrawn,
+                              );
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                quiz.isWithdrawn ? 'Quiz restored.' : 'Quiz withdrawn.',
+                              ),
                             ),
-                          ),
-                        );
+                          );
+                        } catch (e) {
+                          messenger.showSnackBar(
+                            SnackBar(content: Text('Update failed: $e')),
+                          );
+                        }
                       },
                       child: Text(quiz.isWithdrawn ? 'Restore' : 'Withdraw'),
                     ),
@@ -167,16 +179,46 @@ class _ReportedQuizCard extends ConsumerWidget {
                         foregroundColor: Colors.white,
                       ),
                       onPressed: () async {
-                        final messenger = ScaffoldMessenger.of(context);
-                        await ref
-                            .read(adminFirestoreRepositoryProvider)
-                            .deleteQuizPermanently(
-                              sectionKey: quiz.sectionKey,
-                              quizId: quiz.id,
-                            );
-                        messenger.showSnackBar(
-                          const SnackBar(content: Text('Quiz deleted.')),
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Delete Quiz Permanently?'),
+                            content: Text(
+                              'This will permanently delete "${quiz.subjectName}" and its reports.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(ctx).pop(false),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: ctx.semantic.danger,
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: () => Navigator.of(ctx).pop(true),
+                                child: const Text('Delete'),
+                              ),
+                            ],
+                          ),
                         );
+                        if (confirmed != true || !context.mounted) return;
+                        final messenger = ScaffoldMessenger.of(context);
+                        try {
+                          await ref
+                              .read(adminFirestoreRepositoryProvider)
+                              .deleteQuizPermanently(
+                                sectionKey: quiz.sectionKey,
+                                quizId: quiz.id,
+                              );
+                          messenger.showSnackBar(
+                            const SnackBar(content: Text('Quiz deleted.')),
+                          );
+                        } catch (e) {
+                          messenger.showSnackBar(
+                            SnackBar(content: Text('Delete failed: $e')),
+                          );
+                        }
                       },
                       child: const Text('Delete'),
                     ),

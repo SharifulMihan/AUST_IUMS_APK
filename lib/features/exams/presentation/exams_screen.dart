@@ -209,6 +209,7 @@ class ExamsScreen extends ConsumerWidget {
           for (var i = 0; i < majorExams.length; i++) ...[
             MajorExamCountdownCard(
               exam: majorExams[i],
+              termLabel: calendar.termLabel,
               showTapHint: false,
             ),
             if (i < majorExams.length - 1) const SizedBox(height: AppSpacing.sm),

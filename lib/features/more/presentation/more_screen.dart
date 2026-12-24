@@ -112,6 +112,12 @@ class MoreScreen extends ConsumerWidget {
     final photoBytes = ref.watch(profilePhotoProvider).valueOrNull;
     final unreadNotices = ref.watch(unreadNoticeCountProvider);
     final payments = ref.watch(paymentsProvider).valueOrNull;
+    final visitedSections = ref.watch(visitedMoreSectionsProvider);
+
+    bool isUnvisited(String sectionId) => !visitedSections.contains(sectionId);
+    void markVisited(String sectionId) {
+      ref.read(visitedMoreSectionsProvider.notifier).markVisited(sectionId);
+    }
 
     final now = DateTime.now();
     final holidayCalendar = ref.watch(holidaysProvider).valueOrNull ??
@@ -137,7 +143,10 @@ class MoreScreen extends ConsumerWidget {
           children: [
             // Student identity header
             AppCard(
-              onTap: () => context.push('/profile'),
+              onTap: () {
+                markVisited(MoreExplorationSections.profile);
+                context.push('/profile');
+              },
               child: Row(
                 children: [
                   StudentAvatar(
@@ -175,6 +184,12 @@ class MoreScreen extends ConsumerWidget {
                       ],
                     ),
                   ),
+                  if (isUnvisited(MoreExplorationSections.profile)) ...[
+                    const _ExplorationRedDot(
+                      sectionId: MoreExplorationSections.profile,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   const Icon(Icons.chevron_right_rounded),
                 ],
               ),
@@ -254,11 +269,20 @@ class MoreScreen extends ConsumerWidget {
                             ),
                           ),
                         ),
+                      if (isUnvisited(MoreExplorationSections.holidays)) ...[
+                        const SizedBox(width: 6),
+                        const _ExplorationRedDot(
+                          sectionId: MoreExplorationSections.holidays,
+                        ),
+                      ],
                       const SizedBox(width: 4),
                       Icon(Icons.chevron_right_rounded, color: primary),
                     ],
                   ),
-                  onTap: () => context.push('/holidays'),
+                  onTap: () {
+                    markVisited(MoreExplorationSections.holidays);
+                    context.push('/holidays');
+                  },
                 ),
               ),
             ),
@@ -276,8 +300,22 @@ class MoreScreen extends ConsumerWidget {
                       color: primary,
                     ),
                     title: const Text('All Department Routines'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/all-routines'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isUnvisited(MoreExplorationSections.allRoutines)) ...[
+                          const _ExplorationRedDot(
+                            sectionId: MoreExplorationSections.allRoutines,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                    onTap: () {
+                      markVisited(MoreExplorationSections.allRoutines);
+                      context.push('/all-routines');
+                    },
                   ),
                   const Divider(),
                   ListTile(
@@ -286,8 +324,22 @@ class MoreScreen extends ConsumerWidget {
                       color: primary,
                     ),
                     title: const Text('Exam & Quiz Countdown'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/exams'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isUnvisited(MoreExplorationSections.exams)) ...[
+                          const _ExplorationRedDot(
+                            sectionId: MoreExplorationSections.exams,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                    onTap: () {
+                      markVisited(MoreExplorationSections.exams);
+                      context.push('/exams');
+                    },
                   ),
                   const Divider(),
                   ListTile(
@@ -315,11 +367,20 @@ class MoreScreen extends ConsumerWidget {
                               ),
                             ),
                           ),
+                        if (isUnvisited(MoreExplorationSections.payments)) ...[
+                          const SizedBox(width: 6),
+                          const _ExplorationRedDot(
+                            sectionId: MoreExplorationSections.payments,
+                          ),
+                        ],
                         const SizedBox(width: 4),
                         const Icon(Icons.chevron_right_rounded),
                       ],
                     ),
-                    onTap: () => context.push('/payments'),
+                    onTap: () {
+                      markVisited(MoreExplorationSections.payments);
+                      context.push('/payments');
+                    },
                   ),
                   const Divider(),
                   ListTile(
@@ -347,11 +408,20 @@ class MoreScreen extends ConsumerWidget {
                               ),
                             ),
                           ),
+                        if (isUnvisited(MoreExplorationSections.notices)) ...[
+                          const SizedBox(width: 6),
+                          const _ExplorationRedDot(
+                            sectionId: MoreExplorationSections.notices,
+                          ),
+                        ],
                         const SizedBox(width: 4),
                         const Icon(Icons.chevron_right_rounded),
                       ],
                     ),
-                    onTap: () => context.push('/notices'),
+                    onTap: () {
+                      markVisited(MoreExplorationSections.notices);
+                      context.push('/notices');
+                    },
                   ),
                 ],
               ),
@@ -365,8 +435,22 @@ class MoreScreen extends ConsumerWidget {
               child: ListTile(
                 leading: Icon(Icons.public_rounded, color: primary),
                 title: const Text('Open Live IUMS Website'),
-                trailing: const Icon(Icons.open_in_new_rounded, size: 20),
-                onTap: () => context.push('/portal'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isUnvisited(MoreExplorationSections.portal)) ...[
+                      const _ExplorationRedDot(
+                        sectionId: MoreExplorationSections.portal,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    const Icon(Icons.open_in_new_rounded, size: 20),
+                  ],
+                ),
+                onTap: () {
+                  markVisited(MoreExplorationSections.portal);
+                  context.push('/portal');
+                },
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
@@ -383,8 +467,22 @@ class MoreScreen extends ConsumerWidget {
                       color: primary,
                     ),
                     title: const Text('Settings'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/settings'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isUnvisited(MoreExplorationSections.settings)) ...[
+                          const _ExplorationRedDot(
+                            sectionId: MoreExplorationSections.settings,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                    onTap: () {
+                      markVisited(MoreExplorationSections.settings);
+                      context.push('/settings');
+                    },
                   ),
                   const Divider(),
                   ListTile(
@@ -393,8 +491,22 @@ class MoreScreen extends ConsumerWidget {
                       color: primary,
                     ),
                     title: const Text('Send Feedback'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => context.push('/feedback'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isUnvisited(MoreExplorationSections.feedback)) ...[
+                          const _ExplorationRedDot(
+                            sectionId: MoreExplorationSections.feedback,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                    onTap: () {
+                      markVisited(MoreExplorationSections.feedback);
+                      context.push('/feedback');
+                    },
                   ),
                   const Divider(),
                   const _CheckForUpdatesTile(),
@@ -402,8 +514,22 @@ class MoreScreen extends ConsumerWidget {
                   ListTile(
                     leading: const Icon(Icons.info_outline_rounded),
                     title: const Text('About App'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => _showAboutDialog(context),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isUnvisited(MoreExplorationSections.about)) ...[
+                          const _ExplorationRedDot(
+                            sectionId: MoreExplorationSections.about,
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
+                    onTap: () {
+                      markVisited(MoreExplorationSections.about);
+                      _showAboutDialog(context);
+                    },
                   ),
                 ],
               ),
@@ -427,6 +553,9 @@ class _CheckForUpdatesTileState extends ConsumerState<_CheckForUpdatesTile> {
   bool _checking = false;
 
   Future<void> _checkNow() async {
+    ref
+        .read(visitedMoreSectionsProvider.notifier)
+        .markVisited(MoreExplorationSections.updates);
     if (_checking) return;
     setState(() => _checking = true);
     final service = ref.read(appUpdateServiceProvider);
@@ -476,6 +605,8 @@ class _CheckForUpdatesTileState extends ConsumerState<_CheckForUpdatesTile> {
   @override
   Widget build(BuildContext context) {
     final availableUpdate = ref.watch(availableAppUpdateProvider);
+    final visited = ref.watch(visitedMoreSectionsProvider);
+    final showExploreDot = !visited.contains(MoreExplorationSections.updates);
     final semantic = context.semantic;
     final primary = context.colors.primary;
 
@@ -512,11 +643,36 @@ class _CheckForUpdatesTileState extends ConsumerState<_CheckForUpdatesTile> {
                       ),
                     ),
                   ),
+                if (showExploreDot) ...[
+                  const SizedBox(width: 6),
+                  const _ExplorationRedDot(
+                    sectionId: MoreExplorationSections.updates,
+                  ),
+                ],
                 const SizedBox(width: 4),
                 const Icon(Icons.chevron_right_rounded),
               ],
             ),
       onTap: _checking ? null : _checkNow,
+    );
+  }
+}
+
+class _ExplorationRedDot extends StatelessWidget {
+  const _ExplorationRedDot({required this.sectionId});
+
+  final String sectionId;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: Key('more_explore_dot_$sectionId'),
+      width: 8,
+      height: 8,
+      decoration: const BoxDecoration(
+        color: Color(0xFFEF4444),
+        shape: BoxShape.circle,
+      ),
     );
   }
 }
