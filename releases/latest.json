@@ -1,29 +1,29 @@
 {
-  "tag_name": "v2.1.6",
-  "name": "AUST IUMS v2.1.6",
+  "tag_name": "v2.2.0",
+  "name": "AUST IUMS v2.2.0",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-24T05:43:38.346191Z",
-  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v2.1.6",
-  "body": "- Fix shared quizzes not showing on Home for ME and other departments (eliminate cold-start term race, serialize users/{uid} sync, and auto-recover quiz stream)\n- Improve department, section, and semester detection across all 8 AUST departments (CSE, EEE, CE, ME, IPE, TE, ARCH, BBA)\n- Include shared quiz resync on Home pull-to-refresh\n\n### SHA-256 Checksums\n\n```\n603ca958bef94d95d7a691a1669dd1906f4d9262a7d05358eedaeb9536f3c6dd  app-arm64-v8a-release.apk\nadf3c96bd358c46643230bef40b827a192003c97ad1a256b9a457f3dd90fa2b9  app-armeabi-v7a-release.apk\n3b042c05a545004e66d36c80d49ddcc201dbc5af4ea318602837557f3d64a7e8  app-x86_64-release.apk\n```",
+  "published_at": "2026-12-24T15:15:40.511110Z",
+  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v2.2.0",
+  "body": "- Updated Spring 2026 class routines for ME, BBA, and TE (fixed ME 1.2 Sunday schedule and MPE -> ME department resolution)\n- Fixed Notice Board loading failures on mobile networks with a Cloudflare Worker edge fallback (GET /notices) and automatic retry\n- Added 3-days-before quiz reminder notifications alongside the 24-hour reminder\n- Added first-time exploration red dots on the More tab and each More section (disappearing once visited)\n- Updated About popup to \"Developed by Aust CSE 55\"\n- Security & stability hardening: student-scoped cache isolation on account switch, authenticated feedback proxy, monotonic PIN lockout, masked Academic Standing while CGPA is locked, capped 4-2/5-2 auto-promotion, and stricter APK integrity checks\n\n### SHA-256 Checksums\n\n```\nb4b911c89036e6730c46ec764664f15b2b7c7c84325141bdeba5e54d9c969ce0  app-arm64-v8a-release.apk\ncbddd2c7a9f8fc444ae98ea672e615810bf661e5aaa34f0f4ea377748e97f9e5  app-armeabi-v7a-release.apk\n68ec0fcb8ca74d9a5797730db3159fad222a1c2024cbbf9e0c3415e67aad4971  app-x86_64-release.apk\n```",
   "assets": [
     {
       "name": "app-arm64-v8a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.6/app-arm64-v8a-release.apk",
-      "size": 26234631,
-      "digest": "sha256:603ca958bef94d95d7a691a1669dd1906f4d9262a7d05358eedaeb9536f3c6dd"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.2.0/app-arm64-v8a-release.apk",
+      "size": 26306611,
+      "digest": "sha256:b4b911c89036e6730c46ec764664f15b2b7c7c84325141bdeba5e54d9c969ce0"
     },
     {
       "name": "app-armeabi-v7a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.6/app-armeabi-v7a-release.apk",
-      "size": 24346195,
-      "digest": "sha256:adf3c96bd358c46643230bef40b827a192003c97ad1a256b9a457f3dd90fa2b9"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.2.0/app-armeabi-v7a-release.apk",
+      "size": 24401791,
+      "digest": "sha256:cbddd2c7a9f8fc444ae98ea672e615810bf661e5aaa34f0f4ea377748e97f9e5"
     },
     {
       "name": "app-x86_64-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.1.6/app-x86_64-release.apk",
-      "size": 27666987,
-      "digest": "sha256:3b042c05a545004e66d36c80d49ddcc201dbc5af4ea318602837557f3d64a7e8"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v2.2.0/app-x86_64-release.apk",
+      "size": 27673431,
+      "digest": "sha256:68ec0fcb8ca74d9a5797730db3159fad222a1c2024cbbf9e0c3415e67aad4971"
     }
   ]
 }

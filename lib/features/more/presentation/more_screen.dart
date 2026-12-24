@@ -90,7 +90,7 @@ class MoreScreen extends ConsumerWidget {
             const Divider(),
             const SizedBox(height: AppSpacing.sm),
             Text(
-              'Developed by Terminal_55',
+              'Developed by Aust CSE 55',
               style: context.textTheme.bodySmall,
             ),
           ],

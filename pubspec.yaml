@@ -2,7 +2,7 @@ name: aust_iums
 description: "Unofficial AUST IUMS student companion app built with Flutter."
 publish_to: 'none'
 
-version: 2.1.6+11
+version: 2.2.0+12
 
 environment:
   sdk: ^3.14.0

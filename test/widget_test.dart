@@ -190,7 +190,7 @@ void main() {
   });
 
   testWidgets(
-      'Non-biometric phone uses 4-digit PIN lock, shows Terminal_55 in About, clean Feedback form, and deep Routine cards',
+      'Non-biometric phone uses 4-digit PIN lock, shows Aust CSE 55 in About, clean Feedback form, and deep Routine cards',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -255,7 +255,7 @@ void main() {
     expect(find.text('Class Routine'), findsOneWidget);
     expect(find.text('Scheduled'), findsNothing);
 
-    // Switch to More -> About App shows Developed by Terminal_55 & Feedback has no intro card
+    // Switch to More -> About App shows Developed by Aust CSE 55 & Feedback has no intro card
     await tester.tap(find.text('More'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -277,7 +277,7 @@ void main() {
     await tester.tap(find.text('About App'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('Developed by Terminal_55'), findsOneWidget);
+    expect(find.textContaining('Developed by Aust CSE 55'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pump(const Duration(milliseconds: 300));
 
