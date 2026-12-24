@@ -700,6 +700,12 @@ final routineProvider = FutureProvider<List<RoutineClass>>((ref) {
   return ref.watch(iumsRepositoryProvider).fetchRoutine();
 });
 
+/// Injectable clock for [RoutineScreen] so tests and screenshot tooling can
+/// deterministically render live/completed class timing states.
+final routineClockProvider = Provider<DateTime Function()>(
+  (ref) => DateTime.now,
+);
+
 final paymentsProvider = FutureProvider<PaymentSummary>((ref) {
   ref.watch(
     cacheRefreshRevisionProvider.select(

@@ -10,8 +10,8 @@ import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/security/biometric_auth_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
-import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/more/presentation/more_screen.dart';
+import 'package:aust_iums/features/quizzes/domain/shared_quiz.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
 import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
@@ -25,9 +25,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _ScreenshotRepository extends DemoIumsRepository {
-  const _ScreenshotRepository(this.catalog);
+  const _ScreenshotRepository(this.catalog, {this.profilePhotoBytes});
 
   final RoutineCatalog catalog;
+  final Uint8List? profilePhotoBytes;
+
+  @override
+  Future<Uint8List?> fetchProfilePhoto(String studentId) async =>
+      profilePhotoBytes;
 
   @override
   Future<StudentProfile> fetchProfile() async {
@@ -64,29 +69,89 @@ class _ScreenshotRepository extends DemoIumsRepository {
   }
 }
 
-Future<void> _loadRealFlutterFonts() async {
-  const fontsDir = r'C:\tools\flutter\bin\cache\artifacts\material_fonts';
+String? _resolveMaterialFontsDir() {
+  final candidates = <String>[];
+  final flutterHome = Platform.environment['FLUTTER_HOME']?.trim();
+  if (flutterHome != null && flutterHome.isNotEmpty) {
+    candidates.add('$flutterHome/bin/cache/artifacts/material_fonts');
+  }
+  candidates.add('/opt/flutter/bin/cache/artifacts/material_fonts');
 
-  Future<void> loadFont(String family, List<String> files) async {
-    final loader = FontLoader(family);
-    for (final fileName in files) {
-      final f = File('$fontsDir\\$fileName');
-      if (f.existsSync()) {
-        final bytes = f.readAsBytesSync();
-        loader.addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
-      }
-    }
-    await loader.load();
+  var dir = File(Platform.resolvedExecutable).parent;
+  for (var i = 0; i < 8; i++) {
+    candidates.add('${dir.path}/bin/cache/artifacts/material_fonts');
+    candidates.add('${dir.path}/cache/artifacts/material_fonts');
+    candidates.add('${dir.path}/artifacts/material_fonts');
+    final parent = dir.parent;
+    if (parent.path == dir.path) break;
+    dir = parent;
   }
 
-  await loadFont('Roboto', <String>[
-    'roboto-regular.ttf',
-    'roboto-medium.ttf',
-    'roboto-bold.ttf',
-    'roboto-light.ttf',
-    'roboto-black.ttf',
+  candidates.add(r'C:\tools\flutter\bin\cache\artifacts\material_fonts');
+
+  for (final path in candidates) {
+    if (Directory(path).existsSync()) {
+      return path;
+    }
+  }
+  return null;
+}
+
+Future<void> _loadRealFlutterFonts() async {
+  final fontsDir = _resolveMaterialFontsDir();
+  expect(
+    fontsDir,
+    isNotNull,
+    reason: 'Could not locate Flutter material_fonts directory',
+  );
+
+  final filesByLowerName = <String, File>{};
+  for (final entity in Directory(fontsDir!).listSync()) {
+    if (entity is File) {
+      final name = entity.uri.pathSegments.last.toLowerCase();
+      filesByLowerName[name] = entity;
+    }
+  }
+
+  Future<bool> loadFont(String family, List<String> fileNames) async {
+    final loader = FontLoader(family);
+    var loadedCount = 0;
+    for (final fileName in fileNames) {
+      final f = filesByLowerName[fileName.toLowerCase()];
+      if (f != null && f.existsSync()) {
+        final bytes = f.readAsBytesSync();
+        loader.addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
+        loadedCount++;
+      }
+    }
+    if (loadedCount == 0) return false;
+    await loader.load();
+    return true;
+  }
+
+  final loadedRoboto = await loadFont('Roboto', <String>[
+    'Roboto-Regular.ttf',
+    'Roboto-Medium.ttf',
+    'Roboto-Bold.ttf',
+    'Roboto-Light.ttf',
+    'Roboto-Black.ttf',
+    'Roboto-Italic.ttf',
+    'Roboto-MediumItalic.ttf',
+    'Roboto-BoldItalic.ttf',
   ]);
-  await loadFont('MaterialIcons', <String>['materialicons-regular.otf']);
+  final loadedIcons = await loadFont('MaterialIcons', <String>[
+    'MaterialIcons-Regular.otf',
+  ]);
+  expect(
+    loadedRoboto,
+    isTrue,
+    reason: 'Failed to load Roboto font files from $fontsDir',
+  );
+  expect(
+    loadedIcons,
+    isTrue,
+    reason: 'Failed to load MaterialIcons font file from $fontsDir',
+  );
 }
 
 Future<void> _saveScreenshot(
@@ -110,6 +175,23 @@ void main() {
   testWidgets('Capture real AUST IUMS screenshots for README', (tester) async {
     await _loadRealFlutterFonts();
 
+    final rawOutDir = Platform.environment['SCREENSHOT_OUT_DIR']?.trim();
+    final outDir = (rawOutDir != null && rawOutDir.isNotEmpty)
+        ? rawOutDir.replaceAll(RegExp(r'[/\\]+$'), '')
+        : 'docs/screenshots';
+
+    final rawAvatarPath = Platform.environment['DEMO_AVATAR_PATH']?.trim();
+    Uint8List? avatarBytes;
+    if (rawAvatarPath != null && rawAvatarPath.isNotEmpty) {
+      final avatarFile = File(rawAvatarPath);
+      expect(
+        avatarFile.existsSync(),
+        isTrue,
+        reason: 'DEMO_AVATAR_PATH does not exist: $rawAvatarPath',
+      );
+      avatarBytes = avatarFile.readAsBytesSync();
+    }
+
     tester.view.physicalSize = const Size(390 * 2.5, 844 * 2.5);
     tester.view.devicePixelRatio = 2.5;
     addTearDown(() {
@@ -120,7 +202,7 @@ void main() {
     final rawCatalog =
         File('assets/data/aust_routines.json').readAsStringSync();
     final catalog = RoutineCatalog.fromJsonString(rawCatalog);
-    final repo = _ScreenshotRepository(catalog);
+    final repo = _ScreenshotRepository(catalog, profilePhotoBytes: avatarBytes);
 
     // 1. Login Screen
     SharedPreferences.setMockInitialValues(const <String, Object>{});
@@ -144,21 +226,28 @@ void main() {
       await precacheImage(const AssetImage('assets/images/app_logo.png'), ctx);
     });
     await tester.pump(const Duration(milliseconds: 200));
-    await _saveScreenshot(tester, boundaryLogin, 'docs/screenshots/01_login.png');
+    await _saveScreenshot(tester, boundaryLogin, '$outDir/01_login.png');
 
     // Unmount first ProviderScope cleanly before mounting authenticated app
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
 
-    // 2. Authenticated Screens (Home locked + Quiz Banner, Routine, Results Unlocked, More, Holidays)
-    final sampleQuiz = ScheduledQuiz(
-      id: 'demo_quiz_1',
+    // 2. Authenticated Screens (Home locked + Shared Quiz, Routine, Results Unlocked, More, Holidays)
+    final sharedQuiz = SharedQuizDoc(
+      id: 'demo_shared_quiz_1',
+      sectionKey: 'spring2026_cse_2_1_b',
       subjectName: 'CSE 2103 Data Structures Quiz 1',
       topic: 'Linked Lists & Stacks · Room 7A04',
       dateTime: DateTime.now().add(const Duration(days: 2, hours: 6)),
+      createdByUid: 'classmate_uid',
+      status: 'active',
+      reportCount: 0,
     );
     SharedPreferences.setMockInitialValues(<String, Object>{
-      'quiz_schedules_v1_20230104088': ScheduledQuiz.encodeList([sampleQuiz]),
+      'is_signed_in': true,
+      'is_demo_mode': true,
+      'notification_prompt_shown_v1': true,
+      'visited_more_sections_v1': MoreExplorationSections.all.toList(),
     });
     sp = await SharedPreferences.getInstance();
 
@@ -173,9 +262,18 @@ void main() {
         overrides: [
           appPreferencesProvider.overrideWithValue(AppPreferences(sp)),
           skipSplashProvider.overrideWithValue(true),
-          initialAccessTokenProvider.overrideWithValue('screenshot_token'),
           iumsRepositoryProvider.overrideWithValue(repo),
+          sectionSharedQuizzesProvider.overrideWith(
+            (_) => Stream<List<SharedQuizDoc>>.value(
+              <SharedQuizDoc>[sharedQuiz],
+            ),
+          ),
           routineCatalogProvider.overrideWith((_) async => catalog),
+          // Sunday 2:05 PM so CSE 2103 Data Structures (1:50 PM - 2:40 PM) is LIVE,
+          // morning classes show DONE, and the next class shows upcoming.
+          routineClockProvider.overrideWithValue(
+            () => DateTime(2026, 12, 27, 14, 5),
+          ),
           cgpaPinStoreProvider.overrideWithValue(pinStore),
           biometricAuthServiceProvider.overrideWithValue(
             BiometricAuthService(
@@ -189,30 +287,40 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
+    if (avatarBytes != null) {
+      final photoBytes = avatarBytes;
+      await tester.runAsync(() async {
+        final ctx = tester.element(find.byType(IumsApp));
+        await precacheImage(MemoryImage(photoBytes), ctx);
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Image && w.image is MemoryImage,
+        ),
+        findsWidgets,
+      );
+    }
     await _saveScreenshot(
       tester,
       boundaryMain,
-      'docs/screenshots/02_home_dashboard.png',
+      '$outDir/02_home_dashboard.png',
     );
 
-    // 3. Routine Tab (Sunday CSE 2.1 Section B)
+    // 3. Routine Tab (Sunday CSE 2.1 Section B — LIVE class in progress)
     await tester.tap(find.text('Routine'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    final sunChip = find.ancestor(
-      of: find.text('Sun'),
-      matching: find.byType(ChoiceChip),
-    );
-    await tester.tap(sunChip);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Sunday (Today)'), findsOneWidget);
+    expect(find.text('LIVE'), findsOneWidget);
     await _saveScreenshot(
       tester,
       boundaryMain,
-      'docs/screenshots/03_spring26_routine.png',
+      '$outDir/03_spring26_routine.png',
     );
 
-    // 4. Results Tab (Locked gate -> Unlock via Fingerprint -> Unlocked Results)
+    // 4. Results Tab (Locked gate -> Unlock via Fingerprint -> Unlocked Results + Expanded First Semester)
     await tester.tap(find.text('Results'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -222,10 +330,13 @@ void main() {
     await tester.tap(find.byTooltip('Unlock with Fingerprint'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
+    await tester.tap(find.text('Show details').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
     await _saveScreenshot(
       tester,
       boundaryMain,
-      'docs/screenshots/04_results_analytics.png',
+      '$outDir/04_results_analytics.png',
     );
 
     // 5. More Tab + Upcoming Holidays
@@ -233,10 +344,18 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(MoreScreen), findsOneWidget);
+    if (avatarBytes != null) {
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Image && w.image is MemoryImage,
+        ),
+        findsWidgets,
+      );
+    }
     await _saveScreenshot(
       tester,
       boundaryMain,
-      'docs/screenshots/05_more_services.png',
+      '$outDir/05_more_services.png',
     );
 
     await tester.tap(find.text('Upcoming Holidays'));
@@ -245,7 +364,12 @@ void main() {
     await _saveScreenshot(
       tester,
       boundaryMain,
-      'docs/screenshots/06_holidays_2027.png',
+      '$outDir/06_holidays_2027.png',
     );
+
+    // Unmount cleanly so periodic countdown timers dispose before test exit
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
   });
 }

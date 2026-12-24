@@ -26,13 +26,15 @@ class _RoutineScreenState extends ConsumerState<RoutineScreen> {
   @override
   void initState() {
     super.initState();
-    _selectedDayIndex = RoutineClass.dayIndexFromDateTime(DateTime.now());
+    _selectedDayIndex = RoutineClass.dayIndexFromDateTime(
+      ref.read(routineClockProvider)(),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final routineAsync = ref.watch(routineProvider);
-    final now = DateTime.now();
+    final now = ref.watch(routineClockProvider)();
     final todayIndex = RoutineClass.dayIndexFromDateTime(now);
     final currentMinutes = now.hour * 60 + now.minute;
 

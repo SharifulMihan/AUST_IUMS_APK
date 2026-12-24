@@ -29,7 +29,7 @@ Click your device architecture below to start downloading the release APK immedi
 - **Stay Signed In & Encrypted Offline Cache (v2.0):** Logs in through the official IUMS portal in-app, caches Profile, Gradesheets, and Payments encrypted in Android Keystore so the app opens instantly even offline, with smart 24h auto-sync and optional biometric-gated silent re-login.
 - **Section-Shared Quizzes & Exam Countdowns (v2.0):** Live countdowns for Midterm & Semester Final exams plus custom quizzes you can keep private or **share with your section** — classmates automatically receive them on Home with Pin, Hide, Report, and duplicate-detection support.
 - **Real-Time Push Notifications (v2.0):** Firebase Cloud Messaging push alerts for new official AUST notices (filtered to the last 14 days), section quiz updates, and OTA data updates, plus 24-hour-before local quiz reminders and per-channel notification toggles.
-- **6-Department Class Routine & OTA Data Updates:** Offline-first routine database covering **BBA, CE, CSE, EEE, IPE & ME**, academic calendar, and official 2027 holidays — bundled locally with automatic SHA-256-verified remote update support.
+- **7-Department Class Routine & OTA Data Updates:** Offline-first routine database covering **BBA, CE, CSE, EEE, IPE, ME & TE**, academic calendar, and official 2027 holidays — bundled locally with automatic SHA-256-verified remote update support.
 - **CGPA Privacy Lock:** Hides CGPA on Home and locks the Results tab on every launch with a 4-digit PIN and optional Fingerprint unlock.
 - **Tablet & Phone Responsive:** Adaptive bottom navigation with 3D kinetic tab transitions on phones and a `NavigationRail` + 2-column grids on tablets.
 
@@ -41,4 +41,4 @@ flutter test
 flutter build apk --release --split-per-abi
 ```
 
-Developed by Terminal_55.
+Developed by AUST CSE 55.
