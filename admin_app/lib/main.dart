@@ -12,6 +12,7 @@ import 'firebase_options.dart';
 import 'providers/admin_providers.dart';
 import 'screens/access_denied_screen.dart';
 import 'screens/admin_shell.dart';
+import 'screens/admin_splash_screen.dart';
 import 'screens/login_screen.dart';
 import 'theme/admin_theme.dart';
 import 'update/admin_update_models.dart';
@@ -235,25 +236,43 @@ class _StartupErrorScreen extends StatelessWidget {
   }
 }
 
-class AustIumsAdminApp extends ConsumerWidget {
+class AustIumsAdminApp extends ConsumerStatefulWidget {
   const AustIumsAdminApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AustIumsAdminApp> createState() => _AustIumsAdminAppState();
+}
+
+class _AustIumsAdminAppState extends ConsumerState<AustIumsAdminApp> {
+  bool _introComplete = false;
+
+  @override
+  Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
     final authAsync = ref.watch(authStateProvider);
     final accessAsync = ref.watch(adminAccessProvider);
 
     Widget home;
-    if (authAsync.isLoading) {
-      home = const _SplashScaffold();
+    if (!_introComplete) {
+      home = AdminSplashScreen(
+        key: const ValueKey<String>('admin_splash_intro'),
+        onFinished: () {
+          if (mounted) setState(() => _introComplete = true);
+        },
+      );
+    } else if (authAsync.isLoading) {
+      home = const _SplashScaffold(key: ValueKey<String>('auth_loading'));
     } else if (authAsync.valueOrNull == null) {
-      home = const LoginScreen();
+      home = const LoginScreen(key: ValueKey<String>('admin_login'));
     } else if (accessAsync.isLoading) {
-      home = const _SplashScaffold(label: 'Verifying admin access...');
+      home = const _SplashScaffold(
+        key: ValueKey<String>('access_loading'),
+        label: 'Verifying admin access...',
+      );
     } else if (accessAsync.hasError) {
       final user = authAsync.valueOrNull!;
       home = AccessDeniedScreen(
+        key: const ValueKey<String>('access_error'),
         user: user,
         message: 'Could not verify admin access: ${accessAsync.error}',
       );
@@ -261,9 +280,13 @@ class AustIumsAdminApp extends ConsumerWidget {
       final user = authAsync.valueOrNull!;
       final access = accessAsync.valueOrNull;
       if (access != null && access.isAuthorized) {
-        home = const _AdminUpdateAutoChecker(child: AdminShell());
+        home = const _AdminUpdateAutoChecker(
+          key: ValueKey<String>('admin_shell'),
+          child: AdminShell(),
+        );
       } else {
         home = AccessDeniedScreen(
+          key: const ValueKey<String>('access_denied'),
           user: user,
           message: access?.message,
         );
@@ -276,13 +299,16 @@ class AustIumsAdminApp extends ConsumerWidget {
       theme: AdminTheme.light,
       darkTheme: AdminTheme.dark,
       themeMode: themeMode,
-      home: home,
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 350),
+        child: home,
+      ),
     );
   }
 }
 
 class _AdminUpdateAutoChecker extends ConsumerStatefulWidget {
-  const _AdminUpdateAutoChecker({required this.child});
+  const _AdminUpdateAutoChecker({required this.child, super.key});
 
   final Widget child;
 
@@ -362,7 +388,7 @@ class _AdminUpdateAutoCheckerState
 }
 
 class _SplashScaffold extends StatelessWidget {
-  const _SplashScaffold({this.label});
+  const _SplashScaffold({this.label, super.key});
 
   final String? label;
 

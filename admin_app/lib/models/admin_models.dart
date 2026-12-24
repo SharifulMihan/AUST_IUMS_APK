@@ -50,6 +50,20 @@ abstract final class SectionKeyHelper {
     return raw.length > 40 ? raw.substring(0, 40) : raw;
   }
 
+  /// Parses `spring2026_cse_3-2_a` into `{term, dept, yearSem, section}`, or `null`.
+  static ({String term, String dept, String yearSem, String section})? parseParts(
+    String sectionKey,
+  ) {
+    final parts = sectionKey.trim().toLowerCase().split('_');
+    if (parts.length < 4) return null;
+    return (
+      term: parts[0],
+      dept: parts[1],
+      yearSem: parts[2],
+      section: parts.sublist(3).join('_'),
+    );
+  }
+
   /// Splits `spring2026_cse_3-2_a` into `label: "CSE · 3-2 · A"` and `term: "Spring 2026"`.
   static ({String label, String term}) formatDisplay(String sectionKey) {
     final parts = sectionKey.trim().toLowerCase().split('_');
@@ -210,6 +224,22 @@ class StudentStatsSummary {
 
     final versionList = versions.entries.toList()
       ..sort((a, b) {
+        final av = _parseSemver(a.key);
+        final bv = _parseSemver(b.key);
+        if (av != null && bv != null) {
+          final maj = bv.major.compareTo(av.major);
+          if (maj != 0) return maj;
+          final min = bv.minor.compareTo(av.minor);
+          if (min != 0) return min;
+          final pat = bv.patch.compareTo(av.patch);
+          if (pat != 0) return pat;
+          final bld = bv.build.compareTo(av.build);
+          if (bld != 0) return bld;
+        } else if (av != null) {
+          return -1;
+        } else if (bv != null) {
+          return 1;
+        }
         final byCount = b.value.compareTo(a.value);
         if (byCount != 0) return byCount;
         return a.key.compareTo(b.key);
@@ -234,6 +264,20 @@ class _SectionAccumulator {
   int signedOut = 0;
   int legacy = 0;
   int active24h = 0;
+}
+
+({int major, int minor, int patch, int build})? _parseSemver(String raw) {
+  final match = RegExp(
+    r'^v?(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?$',
+    caseSensitive: false,
+  ).firstMatch(raw.trim());
+  if (match == null) return null;
+  return (
+    major: int.parse(match.group(1)!),
+    minor: int.parse(match.group(2)!),
+    patch: int.parse(match.group(3)!),
+    build: match.group(4) == null ? 0 : int.parse(match.group(4)!),
+  );
 }
 
 /// Quiz document across all sections from `collectionGroup('quizzes')`.

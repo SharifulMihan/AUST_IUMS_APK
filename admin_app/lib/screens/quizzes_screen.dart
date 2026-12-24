@@ -25,7 +25,20 @@ class _QuizzesScreenState extends ConsumerState<QuizzesScreen> {
   }
 
   Future<void> _openCreateSheet() async {
-    final sectionFilter = ref.read(quizSectionFilterProvider);
+    var sectionFilter = ref.read(quizSectionFilterProvider);
+    if (sectionFilter == null) {
+      final dept = ref.read(quizDeptFilterProvider);
+      final yearSem = ref.read(quizYearSemFilterProvider);
+      final sec = ref.read(quizSecLetterFilterProvider);
+      if (dept != null && yearSem != null && sec != null) {
+        sectionFilter = SectionKeyHelper.build(
+          term: 'spring2026',
+          dept: dept,
+          yearSem: yearSem,
+          section: sec,
+        );
+      }
+    }
     final result = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -166,9 +179,47 @@ class _QuizzesScreenState extends ConsumerState<QuizzesScreen> {
   @override
   Widget build(BuildContext context) {
     final quizzesAsync = ref.watch(quizzesStreamProvider);
+    final statusQuizzes = ref.watch(statusFilteredQuizzesProvider);
     final quizzes = ref.watch(filteredQuizzesProvider);
     final filter = ref.watch(quizStatusFilterProvider);
     final sectionFilter = ref.watch(quizSectionFilterProvider);
+    final deptFilter = ref.watch(quizDeptFilterProvider);
+    final yearSemFilter = ref.watch(quizYearSemFilterProvider);
+    final secFilter = ref.watch(quizSecLetterFilterProvider);
+
+    final deptCounts = <String, int>{};
+    final semCounts = <String, int>{};
+    final secCounts = <String, int>{};
+    for (final q in statusQuizzes) {
+      final parts = SectionKeyHelper.parseParts(q.sectionKey);
+      if (parts == null) continue;
+      deptCounts[parts.dept] = (deptCounts[parts.dept] ?? 0) + 1;
+      if (deptFilter != null && parts.dept == deptFilter) {
+        semCounts[parts.yearSem] = (semCounts[parts.yearSem] ?? 0) + 1;
+        if (yearSemFilter != null && parts.yearSem == yearSemFilter) {
+          secCounts[parts.section] = (secCounts[parts.section] ?? 0) + 1;
+        }
+      }
+    }
+
+    int indexInOrder(List<String> order, String value) {
+      final idx = order.indexOf(value);
+      return idx >= 0 ? idx : order.length;
+    }
+
+    final depts = deptCounts.keys.toList()
+      ..sort((a, b) {
+        final cmp = indexInOrder(SectionKeyHelper.departments, a)
+            .compareTo(indexInOrder(SectionKeyHelper.departments, b));
+        return cmp != 0 ? cmp : a.compareTo(b);
+      });
+    final sems = semCounts.keys.toList()
+      ..sort((a, b) {
+        final cmp = indexInOrder(SectionKeyHelper.yearSemesters, a)
+            .compareTo(indexInOrder(SectionKeyHelper.yearSemesters, b));
+        return cmp != 0 ? cmp : a.compareTo(b);
+      });
+    final secs = secCounts.keys.toList()..sort();
 
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
@@ -221,6 +272,107 @@ class _QuizzesScreenState extends ConsumerState<QuizzesScreen> {
                 ],
               ),
             ),
+            if (depts.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Department', style: context.textTheme.labelMedium),
+              const SizedBox(height: 6),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    ChoiceChip(
+                      key: const ValueKey<String>('quiz_dept_all'),
+                      label: Text('All (${statusQuizzes.length})'),
+                      selected: deptFilter == null && sectionFilter == null,
+                      onSelected: (_) {
+                        ref.read(quizSectionFilterProvider.notifier).state = null;
+                        ref.read(quizDeptFilterProvider.notifier).state = null;
+                        ref.read(quizYearSemFilterProvider.notifier).state = null;
+                        ref.read(quizSecLetterFilterProvider.notifier).state = null;
+                      },
+                    ),
+                    for (final dept in depts) ...[
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        key: ValueKey<String>('quiz_dept_$dept'),
+                        label: Text('${dept.toUpperCase()} (${deptCounts[dept]})'),
+                        selected: deptFilter == dept,
+                        onSelected: (_) {
+                          ref.read(quizSectionFilterProvider.notifier).state = null;
+                          ref.read(quizDeptFilterProvider.notifier).state = dept;
+                          ref.read(quizYearSemFilterProvider.notifier).state = null;
+                          ref.read(quizSecLetterFilterProvider.notifier).state = null;
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            if (deptFilter != null && sems.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Semester', style: context.textTheme.labelMedium),
+              const SizedBox(height: 6),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    ChoiceChip(
+                      key: const ValueKey<String>('quiz_sem_all'),
+                      label: Text('All (${deptCounts[deptFilter] ?? 0})'),
+                      selected: yearSemFilter == null,
+                      onSelected: (_) {
+                        ref.read(quizYearSemFilterProvider.notifier).state = null;
+                        ref.read(quizSecLetterFilterProvider.notifier).state = null;
+                      },
+                    ),
+                    for (final sem in sems) ...[
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        key: ValueKey<String>('quiz_sem_$sem'),
+                        label: Text('$sem (${semCounts[sem]})'),
+                        selected: yearSemFilter == sem,
+                        onSelected: (_) {
+                          ref.read(quizYearSemFilterProvider.notifier).state = sem;
+                          ref.read(quizSecLetterFilterProvider.notifier).state = null;
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            if (deptFilter != null && yearSemFilter != null && secs.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Section', style: context.textTheme.labelMedium),
+              const SizedBox(height: 6),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    ChoiceChip(
+                      key: const ValueKey<String>('quiz_sec_all'),
+                      label: Text('All (${semCounts[yearSemFilter] ?? 0})'),
+                      selected: secFilter == null,
+                      onSelected: (_) {
+                        ref.read(quizSecLetterFilterProvider.notifier).state = null;
+                      },
+                    ),
+                    for (final sec in secs) ...[
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        key: ValueKey<String>('quiz_sec_$sec'),
+                        label: Text('${sec.toUpperCase()} (${secCounts[sec]})'),
+                        selected: secFilter == sec,
+                        onSelected: (_) {
+                          ref.read(quizSecLetterFilterProvider.notifier).state = sec;
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
             if (sectionFilter != null) ...[
               const SizedBox(height: 10),
               Align(

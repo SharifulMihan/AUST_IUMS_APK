@@ -56,49 +56,19 @@ class _StudentsDashboardScreenState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AdminPalette.emeraldGlow.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: AdminPalette.accentMint.withValues(alpha: 0.35),
-                        ),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.circle, size: 8, color: AdminPalette.accentMint),
-                          SizedBox(width: 6),
-                          Text(
-                            'Anonymous Live Stats',
-                            style: TextStyle(
-                              color: AdminPalette.accentMint,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
+                if (usersAsync.isLoading)
+                  const Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white70,
                       ),
                     ),
-                    const Spacer(),
-                    if (usersAsync.isLoading)
-                      const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white70,
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
+                  ),
+                const SizedBox(height: 12),
                 Text(
                   '${stats.loggedInCount}',
                   style: AdminTheme.tabular(
@@ -241,7 +211,18 @@ class _StudentsDashboardScreenState
                   final fmt = SectionKeyHelper.formatDisplay(s.sectionKey);
                   return ListTile(
                     onTap: () {
-                      ref.read(quizSectionFilterProvider.notifier).state = s.sectionKey;
+                      final parts = SectionKeyHelper.parseParts(s.sectionKey);
+                      if (parts != null) {
+                        ref.read(quizSectionFilterProvider.notifier).state = null;
+                        ref.read(quizDeptFilterProvider.notifier).state = parts.dept;
+                        ref.read(quizYearSemFilterProvider.notifier).state = parts.yearSem;
+                        ref.read(quizSecLetterFilterProvider.notifier).state = parts.section;
+                      } else {
+                        ref.read(quizDeptFilterProvider.notifier).state = null;
+                        ref.read(quizYearSemFilterProvider.notifier).state = null;
+                        ref.read(quizSecLetterFilterProvider.notifier).state = null;
+                        ref.read(quizSectionFilterProvider.notifier).state = s.sectionKey;
+                      }
                       ref.read(selectedTabProvider.notifier).state = 1;
                     },
                     title: Text(
@@ -309,12 +290,6 @@ class _StudentsDashboardScreenState
               ),
             ),
           ],
-          const SizedBox(height: 14),
-          Text(
-            'Note: Only counts anonymous device sessions (no student ID, name, or email). '
-            'Devices on older APKs appear as "legacy" until updated.',
-            style: context.textTheme.bodySmall,
-          ),
         ],
       ),
     );

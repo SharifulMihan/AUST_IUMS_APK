@@ -76,17 +76,19 @@ final quizStatusFilterProvider = StateProvider<QuizStatusFilter>(
   (ref) => QuizStatusFilter.upcoming,
 );
 final quizSectionFilterProvider = StateProvider<String?>((ref) => null);
+final quizDeptFilterProvider = StateProvider<String?>((ref) => null);
+final quizYearSemFilterProvider = StateProvider<String?>((ref) => null);
+final quizSecLetterFilterProvider = StateProvider<String?>((ref) => null);
 
-final filteredQuizzesProvider = Provider<List<AdminQuizDoc>>((ref) {
+/// Quizzes filtered by status and search text only, used to compute accurate
+/// counts for the Department → Semester → Section drill-down chips.
+final statusFilteredQuizzesProvider = Provider<List<AdminQuizDoc>>((ref) {
   final all = ref.watch(quizzesStreamProvider).valueOrNull ?? const <AdminQuizDoc>[];
   final query = ref.watch(quizSearchProvider).trim().toLowerCase();
   final filter = ref.watch(quizStatusFilterProvider);
-  final sectionFilter = ref.watch(quizSectionFilterProvider);
   final now = DateTime.now();
 
   final filtered = all.where((q) {
-    if (sectionFilter != null && q.sectionKey != sectionFilter) return false;
-
     final matchesFilter = switch (filter) {
       QuizStatusFilter.upcoming => q.isActive && q.isUpcomingAt(now),
       QuizStatusFilter.active => q.isActive,
@@ -110,6 +112,26 @@ final filteredQuizzesProvider = Provider<List<AdminQuizDoc>>((ref) {
     filtered.sort((a, b) => a.dateTime.compareTo(b.dateTime));
   }
   return filtered;
+});
+
+final filteredQuizzesProvider = Provider<List<AdminQuizDoc>>((ref) {
+  final base = ref.watch(statusFilteredQuizzesProvider);
+  final sectionFilter = ref.watch(quizSectionFilterProvider);
+  final deptFilter = ref.watch(quizDeptFilterProvider);
+  final yearSemFilter = ref.watch(quizYearSemFilterProvider);
+  final secFilter = ref.watch(quizSecLetterFilterProvider);
+
+  return base.where((q) {
+    if (sectionFilter != null && q.sectionKey != sectionFilter) return false;
+    if (deptFilter != null || yearSemFilter != null || secFilter != null) {
+      final parts = SectionKeyHelper.parseParts(q.sectionKey);
+      if (parts == null) return false;
+      if (deptFilter != null && parts.dept != deptFilter) return false;
+      if (yearSemFilter != null && parts.yearSem != yearSemFilter) return false;
+      if (secFilter != null && parts.section != secFilter) return false;
+    }
+    return true;
+  }).toList(growable: false);
 });
 
 final reportedQuizzesProvider = Provider<List<AdminQuizDoc>>((ref) {
