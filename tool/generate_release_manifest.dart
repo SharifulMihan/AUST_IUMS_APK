@@ -5,14 +5,16 @@
 // check for updates via GitHub's Fastly CDN with zero REST API rate limits.
 //
 // Usage:
-//   dart run tool/generate_release_manifest.dart [--notes "text"] [--notes-file path]
+//   dart run tool/generate_release_manifest.dart [--repo name] [--notes "text"] [--notes-file path]
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
 const String _repoOwner = 'SharifulMihan';
-const String _repoName = 'AUST_IUMS_APK';
+// Keep default as the legacy repo name for the Option A bridge release.
+// After renaming the GitHub repo to `amraust`, pass `--repo amraust` (or update this default).
+const String _defaultRepoName = 'AUST_IUMS_APK';
 
 const List<String> _apkFiles = <String>[
   'app-arm64-v8a-release.apk',
@@ -49,6 +51,16 @@ String _resolveNotes(List<String> args, String tag) {
   return 'Bug fixes and performance improvements in $tag.';
 }
 
+String _resolveRepoName(List<String> args) {
+  for (var i = 0; i < args.length; i++) {
+    if (args[i] == '--repo' && i + 1 < args.length) {
+      final candidate = args[i + 1].trim();
+      if (candidate.isNotEmpty) return candidate;
+    }
+  }
+  return _defaultRepoName;
+}
+
 Future<void> main(List<String> args) async {
   final pubspecFile = File('pubspec.yaml');
   if (!pubspecFile.existsSync()) {
@@ -58,6 +70,7 @@ Future<void> main(List<String> args) async {
 
   final semver = _readPubspecSemver(pubspecFile);
   final tag = 'v$semver';
+  final repoName = _resolveRepoName(args);
   final notes = _resolveNotes(args, tag);
 
   final apkDir = Directory('build/app/outputs/flutter-apk');
@@ -78,7 +91,7 @@ Future<void> main(List<String> args) async {
     assets.add(<String, dynamic>{
       'name': name,
       'browser_download_url':
-          'https://github.com/$_repoOwner/$_repoName/releases/download/$tag/$name',
+          'https://github.com/$_repoOwner/$repoName/releases/download/$tag/$name',
       'size': length,
       'digest': 'sha256:$shaHex',
     });
@@ -87,11 +100,11 @@ Future<void> main(List<String> args) async {
   final fullBody = '$notes\n\n### SHA-256 Checksums\n\n```\n${checksumLines.join('\n')}\n```';
   final manifest = <String, dynamic>{
     'tag_name': tag,
-    'name': 'AUST IUMS $tag',
+    'name': 'amraust $tag',
     'draft': false,
     'prerelease': false,
     'published_at': DateTime.now().toUtc().toIso8601String(),
-    'html_url': 'https://github.com/$_repoOwner/$_repoName/releases/tag/$tag',
+    'html_url': 'https://github.com/$_repoOwner/$repoName/releases/tag/$tag',
     'body': fullBody,
     'assets': assets,
   };

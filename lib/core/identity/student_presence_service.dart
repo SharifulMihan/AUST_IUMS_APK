@@ -39,14 +39,6 @@ class StudentPresenceService {
   DateTime? _lastHeartbeatAt;
   String? _lastSectionKey;
 
-  static String _utcDayString(DateTime dt) {
-    final u = dt.toUtc();
-    final y = u.year.toString().padLeft(4, '0');
-    final m = u.month.toString().padLeft(2, '0');
-    final d = u.day.toString().padLeft(2, '0');
-    return '$y-$m-$d';
-  }
-
   static String _resolvePlatform() {
     if (kIsWeb) return 'web';
     return switch (defaultTargetPlatform) {
@@ -131,20 +123,32 @@ class StudentPresenceService {
             'sectionChangedAt': FieldValue.serverTimestamp(),
           });
         } else if (e.code == 'not-found') {
-          final today = _utcDayString(now);
-          await userRef.set(
-            <String, dynamic>{
-              'sectionKey': cleanKey,
-              'quizCreatesToday': 0,
-              'quizCreateDay': today,
-              'sectionChangedAt': FieldValue.serverTimestamp(),
-              'isLoggedIn': true,
-              'lastSeenAt': FieldValue.serverTimestamp(),
-              'platform': platform,
-              'appVersion': ?normalizedVersion,
-            },
-            SetOptions(merge: true),
-          );
+          FirebaseException? lastPermissionError;
+          var created = false;
+          for (final candidateDay in UserSectionCoordinator.utcDayCandidates(now)) {
+            try {
+              await userRef.set(
+                <String, dynamic>{
+                  'sectionKey': cleanKey,
+                  'quizCreatesToday': 0,
+                  'quizCreateDay': candidateDay,
+                  'isLoggedIn': true,
+                  'lastSeenAt': FieldValue.serverTimestamp(),
+                  'platform': platform,
+                  'appVersion': ?normalizedVersion,
+                },
+                SetOptions(merge: true),
+              );
+              created = true;
+              break;
+            } on FirebaseException catch (err) {
+              if (err.code != 'permission-denied') rethrow;
+              lastPermissionError = err;
+            }
+          }
+          if (!created && lastPermissionError != null) {
+            throw lastPermissionError;
+          }
         } else {
           rethrow;
         }

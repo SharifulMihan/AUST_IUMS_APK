@@ -135,7 +135,7 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
       }),
     );
 
-    // Immediate second section change within 12h cooldown fails.
+    // Immediate second section change within 15m cooldown fails.
     await assertFails(
       updateDoc(doc(aliceDb, 'users', 'alice'), {
         sectionKey: SECTION_A,
@@ -148,7 +148,7 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
       await setDoc(
         doc(ctx.firestore(), 'users', 'alice'),
         {
-          sectionChangedAt: Timestamp.fromMillis(Date.now() - 24 * 60 * 60 * 1000),
+          sectionChangedAt: Timestamp.fromMillis(Date.now() - 20 * 60 * 1000),
         },
         { merge: true },
       );
@@ -159,10 +159,54 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
       }),
     );
 
-    // Section change after 12h cooldown with serverTimestamp succeeds.
+    // Section change after 15m cooldown with serverTimestamp succeeds.
     await assertSucceeds(
       updateDoc(doc(aliceDb, 'users', 'alice'), {
         sectionKey: SECTION_A,
+        sectionChangedAt: serverTimestamp(),
+      }),
+    );
+
+    // Legacy/incomplete section keys migrate immediately to canonical keys even within cooldown.
+    const legacyMigrations = [
+      ['spring2026_cse_2-1_all', 'spring2026_cse_2-1_b'],
+      ['spring2026_cse_all_b', 'spring2026_cse_2-1_b'],
+      ['spring2026_mpe_2-1_a', 'spring2026_me_2-1_a'],
+      ['spring2026_aust_3-1_c', 'spring2026_eee_3-1_c'],
+    ];
+    for (const [legacyKey, canonicalKey] of legacyMigrations) {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(
+          doc(ctx.firestore(), 'users', 'alice'),
+          {
+            sectionKey: legacyKey,
+            sectionChangedAt: Timestamp.now(),
+          },
+          { merge: true },
+        );
+      });
+      await assertSucceeds(
+        updateDoc(doc(aliceDb, 'users', 'alice'), {
+          sectionKey: canonicalKey,
+          sectionChangedAt: serverTimestamp(),
+        }),
+      );
+    }
+
+    // Legacy-to-legacy hopping within cooldown is denied.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(
+        doc(ctx.firestore(), 'users', 'alice'),
+        {
+          sectionKey: 'spring2026_cse_2-1_all',
+          sectionChangedAt: Timestamp.now(),
+        },
+        { merge: true },
+      );
+    });
+    await assertFails(
+      updateDoc(doc(aliceDb, 'users', 'alice'), {
+        sectionKey: 'spring2026_eee_2-1_all',
         sectionChangedAt: serverTimestamp(),
       }),
     );

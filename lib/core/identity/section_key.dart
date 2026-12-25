@@ -9,6 +9,12 @@ abstract final class SectionKey {
 
   static bool isValid(String value) => validPattern.hasMatch(value);
 
+  static String _resolveSection(AppIdentity identity) {
+    final fromTheory = normalizeSection(identity.theorySection);
+    if (fromTheory != 'all') return fromTheory;
+    return normalizeSection(identity.section);
+  }
+
   /// Builds a canonical section key for [identity] and optional [termId]
   /// override (e.g. from the remote data manifest's `currentTermId`).
   static String from(AppIdentity identity, [String? termId]) {
@@ -24,11 +30,7 @@ abstract final class SectionKey {
       semester: identity.academicSemester,
       rawYearSemester: identity.yearSemester,
     );
-    final sec = normalizeSection(
-      identity.theorySection.trim().isNotEmpty
-          ? identity.theorySection
-          : identity.section,
-    );
+    final sec = _resolveSection(identity);
 
     final raw = '${resolvedTerm}_${dept}_${yearSem}_$sec'
         .toLowerCase()
@@ -53,11 +55,7 @@ abstract final class SectionKey {
       semester: identity.academicSemester,
       rawYearSemester: identity.yearSemester,
     );
-    final sec = normalizeSection(
-      identity.theorySection.trim().isNotEmpty
-          ? identity.theorySection
-          : identity.section,
-    ).toUpperCase();
+    final sec = _resolveSection(identity).toUpperCase();
     return '$dept · $yearSem · $sec';
   }
 
@@ -99,9 +97,8 @@ abstract final class SectionKey {
     if (upper.isEmpty) return false;
     final hasIndustrial = upper.contains('INDUSTRIAL') ||
         upper.contains('PRODUCTION') ||
-        RegExp(r'\bIPE\b').hasMatch(upper);
+        RegExp(r'\bI\.?P\.?E\.?\b').hasMatch(upper);
     final hasMechanical = upper.contains('MECHANICAL') ||
-        RegExp(r'\bME\b').hasMatch(upper) ||
         RegExp(r'\bM\.?E\.?\b').hasMatch(upper);
     return (hasIndustrial && hasMechanical) || RegExp(r'\bMPE\b').hasMatch(upper);
   }
@@ -115,20 +112,20 @@ abstract final class SectionKey {
     if (_isGenericOrPlaceholderDept(upper)) return null;
 
     if (upper.contains('COMPUTER SCIENCE') ||
-        RegExp(r'\bCSE\b').hasMatch(upper)) {
+        RegExp(r'\bC\.?S\.?E\.?\b').hasMatch(upper)) {
       return 'cse';
     }
-    if (upper.contains('ELECTRICAL') || RegExp(r'\bEEE\b').hasMatch(upper)) {
+    if (upper.contains('ELECTRICAL') ||
+        RegExp(r'\bE\.?E\.?E\.?\b').hasMatch(upper)) {
       return 'eee';
     }
-    if (upper.contains('CIVIL') || RegExp(r'\bCE\b').hasMatch(upper)) {
+    if (upper.contains('CIVIL') || RegExp(r'\bC\.?E\.?\b').hasMatch(upper)) {
       return 'ce';
     }
     final hasIndustrial = upper.contains('INDUSTRIAL') ||
         upper.contains('PRODUCTION') ||
-        RegExp(r'\bIPE\b').hasMatch(upper);
+        RegExp(r'\bI\.?P\.?E\.?\b').hasMatch(upper);
     final hasMechanical = upper.contains('MECHANICAL') ||
-        RegExp(r'\bME\b').hasMatch(upper) ||
         RegExp(r'\bM\.?E\.?\b').hasMatch(upper);
     if (hasIndustrial && !hasMechanical) {
       return 'ipe';
@@ -140,7 +137,7 @@ abstract final class SectionKey {
       return null;
     }
     if (upper.contains('TEXTILE') ||
-        RegExp(r'\bTE\b').hasMatch(upper) ||
+        RegExp(r'\bT\.?E\.?\b').hasMatch(upper) ||
         RegExp(r'\bTXE\b').hasMatch(upper)) {
       return 'te';
     }
@@ -149,7 +146,9 @@ abstract final class SectionKey {
         RegExp(r'\bB\.?\s*ARCH\b').hasMatch(upper)) {
       return 'arch';
     }
-    if (upper.contains('BUSINESS') || RegExp(r'\bBBA\b').hasMatch(upper)) {
+    if (upper.contains('BUSINESS') ||
+        RegExp(r'\bB\.?B\.?A\.?\b').hasMatch(upper) ||
+        RegExp(r'\bS\.?O\.?B\.?\b').hasMatch(upper)) {
       return 'bba';
     }
     return null;
@@ -205,7 +204,7 @@ abstract final class SectionKey {
     int semester = 0,
     String rawYearSemester = '',
   }) {
-    if (year > 0 && semester > 0) {
+    if (year >= 1 && year <= 5 && semester >= 1 && semester <= 3) {
       return '$year-$semester';
     }
 
@@ -240,10 +239,15 @@ abstract final class SectionKey {
   /// Normalizes section strings like `"A (Lab A1)"`, `"Section B"`, `"B2"` → `"a"`, `"b"`.
   static String normalizeSection(String raw) {
     final trimmed = raw.trim();
-    if (trimmed.isEmpty ||
-        trimmed == '—' ||
-        trimmed == '-' ||
-        trimmed.toLowerCase() == 'n/a') {
+    final lower = trimmed.toLowerCase();
+    if (lower.isEmpty ||
+        lower == '—' ||
+        lower == '-' ||
+        lower == 'n/a' ||
+        lower == 'na' ||
+        lower == 'null' ||
+        lower == 'none' ||
+        lower == 'tba') {
       return 'all';
     }
 

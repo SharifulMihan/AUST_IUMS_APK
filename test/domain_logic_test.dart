@@ -1235,6 +1235,182 @@ void main() {
       expect(archFinal.batch, 'Fall, 2026');
     });
 
+    test('CgpaCalculator.enrichSemesters sorts AUST 1101/1102 semesterIds chronologically and promotes accurately', () async {
+      SemesterResult makeSem(int id, String name, int y, int s, double gpa) {
+        return SemesterResult.fromJson(<String, dynamic>{
+          'semesterId': id,
+          'semesterName': name,
+          'year': y,
+          'semester': s,
+          'gpa': gpa,
+          'cgpa': gpa,
+          'semesterCrHr': 18.0,
+          'cumulativeCrHr': 18.0 * ((y - 1) * 2 + s),
+          'regular': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'no': 'EEE$y${s}01',
+              'title': 'Course $y.$s',
+              'crhr': 3.0,
+              'letterGrade': 'A',
+              'gradePoint': 3.75,
+            },
+          ],
+        });
+      }
+
+      final enriched = CgpaCalculator.enrichSemesters(<SemesterResult>[
+        makeSem(11022024, 'Fall, 2024', 1, 1, 3.4),
+        makeSem(11012025, 'Spring, 2025', 1, 2, 3.5),
+        makeSem(11022025, 'Fall, 2025', 2, 1, 3.6),
+        makeSem(11012026, 'Spring, 2026', 2, 2, 3.7),
+      ]);
+
+      expect(
+        enriched.map((s) => s.semesterIdNumber).toList(),
+        <int>[11012026, 11022025, 11012025, 11022024],
+      );
+      expect(enriched.first.shortLabel, '2-2');
+
+      // LiveIumsRepository must promote from Spring 2026 (2-2) -> 3-1,
+      // not pick Fall 2025 (2-1) because 11022025 > 11012026 numerically.
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      dio.httpClientAdapter = _StubDioAdapter((options) async {
+        final path = options.uri.path;
+        Object payload;
+        if (path.endsWith(IumsEndpoints.studentProfile)) {
+          payload = <String, dynamic>{
+            'id': '20240105022',
+            'fullName': 'EEE Student',
+            'departmentName': 'Electrical and Electronic Engineering',
+            'programName': 'B.Sc. in EEE',
+            'programId': '110300',
+            'year': 2,
+            'academicSemester': 2,
+            'theorySection': 'C',
+            'sessionalSection': 'C1',
+            'currentEnrolledSemesterName': 'Spring, 2026',
+          };
+        } else if (path.contains('academic/gradesheet/')) {
+          payload = <Map<String, dynamic>>[
+            <String, dynamic>{
+              'semesterId': 11022025,
+              'semesterName': 'Fall, 2025',
+              'year': 2,
+              'semester': 1,
+              'gpa': 3.60,
+              'cgpa': 3.60,
+              'semesterCrHr': 18.0,
+              'cumulativeCrHr': 54.0,
+              'regular': const <Map<String, dynamic>>[],
+            },
+            <String, dynamic>{
+              'semesterId': 11012026,
+              'semesterName': 'Spring, 2026',
+              'year': 2,
+              'semester': 2,
+              'gpa': 3.70,
+              'cgpa': 3.63,
+              'semesterCrHr': 18.0,
+              'cumulativeCrHr': 72.0,
+              'regular': const <Map<String, dynamic>>[],
+            },
+          ];
+        } else {
+          payload = const <String, dynamic>{};
+        }
+        return ResponseBody.fromString(
+          jsonEncode(payload),
+          200,
+          headers: const <String, List<String>>{
+            Headers.contentTypeHeader: <String>['application/json'],
+          },
+        );
+      });
+      final repo = LiveIumsRepository(
+        IumsApiClient(dioOverride: dio, initialAccessToken: 'test_token'),
+      );
+      final profile = await repo.fetchProfile();
+      expect(profile.year, 3);
+      expect(profile.academicSemester, 1);
+      expect(
+        SectionKey.from(AppIdentity.fromProfile(profile, termId: 'spring2026')),
+        'spring2026_eee_3-1_c',
+      );
+    });
+
+    test('LiveIumsRepository disambiguates 1-1 IPE student from live routine when gradesheets are empty', () async {
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      dio.httpClientAdapter = _StubDioAdapter((options) async {
+        final path = options.uri.path;
+        Object payload;
+        if (path.endsWith(IumsEndpoints.studentProfile)) {
+          payload = <String, dynamic>{
+            'id': '20260107015',
+            'fullName': 'Fresher IPE Student',
+            'departmentName': 'Department of Mechanical and Production Engineering',
+            'programName': 'B.Sc. Engineering',
+            'programId': '110700',
+            'year': 1,
+            'academicSemester': 1,
+            'theorySection': 'B',
+            'sessionalSection': 'B1',
+            'currentEnrolledSemesterName': 'Spring, 2026',
+          };
+        } else if (path.contains('academic/gradesheet/')) {
+          payload = const <Map<String, dynamic>>[];
+        } else if (path.endsWith(IumsEndpoints.studentsRoutine)) {
+          payload = <Map<String, dynamic>>[
+            <String, dynamic>{
+              'day': 1,
+              'startTime': '08:30 AM',
+              'endTime': '09:20 AM',
+              'course': <String, dynamic>{'no': 'IPE 1101', 'title': 'Intro to IPE'},
+            },
+            <String, dynamic>{
+              'day': 1,
+              'startTime': '09:20 AM',
+              'endTime': '10:10 AM',
+              'course': <String, dynamic>{'no': 'IPE 1103', 'title': 'Manufacturing'},
+            },
+            <String, dynamic>{
+              'day': 2,
+              'startTime': '10:10 AM',
+              'endTime': '11:00 AM',
+              'course': <String, dynamic>{'no': 'ME 1181', 'title': 'Engg Drawing'},
+            },
+          ];
+        } else {
+          payload = const <String, dynamic>{};
+        }
+        return ResponseBody.fromString(
+          jsonEncode(payload),
+          200,
+          headers: const <String, List<String>>{
+            Headers.contentTypeHeader: <String>['application/json'],
+          },
+        );
+      });
+      final repo = LiveIumsRepository(
+        IumsApiClient(dioOverride: dio, initialAccessToken: 'test_token'),
+      );
+      final profile = await repo.fetchProfile();
+      expect(profile.program, 'B.Sc. in Industrial and Production Engineering');
+      expect(
+        SectionKey.from(AppIdentity.fromProfile(profile, termId: 'spring2026')),
+        'spring2026_ipe_1-1_b',
+      );
+    });
+
     test('IumsPortalScreen validates initialUrl and trusted portal host', () {
       expect(
         IumsPortalScreen.isTrustedIumsPortalUrl(
@@ -1952,12 +2128,12 @@ void main() {
       expect(unsnoozed.isSnoozed, isFalse);
       expect(hits, 5);
 
-      // HTTP 404 on both CDN manifest & GitHub API clears cache & returns upToDate
+      // HTTP 404 on both CDN manifests & both GitHub APIs clears cache & returns upToDate
       statusCode = 404;
       final none = await service.checkForUpdate(force: true, now: t0.add(const Duration(hours: 26)));
       expect(none.status, AppUpdateCheckStatus.upToDate);
       expect(prefs.cachedUpdateJson, isNull);
-      expect(hits, 7);
+      expect(hits, 9);
     });
 
     test('checkForUpdate uses CDN text/plain manifest without calling rate-limited GitHub API and adds cache-buster when forced', () async {
@@ -2084,10 +2260,10 @@ void main() {
       final res = await service.checkForUpdate(now: DateTime(2026, 12, 23, 17, 5));
       expect(res.status, AppUpdateCheckStatus.updateAvailable);
       expect(res.update!.tagName, 'v1.3.0');
-      expect(manifestHits, 1);
+      expect(manifestHits, 2);
       expect(apiHits, 1);
 
-      // Force check falls back to GitHub API when CDN manifest is stale (v1.0.0).
+      // Force check falls back to GitHub API when CDN manifests are stale (v1.0.0).
       manifestReturnsStale = true;
       final forced = await service.checkForUpdate(
         force: true,
@@ -2095,13 +2271,101 @@ void main() {
       );
       expect(forced.status, AppUpdateCheckStatus.updateAvailable);
       expect(forced.update!.tagName, 'v1.3.0');
-      expect(manifestHits, 2);
+      expect(manifestHits, 4);
       expect(apiHits, 2);
 
       // Cached update is immediately hydrated by getCachedUpdate().
       final cached = await service.getCachedUpdate(now: DateTime(2026, 12, 23, 17, 7));
       expect(cached.status, AppUpdateCheckStatus.updateAvailable);
       expect(cached.update!.tagName, 'v1.3.0');
+    });
+
+    test('Option A dual-repo bridge uses legacy CDN while amraust returns 404, then prefers amraust CDN directly', () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final prefs = AppPreferences(sp);
+      var amraustExists = false;
+      final requestedUrls = <String>[];
+
+      String manifestJson(String repo, String tag) => jsonEncode(<String, dynamic>{
+            'tag_name': tag,
+            'name': 'amraust $tag',
+            'body': 'Mega rebrand update.',
+            'assets': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'name': 'app-arm64-v8a-release.apk',
+                'browser_download_url':
+                    'https://github.com/SharifulMihan/$repo/releases/download/$tag/app-arm64-v8a-release.apk',
+                'size': 22000000,
+              },
+            ],
+          });
+
+      final dio = Dio()
+        ..httpClientAdapter = _StubDioAdapter((options) async {
+          requestedUrls.add(options.uri.toString());
+          if (options.uri.host == 'raw.githubusercontent.com') {
+            if (options.uri.path.contains('/amraust/')) {
+              if (!amraustExists) {
+                return ResponseBody.fromString('Not Found', 404);
+              }
+              return ResponseBody.fromString(
+                manifestJson('amraust', 'v3.1.0'),
+                200,
+                headers: {Headers.contentTypeHeader: ['text/plain; charset=utf-8']},
+              );
+            }
+            if (options.uri.path.contains('/AUST_IUMS_APK/')) {
+              return ResponseBody.fromString(
+                manifestJson('AUST_IUMS_APK', 'v3.0.0'),
+                200,
+                headers: {Headers.contentTypeHeader: ['text/plain; charset=utf-8']},
+              );
+            }
+          }
+          return ResponseBody.fromString('{"message":"should not call REST API"}', 403, headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          });
+        });
+
+      final service = AppUpdateService(
+        platform: _FakeUpdatePlatform(updatesDir: '/tmp'),
+        prefs: prefs,
+        dio: dio,
+      );
+
+      // Phase 1 (before GitHub rename): amraust 404 -> seamlessly uses legacy CDN, 0 API calls.
+      final preRename = await service.checkForUpdate(
+        force: true,
+        now: DateTime(2026, 12, 26, 3, 10),
+      );
+      expect(preRename.status, AppUpdateCheckStatus.updateAvailable);
+      expect(preRename.update!.tagName, 'v3.0.0');
+      expect(
+        requestedUrls.any((u) => u.contains('api.github.com')),
+        isFalse,
+      );
+      expect(
+        requestedUrls.any((u) => u.contains('raw.githubusercontent.com/SharifulMihan/AUST_IUMS_APK/')),
+        isTrue,
+      );
+
+      // Phase 2 (after GitHub rename): hits amraust CDN directly, never touches legacy or REST API.
+      requestedUrls.clear();
+      amraustExists = true;
+      final postRename = await service.checkForUpdate(
+        force: true,
+        now: DateTime(2026, 12, 26, 3, 15),
+      );
+      expect(postRename.status, AppUpdateCheckStatus.updateAvailable);
+      expect(postRename.update!.tagName, 'v3.1.0');
+      expect(requestedUrls.length, 1);
+      expect(
+        requestedUrls.single.startsWith(
+          'https://raw.githubusercontent.com/SharifulMihan/amraust/main/releases/latest.json',
+        ),
+        isTrue,
+      );
     });
 
     test('AppUpdateInfo.extractHighlights formats clean concise bullets and strips checksums', () {

@@ -10,7 +10,7 @@ rules_version = '2';
 //   - sectionKey: string (required, matches ^[a-z0-9_-]{5,40}$)
 //   - quizCreatesToday: int (required, 0..10)
 //   - quizCreateDay: string (required, matches ^[0-9]{4}-[0-9]{2}-[0-9]{2}$)
-//   - sectionChangedAt: timestamp (optional, == request.time on change; 12h cooldown)
+//   - sectionChangedAt: timestamp (optional, == request.time on change; 15m cooldown)
 //   - isLoggedIn: bool (optional, privacy-preserving presence flag)
 //   - lastSeenAt: timestamp (optional, == request.time or unchanged on update)
 //   - appVersion: string (optional, length 1..32)
@@ -73,6 +73,12 @@ service cloud.firestore {
 
     function isValidSectionKey(key) {
       return key is string && key.matches('^[a-z0-9_-]{5,40}$');
+    }
+
+    function isLegacyOrIncompleteSectionKey(key) {
+      return key.matches('^(current_|fall2025_).*') ||
+        key.matches('.*_all($|_.*)') ||
+        key.matches('.*_(bscengin|mpe|aust)_.*');
     }
 
     function isValidDayString(day) {
@@ -199,7 +205,11 @@ service cloud.firestore {
             next.sectionChangedAt == request.time &&
             (
               !('sectionChangedAt' in prev) ||
-              request.time >= prev.sectionChangedAt + duration.value(12, 'h')
+              (
+                isLegacyOrIncompleteSectionKey(prev.sectionKey) &&
+                !isLegacyOrIncompleteSectionKey(next.sectionKey)
+              ) ||
+              request.time >= prev.sectionChangedAt + duration.value(15, 'm')
             )
           )
         );

@@ -196,7 +196,7 @@ class MainActivity : FlutterFragmentActivity() {
                     postError(
                         result,
                         "package_mismatch",
-                        "Downloaded APK does not belong to AUST IUMS.",
+                        "Downloaded APK does not belong to amraust.",
                     )
                     return@Thread
                 }

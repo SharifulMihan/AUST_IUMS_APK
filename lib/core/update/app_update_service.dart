@@ -35,11 +35,28 @@ class AppUpdateService {
             );
 
   static const String repoOwner = 'SharifulMihan';
-  static const String repoName = 'AUST_IUMS_APK';
+  static const String repoName = 'amraust';
+  static const String legacyRepoName = 'AUST_IUMS_APK';
+  static const List<String> repoCandidates = <String>[
+    repoName,
+    legacyRepoName,
+  ];
   static const String latestReleaseApiUrl =
       'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
+  static const String legacyReleaseApiUrl =
+      'https://api.github.com/repos/$repoOwner/$legacyRepoName/releases/latest';
   static const String latestReleaseManifestUrl =
       'https://raw.githubusercontent.com/$repoOwner/$repoName/main/releases/latest.json';
+  static const String legacyReleaseManifestUrl =
+      'https://raw.githubusercontent.com/$repoOwner/$legacyRepoName/main/releases/latest.json';
+  static const List<String> releaseManifestUrls = <String>[
+    latestReleaseManifestUrl,
+    legacyReleaseManifestUrl,
+  ];
+  static const List<String> releaseApiUrls = <String>[
+    latestReleaseApiUrl,
+    legacyReleaseApiUrl,
+  ];
   static const String defaultReleasePageUrl =
       'https://github.com/$repoOwner/$repoName/releases/latest';
 
@@ -256,7 +273,7 @@ class AppUpdateService {
       tagName: rawTag.isNotEmpty ? rawTag : remoteVersion.displayLabel,
       version: remoteVersion,
       currentVersion: currentVersion,
-      title: rawName.isNotEmpty ? rawName : 'AUST IUMS ${remoteVersion.displayLabel}',
+      title: rawName.isNotEmpty ? rawName : 'amraust ${remoteVersion.displayLabel}',
       releaseNotes: body.isNotEmpty
           ? body
           : 'Bug fixes and performance improvements.',
@@ -378,127 +395,123 @@ class AppUpdateService {
     }
 
     final bustCache = force || bypassCooldown;
+    final cacheBuster = currentTime.millisecondsSinceEpoch ~/ 1000;
     var manifestSaidUpToDate = false;
 
-    // Tier 1 (Primary): Fastly CDN-backed static manifest (no API rate limits).
-    try {
-      final manifestUrl = bustCache
-          ? '$latestReleaseManifestUrl?t=${currentTime.millisecondsSinceEpoch ~/ 1000}'
-          : latestReleaseManifestUrl;
-      final manifestResponse = await _dio.get<dynamic>(
-        manifestUrl,
-        options: Options(
-          headers: <String, String>{
-            'Accept': 'application/json, text/plain, */*',
-            'User-Agent': 'AUST-IUMS-Android/${env.versionName}',
-            if (bustCache) 'Cache-Control': 'no-cache',
-          },
-          validateStatus: (status) => status != null && status < 500,
-        ),
-      );
-      if ((manifestResponse.statusCode ?? 0) == 200) {
-        final jsonMap = _decodeJsonMap(manifestResponse.data);
-        if (jsonMap != null) {
-          final update = parseLatestReleaseJson(
-            jsonMap,
-            currentVersion: env.appVersion,
-            supportedAbis: env.supportedAbis,
-            allowLoopbackForTest: _allowLoopbackForTest,
-          );
-          if (update != null || !force) {
-            await _prefs?.setLastUpdateCheckAt(currentTime);
-            return await persistAndBuildResult(jsonMap);
+    // Tier 1 (Primary): Fastly CDN-backed static manifests (no API rate limits).
+    // Checks the renamed `amraust` repo first, then falls back to the legacy
+    // `AUST_IUMS_APK` repo during the Option A transition window.
+    for (final baseManifestUrl in releaseManifestUrls) {
+      try {
+        final manifestUrl =
+            bustCache ? '$baseManifestUrl?t=$cacheBuster' : baseManifestUrl;
+        final manifestResponse = await _dio.get<dynamic>(
+          manifestUrl,
+          options: Options(
+            headers: <String, String>{
+              'Accept': 'application/json, text/plain, */*',
+              'User-Agent': 'amraust-Android/${env.versionName}',
+              if (bustCache) 'Cache-Control': 'no-cache',
+            },
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+        if ((manifestResponse.statusCode ?? 0) == 200) {
+          final jsonMap = _decodeJsonMap(manifestResponse.data);
+          if (jsonMap != null) {
+            final update = parseLatestReleaseJson(
+              jsonMap,
+              currentVersion: env.appVersion,
+              supportedAbis: env.supportedAbis,
+              allowLoopbackForTest: _allowLoopbackForTest,
+            );
+            if (update != null || !force) {
+              await _prefs?.setLastUpdateCheckAt(currentTime);
+              return await persistAndBuildResult(jsonMap);
+            }
+            // When force-checking and CDN manifest reports up-to-date, continue
+            // checking fallback manifest / GitHub Releases API in case a new
+            // release was published before releases/latest.json updated.
+            manifestSaidUpToDate = true;
           }
-          // When force-checking and CDN manifest reports up-to-date, fall
-          // through once to the GitHub Releases API in case a new release was
-          // published before releases/latest.json updated.
-          manifestSaidUpToDate = true;
         }
+      } on DioException {
+        // Try next manifest candidate or fall through to Tier 2 GitHub API.
+      } catch (_) {
+        // Try next manifest candidate or fall through to Tier 2 GitHub API.
       }
-    } on DioException {
-      // Fall through to Tier 2 GitHub Releases API.
-    } catch (_) {
-      // Fall through to Tier 2 GitHub Releases API.
     }
 
-    // Tier 2 (Fallback): Official GitHub Releases REST API.
-    try {
-      final response = await _dio.get<dynamic>(
-        latestReleaseApiUrl,
-        options: Options(
-          headers: <String, String>{
-            'Accept': 'application/vnd.github+json',
-            'X-GitHub-Api-Version': '2022-11-28',
-            'User-Agent': 'AUST-IUMS-Android/${env.versionName}',
-          },
-          validateStatus: (status) => status != null && status < 500,
-        ),
-      );
+    // Tier 2 (Fallback): Official GitHub Releases REST API (`amraust`, then legacy).
+    var sawNotFound = false;
+    AppUpdateCheckResult? lastErrorResult;
+    for (final apiUrl in releaseApiUrls) {
+      try {
+        final response = await _dio.get<dynamic>(
+          apiUrl,
+          options: Options(
+            headers: <String, String>{
+              'Accept': 'application/vnd.github+json',
+              'X-GitHub-Api-Version': '2022-11-28',
+              'User-Agent': 'amraust-Android/${env.versionName}',
+            },
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
 
-      final status = response.statusCode ?? 0;
-      if (status == 404) {
-        await _prefs?.clearCachedUpdateJson();
+        final status = response.statusCode ?? 0;
+        if (status == 404) {
+          sawNotFound = true;
+          continue;
+        }
+        if (status == 403 || status == 429) {
+          lastErrorResult = AppUpdateCheckResult.error(
+            'Update server is busy right now. Please try again later.',
+            currentVersion: env.appVersion,
+          );
+          continue;
+        }
+        if (status != 200) {
+          lastErrorResult ??= AppUpdateCheckResult.error(
+            'Could not check for updates (HTTP $status).',
+            currentVersion: env.appVersion,
+          );
+          continue;
+        }
+
+        final jsonMap = _decodeJsonMap(response.data);
+        if (jsonMap == null) {
+          lastErrorResult ??= AppUpdateCheckResult.error(
+            'Unexpected response from update server.',
+            currentVersion: env.appVersion,
+          );
+          continue;
+        }
         await _prefs?.setLastUpdateCheckAt(currentTime);
-        return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
-      }
-      if (status == 403 || status == 429) {
-        if (manifestSaidUpToDate) {
-          await _prefs?.clearCachedUpdateJson();
-          await _prefs?.setLastUpdateCheckAt(currentTime);
-          return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
-        }
-        return AppUpdateCheckResult.error(
-          'Update server is busy right now. Please try again later.',
+        return await persistAndBuildResult(jsonMap);
+      } on DioException {
+        lastErrorResult ??= AppUpdateCheckResult.error(
+          'Could not reach GitHub. Check your internet connection and try again.',
+          currentVersion: env.appVersion,
+        );
+      } catch (_) {
+        lastErrorResult ??= AppUpdateCheckResult.error(
+          'Could not check for updates. Please try again.',
           currentVersion: env.appVersion,
         );
       }
-      if (status != 200) {
-        if (manifestSaidUpToDate) {
-          await _prefs?.clearCachedUpdateJson();
-          await _prefs?.setLastUpdateCheckAt(currentTime);
-          return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
-        }
-        return AppUpdateCheckResult.error(
-          'Could not check for updates (HTTP $status).',
-          currentVersion: env.appVersion,
-        );
-      }
+    }
 
-      final jsonMap = _decodeJsonMap(response.data);
-      if (jsonMap == null) {
-        if (manifestSaidUpToDate) {
-          await _prefs?.clearCachedUpdateJson();
-          await _prefs?.setLastUpdateCheckAt(currentTime);
-          return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
-        }
-        return AppUpdateCheckResult.error(
-          'Unexpected response from update server.',
-          currentVersion: env.appVersion,
-        );
-      }
+    if (manifestSaidUpToDate || (sawNotFound && lastErrorResult == null)) {
+      await _prefs?.clearCachedUpdateJson();
       await _prefs?.setLastUpdateCheckAt(currentTime);
-      return await persistAndBuildResult(jsonMap);
-    } on DioException {
-      if (manifestSaidUpToDate) {
-        await _prefs?.clearCachedUpdateJson();
-        await _prefs?.setLastUpdateCheckAt(currentTime);
-        return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
-      }
-      return AppUpdateCheckResult.error(
-        'Could not reach GitHub. Check your internet connection and try again.',
-        currentVersion: env.appVersion,
-      );
-    } catch (_) {
-      if (manifestSaidUpToDate) {
-        await _prefs?.clearCachedUpdateJson();
-        await _prefs?.setLastUpdateCheckAt(currentTime);
-        return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
-      }
-      return AppUpdateCheckResult.error(
-        'Could not check for updates. Please try again.',
-        currentVersion: env.appVersion,
-      );
+      return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
     }
+    return lastErrorResult ??
+        AppUpdateCheckResult.error(
+          'Could not check for updates. Please try again.',
+          currentVersion: env.appVersion,
+        );
   }
 
   /// Decodes either a pre-parsed Map or a raw JSON String (raw.githubusercontent.com
@@ -709,7 +722,7 @@ class AppUpdateService {
           followRedirects: false,
           headers: <String, String>{
             'Accept': 'application/vnd.android.package-archive, */*',
-            'User-Agent': 'AUST-IUMS-Android/$versionName',
+            'User-Agent': 'amraust-Android/$versionName',
           },
           validateStatus: (status) => status != null && status < 400,
         ),

@@ -29,6 +29,43 @@ class UserSectionCoordinator {
     return '$y-$m-$d';
   }
 
+  /// Returns `[today, yesterday, tomorrow]` formatted as `YYYY-MM-DD` in UTC
+  /// to tolerate ±24h client clock skew when creating initial `users/{uid}` docs.
+  static List<String> utcDayCandidates(DateTime now) {
+    final u = now.toUtc();
+    return <String>[
+      _utcDayString(u),
+      _utcDayString(u.subtract(const Duration(days: 1))),
+      _utcDayString(u.add(const Duration(days: 1))),
+    ];
+  }
+
+  Future<void> _createUserDoc({
+    required DocumentReference<Map<String, dynamic>> userRef,
+    required String sectionKey,
+    required DateTime now,
+    int quizCreatesToday = 0,
+  }) async {
+    FirebaseException? lastPermissionError;
+    for (final candidateDay in utcDayCandidates(now)) {
+      try {
+        await userRef.set(
+          <String, dynamic>{
+            'sectionKey': sectionKey,
+            'quizCreatesToday': quizCreatesToday,
+            'quizCreateDay': candidateDay,
+          },
+          SetOptions(merge: true),
+        );
+        return;
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') rethrow;
+        lastPermissionError = e;
+      }
+    }
+    throw lastPermissionError!;
+  }
+
   /// Updates the latest desired section key. Calls with invalid/empty keys
   /// clear the desired key.
   void setDesiredSectionKey(String? sectionKey) {
@@ -127,7 +164,8 @@ class UserSectionCoordinator {
       }
 
       final userRef = firestore.collection('users').doc(uid);
-      final today = _utcDayString((nowProvider ?? DateTime.now)());
+      final now = (nowProvider ?? DateTime.now)();
+      final today = _utcDayString(now);
 
       DocumentSnapshot<Map<String, dynamic>>? snap;
       var readFromServer = false;
@@ -165,22 +203,30 @@ class UserSectionCoordinator {
             'sectionKey': cleanKey,
             if (existingSection != cleanKey)
               'sectionChangedAt': FieldValue.serverTimestamp(),
-            if (existingDay != today && readFromServer && !isFromCache) ...<String, dynamic>{
-              'quizCreatesToday': 0,
-              'quizCreateDay': today,
-            },
           };
-          await userRef.set(updatePayload, SetOptions(merge: true));
+          try {
+            await userRef.set(updatePayload, SetOptions(merge: true));
+          } on FirebaseException catch (e) {
+            if (e.code == 'permission-denied' &&
+                !updatePayload.containsKey('sectionChangedAt')) {
+              await userRef.set(
+                <String, dynamic>{
+                  ...updatePayload,
+                  'sectionChangedAt': FieldValue.serverTimestamp(),
+                },
+                SetOptions(merge: true),
+              );
+            } else {
+              rethrow;
+            }
+          }
           markServerConfirmed(uid: uid, sectionKey: cleanKey);
         } else if (readFromServer) {
-          await userRef.set(
-            <String, dynamic>{
-              'sectionKey': cleanKey,
-              'quizCreatesToday': existingDay == today ? existingCount : 0,
-              'quizCreateDay': today,
-              'sectionChangedAt': FieldValue.serverTimestamp(),
-            },
-            SetOptions(merge: true),
+          await _createUserDoc(
+            userRef: userRef,
+            sectionKey: cleanKey,
+            now: now,
+            quizCreatesToday: existingDay == today ? existingCount : 0,
           );
           markServerConfirmed(uid: uid, sectionKey: cleanKey);
         } else {
@@ -194,14 +240,10 @@ class UserSectionCoordinator {
             markServerConfirmed(uid: uid, sectionKey: cleanKey);
           } on FirebaseException catch (e) {
             if (e.code != 'not-found') rethrow;
-            await userRef.set(
-              <String, dynamic>{
-                'sectionKey': cleanKey,
-                'quizCreatesToday': 0,
-                'quizCreateDay': today,
-                'sectionChangedAt': FieldValue.serverTimestamp(),
-              },
-              SetOptions(merge: true),
+            await _createUserDoc(
+              userRef: userRef,
+              sectionKey: cleanKey,
+              now: now,
             );
             markServerConfirmed(uid: uid, sectionKey: cleanKey);
           }

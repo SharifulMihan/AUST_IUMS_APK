@@ -88,7 +88,7 @@ void main() {
     final app = await _buildApp(skipSplash: false);
     await tester.pumpWidget(app);
 
-    expect(find.text('AUST IUMS'), findsOneWidget);
+    expect(find.text('amraust'), findsOneWidget);
     expect(find.byType(Image), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
 

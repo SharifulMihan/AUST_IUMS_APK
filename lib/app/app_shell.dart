@@ -266,7 +266,7 @@ class _AppShellState extends ConsumerState<AppShell>
                         if (isLargeTablet) ...[
                           const SizedBox(width: 10),
                           Text(
-                            'AUST IUMS',
+                            'amraust',
                             style: context.textTheme.titleSmall?.copyWith(
                               color: primary,
                               fontWeight: FontWeight.w800,

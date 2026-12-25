@@ -2,6 +2,7 @@ import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/cache/snapshot_cache.dart';
 import 'package:aust_iums/core/identity/app_identity.dart';
 import 'package:aust_iums/core/identity/section_key.dart';
+import 'package:aust_iums/core/push/topic_names.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/secure_credential_store.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
@@ -113,6 +114,74 @@ void main() {
       expect(SectionKey.normalizeSection('B2'), 'b');
       expect(SectionKey.normalizeSection('N/A'), 'all');
       expect(SectionKey.normalizeSection('—'), 'all');
+      expect(SectionKey.normalizeSection('null'), 'all');
+      expect(SectionKey.normalizeSection('none'), 'all');
+      expect(SectionKey.normalizeSection('NA'), 'all');
+      expect(SectionKey.normalizeSection('TBA'), 'all');
+    });
+
+    test('detects dotted department codes and SoB alias', () {
+      expect(SectionKey.tryDetectDepartmentCode('SoB'), 'bba');
+      expect(SectionKey.tryDetectDepartmentCode('S.O.B.'), 'bba');
+      expect(SectionKey.tryDetectDepartmentCode('C.S.E.'), 'cse');
+      expect(SectionKey.tryDetectDepartmentCode('E.E.E.'), 'eee');
+      expect(SectionKey.tryDetectDepartmentCode('C.E.'), 'ce');
+      expect(SectionKey.tryDetectDepartmentCode('I.P.E.'), 'ipe');
+      expect(SectionKey.tryDetectDepartmentCode('T.E.'), 'te');
+      expect(SectionKey.tryDetectDepartmentCode('B.B.A.'), 'bba');
+      expect(SectionKey.tryDetectDepartmentCode('M.E.'), 'me');
+    });
+
+    test('validates full matrix across all 8 departments, all semesters, and sections A-D', () {
+      const depts = <String>['arch', 'bba', 'ce', 'cse', 'eee', 'ipe', 'me', 'te'];
+      const secs = <String>['A', 'B', 'C', 'D'];
+      for (final dept in depts) {
+        final maxYear = dept == 'arch' ? 5 : 4;
+        for (var year = 1; year <= maxYear; year++) {
+          for (var sem = 1; sem <= 2; sem++) {
+            for (final sec in secs) {
+              final id = AppIdentity(
+                studentId: '20240100001',
+                name: 'Student',
+                department: dept.toUpperCase(),
+                departmentCode: dept.toUpperCase(),
+                yearSemester: '$year-$sem',
+                section: '$sec (Lab ${sec}1)',
+                year: year,
+                academicSemester: sem,
+                theorySection: sec,
+                termId: 'spring2026',
+              );
+              final key = SectionKey.from(id, 'spring2026');
+              final expected = 'spring2026_${dept}_$year-${sem}_${sec.toLowerCase()}';
+              expect(key, expected);
+              expect(SectionKey.isValid(key), isTrue);
+              expect(TopicNames.forSection(key), 'sec_$key');
+              expect(
+                SectionKey.displayLabel(id),
+                '${dept.toUpperCase()} · $year-$sem · $sec',
+              );
+            }
+          }
+        }
+      }
+    });
+
+    test('self-heals cached AppIdentity with placeholder theorySection and invalid numeric year/sem', () {
+      const cached = AppIdentity(
+        studentId: '20240104099',
+        name: 'Cached Student',
+        department: 'Computer Science & Engineering',
+        departmentCode: 'CSE',
+        yearSemester: '2nd Year · 1st Semester',
+        section: 'B (Lab B1)',
+        year: 9,
+        academicSemester: 0,
+        theorySection: 'N/A',
+        termId: 'spring2026',
+      );
+      expect(SectionKey.from(cached, 'spring2026'), 'spring2026_cse_2-1_b');
+      expect(SectionKey.displayLabel(cached), 'CSE · 2-1 · B');
     });
 
     test('normalizes term strings cleanly', () {
@@ -346,6 +415,40 @@ void main() {
       expect(
         SectionKey.from(AppIdentity.fromProfile(labOnly), 'spring2026'),
         'spring2026_me_2-1_a',
+      );
+
+      // Placeholder theorySection ('N/A') falls back to sessionalSection B1 -> B
+      final naTheory = StudentProfile.fromJson(const <String, dynamic>{
+        'id': '20240104010',
+        'fullName': 'CSE Sec B Student',
+        'departmentName': 'Computer Science & Engineering',
+        'year': 2,
+        'academicSemester': 1,
+        'theorySection': 'N/A',
+        'sessionalSection': 'B1',
+      });
+      expect(naTheory.theorySection, 'B');
+      expect(naTheory.section, 'B (Lab B1)');
+      expect(
+        SectionKey.from(AppIdentity.fromProfile(naTheory), 'spring2026'),
+        'spring2026_cse_2-1_b',
+      );
+
+      // Placeholder theorySection ('-') falls back to explicit section field
+      final dashTheory = StudentProfile.fromJson(const <String, dynamic>{
+        'id': '20240104011',
+        'fullName': 'CSE Sec B Student 2',
+        'departmentName': 'Computer Science & Engineering',
+        'year': 2,
+        'academicSemester': 1,
+        'theorySection': '-',
+        'sessionalSection': 'N/A',
+        'section': 'Section B',
+      });
+      expect(dashTheory.theorySection, 'B');
+      expect(
+        SectionKey.from(AppIdentity.fromProfile(dashTheory), 'spring2026'),
+        'spring2026_cse_2-1_b',
       );
     });
 

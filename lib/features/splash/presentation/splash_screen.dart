@@ -256,7 +256,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                                                   'assets/images/app_logo.png',
                                                   fit: BoxFit.contain,
                                                   semanticLabel:
-                                                      'AUST IUMS Logo',
+                                                      'amraust Logo',
                                                 ),
                                               ),
                                               // Specular glossy light sweep across emblem
@@ -316,7 +316,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                               14 * (1 - _titleOpacity.value),
                             ),
                             child: Text(
-                              'AUST IUMS',
+                              'amraust',
                               style: context.textTheme.headlineMedium?.copyWith(
                                 color: _austEmeraldDeep,
                                 fontWeight: FontWeight.w800,

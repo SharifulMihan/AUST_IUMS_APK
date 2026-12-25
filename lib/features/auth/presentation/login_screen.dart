@@ -214,7 +214,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         width: 72,
                         height: 78,
                         fit: BoxFit.contain,
-                        semanticLabel: 'AUST IUMS Logo',
+                        semanticLabel: 'amraust Logo',
                       ),
                       const SizedBox(width: 14),
                       Container(

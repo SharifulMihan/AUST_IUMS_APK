@@ -155,6 +155,20 @@ class StudentProfile {
     };
   }
 
+  /// Returns `true` when [value] is null, empty, or a placeholder token such
+  /// as `"-"`, `"—"`, `"N/A"`, `"NA"`, `"null"`, or `"none"`.
+  static bool isBlankOrPlaceholder(Object? value) {
+    if (value == null) return true;
+    final clean = value.toString().trim().toLowerCase();
+    return clean.isEmpty ||
+        clean == '-' ||
+        clean == '—' ||
+        clean == 'n/a' ||
+        clean == 'na' ||
+        clean == 'null' ||
+        clean == 'none';
+  }
+
   factory StudentProfile.fromJson(Map<String, dynamic> json) {
     final combinedNames = [
       JsonParse.asString(json['firstName']),
@@ -182,13 +196,13 @@ class StudentProfile {
             fallback: 'Active Student',
           );
 
-    final theorySec = JsonParse.asString(json['theorySection']).trim();
-    final sessionalSec = JsonParse.asString(json['sessionalSection']).trim();
+    final rawTheorySec = JsonParse.asString(json['theorySection']).trim();
+    final rawSessionalSec = JsonParse.asString(json['sessionalSection']).trim();
     final explicitSection = JsonParse.asString(json['section']).trim();
-    final hasValidExplicitSection = explicitSection.isNotEmpty &&
-        explicitSection != '—' &&
-        explicitSection != '-' &&
-        explicitSection.toUpperCase() != 'N/A';
+    final theorySec = isBlankOrPlaceholder(rawTheorySec) ? '' : rawTheorySec;
+    final sessionalSec =
+        isBlankOrPlaceholder(rawSessionalSec) ? '' : rawSessionalSec;
+    final hasValidExplicitSection = !isBlankOrPlaceholder(explicitSection);
 
     String effectiveTheorySec = theorySec;
     if (effectiveTheorySec.isEmpty && sessionalSec.isNotEmpty) {

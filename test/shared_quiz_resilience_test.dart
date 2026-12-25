@@ -63,6 +63,17 @@ void main() {
       expect(coordinator.desiredSectionKey, isNull);
       expect(coordinator.isStaleSectionKey('fall2025_me_2-1_a'), isFalse);
     });
+
+    test('utcDayCandidates returns today, yesterday, and tomorrow in UTC across boundaries', () {
+      expect(
+        UserSectionCoordinator.utcDayCandidates(DateTime.utc(2026, 12, 31, 23, 59)),
+        <String>['2026-12-31', '2026-12-30', '2027-01-01'],
+      );
+      expect(
+        UserSectionCoordinator.utcDayCandidates(DateTime.utc(2026, 3, 1, 0, 1)),
+        <String>['2026-03-01', '2026-02-28', '2026-03-02'],
+      );
+    });
   });
 
   group('SharedQuizRepository.resilientWatch', () {

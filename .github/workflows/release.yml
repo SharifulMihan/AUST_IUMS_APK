@@ -46,7 +46,7 @@ jobs:
                 throw new Error(`SHA-256 mismatch for ${assetName}: expected ${expected}, got ${actual}`);
               }
             }
-            fs.writeFileSync("dist/release_title.txt", m.name || ("AUST IUMS " + tag));
+            fs.writeFileSync("dist/release_title.txt", m.name || ("amraust " + tag));
             fs.writeFileSync("dist/release_notes.md", m.body || ("Release " + tag));
           '
 

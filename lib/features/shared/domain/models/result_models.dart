@@ -284,6 +284,49 @@ abstract final class CgpaCalculator {
     return austScale[letter.trim().toUpperCase()] ?? 0.0;
   }
 
+  /// Computes a chronological sort key (`YYYY * 10 + termWeight`, where
+  /// Spring = 1, Summer = 2, Fall = 3) so AUST numeric IDs like `11012026`
+  /// (Spring 2026) properly sort after `11022025` (Fall 2025).
+  static int semesterChronologicalSortKey(SemesterResult sem) {
+    if (sem.semesterIdNumber > 0) {
+      final id = sem.semesterIdNumber.toString();
+      if (id.length >= 6) {
+        final tail4 = int.tryParse(id.substring(id.length - 4));
+        if (tail4 != null && tail4 >= 2015 && tail4 <= 2040) {
+          final codeDigit = id[id.length - 5];
+          final termWeight = codeDigit == '2' ? 3 : 1;
+          return tail4 * 10 + termWeight;
+        }
+        final head4 = int.tryParse(id.substring(0, 4));
+        if (head4 != null && head4 >= 2015 && head4 <= 2040) {
+          final suffix = id.substring(4);
+          final termWeight = suffix.endsWith('2') ? 3 : 1;
+          return head4 * 10 + termWeight;
+        }
+      }
+    }
+
+    final name = sem.semesterName.toLowerCase();
+    final yearMatch = RegExp(r'(20\d{2})').firstMatch(name);
+    if (yearMatch != null) {
+      final year = int.tryParse(yearMatch.group(1)!) ?? 0;
+      if (year >= 2015 && year <= 2040) {
+        final termWeight = name.contains('fall')
+            ? 3
+            : name.contains('summer')
+                ? 2
+                : name.contains('spring')
+                    ? 1
+                    : 0;
+        if (termWeight > 0) {
+          return year * 10 + termWeight;
+        }
+      }
+    }
+
+    return 0;
+  }
+
   /// Calculates missing semester GPA, cumulative CGPA, and earned credits when
   /// course grades are published on IUMS before official semester finalization.
   ///
@@ -294,13 +337,14 @@ abstract final class CgpaCalculator {
     // Sort oldest -> newest chronologically.
     final chronological = List<SemesterResult>.from(input)
       ..sort((a, b) {
-        if (a.semesterIdNumber != 0 &&
-            b.semesterIdNumber != 0 &&
-            a.semesterIdNumber != b.semesterIdNumber) {
-          return a.semesterIdNumber.compareTo(b.semesterIdNumber);
+        final aKey = semesterChronologicalSortKey(a);
+        final bKey = semesterChronologicalSortKey(b);
+        if (aKey > 0 && bKey > 0 && aKey != bKey) {
+          return aKey.compareTo(bKey);
         }
         if (a.year != b.year) return a.year.compareTo(b.year);
-        return a.semester.compareTo(b.semester);
+        if (a.semester != b.semester) return a.semester.compareTo(b.semester);
+        return a.semesterIdNumber.compareTo(b.semesterIdNumber);
       });
 
     var runningGradedCredits = 0.0;

@@ -123,6 +123,14 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       ref.read(cgpaUnlockedProvider.notifier).state = false;
     } else if (state == AppLifecycleState.resumed) {
       _recordStudentPresence();
+      final session = ref.read(appSessionProvider);
+      if (session.isAuthenticated && !session.isDemo) {
+        final quizState = ref.read(sectionSharedQuizzesProvider);
+        if (quizState.hasError || !quizState.hasValue) {
+          ref.read(userSectionCoordinatorProvider).clearServerConfirmation();
+          ref.invalidate(sectionSharedQuizzesProvider);
+        }
+      }
     }
   }
 
@@ -146,7 +154,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     });
 
     return MaterialApp.router(
-      title: 'AUST IUMS',
+      title: 'amraust',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,

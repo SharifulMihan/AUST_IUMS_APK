@@ -172,7 +172,7 @@ class LiveIumsRepository implements IumsRepository {
 
     // Fill missing identity/section/program fields from summary endpoint when
     // the detailed profile endpoint omits them.
-    bool isBlank(Object? v) => v == null || v.toString().trim().isEmpty;
+    bool isBlank(Object? v) => StudentProfile.isBlankOrPlaceholder(v);
     final needsSummary = isBlank(profileMap['programId']) ||
         (isBlank(profileMap['programName']) &&
             isBlank(profileMap['program']) &&
@@ -184,6 +184,7 @@ class LiveIumsRepository implements IumsRepository {
             isBlank(profileMap['deptName'])) ||
         isBlank(profileMap['theorySection']) ||
         isBlank(profileMap['sessionalSection']) ||
+        isBlank(profileMap['section']) ||
         (JsonParse.asInt(profileMap['year'] ?? profileMap['currentYear']) <=
             0) ||
         (JsonParse.asInt(
@@ -336,6 +337,23 @@ class LiveIumsRepository implements IumsRepository {
       // Profile remains valid even if gradesheets fail or are unpublished.
     }
 
+    // Disambiguate 1-1 MPE students (ME vs IPE) from their live routine course
+    // codes when gradesheets are empty and the profile omits an explicit program.
+    if (SectionKey.tryDetectDepartmentCode(profile.program) == null &&
+        SectionKey.tryDetectDepartmentCode(profile.department) == null &&
+        SectionKey.normalizeDepartmentCode(profile.department) == 'mpe') {
+      try {
+        final routineRes = await _client.getJson(IumsEndpoints.studentsRoutine);
+        final slots = _parseRoutinePayload(routineRes.data);
+        final inferred = _inferMpeProgramFromCourseCodes(
+          slots.map((s) => s.courseCode),
+        );
+        if (inferred != null) {
+          profile = profile.copyWith(program: inferred);
+        }
+      } catch (_) {}
+    }
+
     _cachedProfile = profile;
     return profile;
   }
@@ -343,25 +361,29 @@ class LiveIumsRepository implements IumsRepository {
   /// Disambiguates `ME` vs `IPE` under the shared MPE department by counting
   /// major course codes (preferring non-service courses whose 3rd digit != `8`).
   static String? _inferMpeProgramFromResults(AcademicResults results) {
+    return _inferMpeProgramFromCourseCodes(
+      results.semesters.expand((sem) => sem.courses.map((c) => c.courseCode)),
+    );
+  }
+
+  static String? _inferMpeProgramFromCourseCodes(Iterable<String> courseCodes) {
     final codeRe = RegExp(r'\b(ME|IPE)\s*-?\s*\d{2}(\d)\d\b', caseSensitive: false);
     var meMajor = 0;
     var ipeMajor = 0;
     var meAll = 0;
     var ipeAll = 0;
-    for (final sem in results.semesters) {
-      for (final course in sem.courses) {
-        final match = codeRe.firstMatch(course.courseCode);
-        if (match == null) continue;
-        final prefix = match.group(1)!.toUpperCase();
-        final thirdDigit = match.group(2)!;
-        final isServiceCourse = thirdDigit == '8';
-        if (prefix == 'ME') {
-          meAll++;
-          if (!isServiceCourse) meMajor++;
-        } else if (prefix == 'IPE') {
-          ipeAll++;
-          if (!isServiceCourse) ipeMajor++;
-        }
+    for (final code in courseCodes) {
+      final match = codeRe.firstMatch(code);
+      if (match == null) continue;
+      final prefix = match.group(1)!.toUpperCase();
+      final thirdDigit = match.group(2)!;
+      final isServiceCourse = thirdDigit == '8';
+      if (prefix == 'ME') {
+        meAll++;
+        if (!isServiceCourse) meMajor++;
+      } else if (prefix == 'IPE') {
+        ipeAll++;
+        if (!isServiceCourse) ipeMajor++;
       }
     }
     if (meMajor > ipeMajor) {
