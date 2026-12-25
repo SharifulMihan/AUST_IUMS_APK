@@ -167,10 +167,12 @@ void main() {
     expect(find.text('3.74'), findsAtLeastNWidgets(1));
 
     // Re-lock and reopen -> shows 4-digit PIN sheet WITH fingerprint icon beside it
+    await tester.ensureVisible(find.byTooltip('Hide CGPA'));
     await tester.tap(find.byTooltip('Hide CGPA'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('3.74'), findsNothing);
 
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -208,10 +210,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     // CGPA starts hidden on Home
-    expect(find.text('• • • •'), findsOneWidget);
+    expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
+    expect(find.text('Unlock'), findsOneWidget);
     expect(find.text('3.74'), findsNothing);
 
     // 1st time tap opens 4-digit PIN setup with zero fingerprint UI
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -229,10 +233,12 @@ void main() {
     expect(find.text('3.74'), findsOneWidget);
 
     // Re-lock & test wrong PIN -> right PIN with zero fingerprint icon
+    await tester.ensureVisible(find.byTooltip('Hide CGPA'));
     await tester.tap(find.byTooltip('Hide CGPA'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('3.74'), findsNothing);
 
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -250,7 +256,7 @@ void main() {
     expect(find.text('3.74'), findsOneWidget);
 
     // Switch to Routine tab -> deep editorial cards without Scheduled spam
-    await tester.tap(find.text('Routine'));
+    await tester.tap(find.text('Routine').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Class Routine'), findsOneWidget);
@@ -392,21 +398,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('Tanvir Ahmed Chowdhury'), findsOneWidget);
-    expect(
-      find.text('Computer Science & Engineering (CSE)'),
-      findsOneWidget,
-    );
-    expect(find.text('3rd Year · 2nd Semester'), findsOneWidget);
-    // Verify the semester label is minimalistic with no green status dot
-    final greenDots = find.byWidgetPredicate(
-      (w) =>
-          w is Container &&
-          w.decoration is BoxDecoration &&
-          (w.decoration! as BoxDecoration).shape == BoxShape.circle &&
-          (w.decoration! as BoxDecoration).color == const Color(0xFF34D399),
-    );
-    expect(greenDots, findsNothing);
+    expect(find.text('Hi, Tanvir'), findsOneWidget);
+    expect(find.byTooltip('Notices'), findsOneWidget);
+    expect(find.byTooltip('Your profile'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Tapping Notices bell opens Notice Board
@@ -416,11 +410,11 @@ void main() {
     expect(find.text('Notice Board'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Navigate back and tap student name to open Student Profile
+    // Navigate back and tap profile avatar to open Student Profile
     await tester.tap(find.byType(BackButton));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text('Tanvir Ahmed Chowdhury'));
+    await tester.tap(find.byTooltip('Your profile'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Student Profile'), findsOneWidget);
@@ -468,12 +462,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('Tanvir Ahmed Chowdhury'), findsOneWidget);
-    expect(
-      find.text('Computer Science & Engineering (CSE)'),
-      findsOneWidget,
-    );
-    expect(find.text('3rd Year · 2nd Semester'), findsOneWidget);
+    expect(find.text('Hi, Tanvir'), findsOneWidget);
+    expect(find.byTooltip('Notices'), findsOneWidget);
+    expect(find.byTooltip('Your profile'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -495,6 +486,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // First-time setup: PIN first, then enable fingerprint
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -512,10 +504,12 @@ void main() {
     await tester.pump();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    expect(find.text('• • • •'), findsOneWidget);
+    expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
+    expect(find.text('Unlock'), findsOneWidget);
     expect(find.text('3.74'), findsNothing);
 
     // Unlock sheet renders 4-digit PIN boxes + side-by-side fingerprint icon with zero overflow
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -549,6 +543,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -563,8 +558,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('3.74'), findsOneWidget);
 
+    await tester.ensureVisible(find.byTooltip('Hide CGPA'));
     await tester.tap(find.byTooltip('Hide CGPA'));
     await tester.pump(const Duration(milliseconds: 200));
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -596,6 +593,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -664,6 +662,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -686,7 +685,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('• • • •'), findsOneWidget);
+    expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
+    expect(find.text('Unlock'), findsOneWidget);
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -703,8 +704,10 @@ void main() {
     expect(find.text('3.74'), findsOneWidget);
 
     // Re-lock and also unlock via 4-digit PIN
+    await tester.ensureVisible(find.byTooltip('Hide CGPA'));
     await tester.tap(find.byTooltip('Hide CGPA'));
     await tester.pump(const Duration(milliseconds: 200));
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -760,6 +763,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -780,7 +784,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('• • • •'), findsOneWidget);
+    expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
+    expect(find.text('Unlock'), findsOneWidget);
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -862,6 +868,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
@@ -889,6 +896,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));

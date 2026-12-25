@@ -1,0 +1,655 @@
+import 'dart:typed_data';
+
+import 'package:aust_iums/app/providers.dart';
+import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
+import 'package:aust_iums/design/components/amraust_components.dart';
+import 'package:aust_iums/design/theme/app_semantic_colors.dart';
+import 'package:aust_iums/design/theme/app_theme.dart';
+import 'package:aust_iums/features/exams/domain/exam_models.dart';
+import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
+import 'package:aust_iums/features/home/presentation/home_banner_carousel.dart';
+import 'package:aust_iums/features/home/presentation/home_screen.dart';
+import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
+import 'package:aust_iums/features/shared/data/iums_repository.dart';
+import 'package:aust_iums/features/shared/domain/models/attendance_models.dart';
+import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
+import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
+import 'package:aust_iums/features/shared/domain/models/result_models.dart';
+import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
+import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _StubHomeRepository implements IumsRepository {
+  _StubHomeRepository({
+    this.routine = const <RoutineClass>[],
+    this.payments,
+  });
+
+  final List<RoutineClass> routine;
+  final PaymentSummary? payments;
+  final DemoIumsRepository _fallback = const DemoIumsRepository();
+
+  @override
+  bool get isDemo => true;
+
+  @override
+  Future<StudentProfile> fetchProfile() => _fallback.fetchProfile();
+
+  @override
+  Future<Uint8List?> fetchProfilePhoto(String studentId) async => null;
+
+  @override
+  Future<AcademicResults> fetchResults() => _fallback.fetchResults();
+
+  @override
+  Future<List<RoutineClass>> fetchRoutine() async => routine;
+
+  @override
+  Future<PaymentSummary> fetchPayments() async =>
+      payments ??
+      const PaymentSummary(
+        totalDueBdt: 0,
+        totalPaidThisYearBdt: 38500,
+        nextDeadlineLabel: null,
+        records: <PaymentRecord>[],
+      );
+
+  @override
+  Future<List<CourseAttendance>> fetchAttendance() =>
+      _fallback.fetchAttendance();
+
+  @override
+  Future<List<NoticeItem>> fetchNotices() async => const <NoticeItem>[];
+}
+
+const _sampleSundayRoutine = <RoutineClass>[
+  RoutineClass(
+    dayIndex: 1, // Sunday
+    startMinutes: 660, // 11:00 AM
+    endMinutes: 780, // 1:00 PM
+    courseCode: 'CSE2202',
+    courseTitle: 'Data Structures Lab',
+    room: 'Room 7B06',
+    instructor: 'Lab Faculty',
+    classType: 'Lab',
+    colorIndex: 1,
+  ),
+  RoutineClass(
+    dayIndex: 1, // Sunday
+    startMinutes: 780, // 1:00 PM
+    endMinutes: 830, // 1:50 PM
+    courseCode: 'EEE2141',
+    courseTitle: 'Electronic Devices and Circuits',
+    room: 'Room 7A04',
+    instructor: 'Teacher A',
+    classType: 'Theory',
+    colorIndex: 0,
+  ),
+  RoutineClass(
+    dayIndex: 1, // Sunday
+    startMinutes: 830, // 1:50 PM
+    endMinutes: 880, // 2:40 PM
+    courseCode: 'CSE2103',
+    courseTitle: 'Data Structures',
+    room: 'Room 7A04',
+    instructor: 'Teacher B',
+    classType: 'Theory',
+    colorIndex: 2,
+  ),
+  RoutineClass(
+    dayIndex: 1, // Sunday
+    startMinutes: 880, // 2:40 PM
+    endMinutes: 930, // 3:30 PM
+    courseCode: 'CSE2105',
+    courseTitle: 'Digital Logic Design',
+    room: 'Room 7A04',
+    instructor: 'Teacher C',
+    classType: 'Theory',
+    colorIndex: 3,
+  ),
+  RoutineClass(
+    dayIndex: 0, // Saturday
+    startMinutes: 510, // 8:30 AM
+    endMinutes: 560, // 9:20 AM
+    courseCode: 'MATH2101',
+    courseTitle: 'Mathematics III',
+    room: 'Room 7A02',
+    instructor: 'Teacher D',
+    classType: 'Theory',
+    colorIndex: 4,
+  ),
+];
+
+PaymentSummary _calmPayment() => const PaymentSummary(
+      totalDueBdt: 38500,
+      totalPaidThisYearBdt: 0,
+      nextDeadlineLabel: '4 Feb 2027',
+      records: <PaymentRecord>[
+        PaymentRecord(
+          id: 'p1',
+          title: 'Tuition, 2nd installment',
+          semester: 'Spring, 2026',
+          amountBdt: 38500,
+          dueDateLabel: 'Due 4 Feb 2027',
+          status: PaymentStatus.due,
+        ),
+      ],
+    );
+
+PaymentSummary _urgentPayment() => const PaymentSummary(
+      totalDueBdt: 38500,
+      totalPaidThisYearBdt: 0,
+      nextDeadlineLabel: '4 Feb 2027',
+      records: <PaymentRecord>[
+        PaymentRecord(
+          id: 'p1',
+          title: 'Tuition, 2nd installment',
+          semester: 'Spring, 2026',
+          amountBdt: 38500,
+          dueDateLabel: 'Due 4 Feb 2027',
+          status: PaymentStatus.due,
+        ),
+      ],
+    );
+
+Future<void> _pumpHome(
+  WidgetTester tester, {
+  required Size size,
+  required DateTime now,
+  required IumsRepository repository,
+  AcademicCalendar? calendar,
+  HolidayCalendar? holidays,
+  List<ScheduledQuiz> quizzes = const <ScheduledQuiz>[],
+  ThemeData? theme,
+  double textScale = 1.0,
+  bool isDemoSession = true,
+  IumsSessionState sessionState = IumsSessionState.active,
+  DateTime? lastSyncedAt,
+}) async {
+  SharedPreferences.setMockInitialValues(<String, Object>{
+    'is_signed_in': true,
+    'is_demo_mode': isDemoSession,
+    'last_student_id_v1': '20230104088',
+  });
+  final prefs = AppPreferences(await SharedPreferences.getInstance());
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        appPreferencesProvider.overrideWithValue(prefs),
+        initialAccessTokenProvider.overrideWithValue(
+          isDemoSession ? null : 'test_live_token',
+        ),
+        cgpaPinStoreProvider
+            .overrideWithValue(CgpaPinStore(useMemoryFallbackForTest: true)),
+        iumsRepositoryProvider.overrideWithValue(repository),
+        routineClockProvider.overrideWithValue(() => now),
+        academicCalendarProvider.overrideWith(
+          (_) async => calendar ?? AustAcademicCalendar.defaultCalendar,
+        ),
+        holidaysProvider.overrideWith(
+          (_) async => holidays ?? AustHolidayCalendar.defaultCalendar,
+        ),
+        homeQuizzesProvider.overrideWith((_) => quizzes),
+        iumsSessionStateProvider.overrideWith((_) => sessionState),
+        lastSyncedAtProvider.overrideWith((_) => lastSyncedAt),
+      ],
+      child: MaterialApp(
+        theme: theme ?? AppTheme.light,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+          ),
+          child: child!,
+        ),
+        home: const HomeScreen(),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  group('PaymentRecord & RoutineClass helpers', () {
+    test('parses Due-prefixed dates and flags <= 7 days as urgent', () {
+      const rec = PaymentRecord(
+        id: '1',
+        title: 'Tuition',
+        semester: 'Spring, 2026',
+        amountBdt: 38500,
+        dueDateLabel: 'Due 4 Feb 2027',
+        status: PaymentStatus.due,
+      );
+      expect(rec.dueDate, DateTime(2027, 2, 4));
+      expect(rec.daysUntilDue(DateTime(2027, 2, 1, 22, 0)), 3);
+      expect(rec.isUrgentAt(DateTime(2027, 2, 1)), isTrue);
+      expect(rec.isUrgentAt(DateTime(2027, 1, 28)), isTrue);
+      expect(rec.isUrgentAt(DateTime(2027, 1, 27)), isFalse);
+    });
+
+    test('compactRoom and timeRangeLabel format cleanly', () {
+      const sameMeridiem = RoutineClass(
+        dayIndex: 1,
+        startMinutes: 780,
+        endMinutes: 830,
+        courseCode: 'EEE2141',
+        courseTitle: 'Electronic Devices',
+        room: 'Room 7A04',
+        instructor: 'A',
+        classType: 'Theory',
+        colorIndex: 0,
+      );
+      expect(sameMeridiem.compactRoom, '7A04');
+      expect(sameMeridiem.timeRangeLabel, '1:00 to 1:50 PM');
+      expect(sameMeridiem.isLab, isFalse);
+
+      const crossing = RoutineClass(
+        dayIndex: 1,
+        startMinutes: 710,
+        endMinutes: 810,
+        courseCode: 'CSE2104',
+        courseTitle: 'DS Lab',
+        room: '7B06',
+        instructor: 'B',
+        classType: 'Lab',
+        colorIndex: 1,
+      );
+      expect(crossing.compactRoom, '7B06');
+      expect(crossing.timeRangeLabel, '11:50 AM to 1:30 PM');
+      expect(crossing.isLab, isTrue);
+    });
+  });
+
+  group('HomeScreen states & layout', () {
+    testWidgets('normal day phone shows live Now card, Later today, yellow Quiz, calm payment, locked CGPA', (tester) async {
+      final now = DateTime(2026, 12, 27, 13, 20); // Sunday 1:20 PM
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: now,
+        repository: _StubHomeRepository(
+          routine: _sampleSundayRoutine,
+          payments: _calmPayment(),
+        ),
+        quizzes: [
+          ScheduledQuiz(
+            id: 'q1',
+            subjectName: 'Digital Logic Design',
+            dateTime: DateTime(2026, 12, 31, 10, 0),
+          ),
+        ],
+      );
+
+      expect(find.text('Hi, Tanvir'), findsOneWidget);
+      expect(find.text('Now'), findsOneWidget);
+      expect(find.text('30 min left'), findsOneWidget);
+      expect(find.text('Electronic Devices and Circuits'), findsOneWidget);
+      expect(find.text('7A04'), findsWidgets);
+      expect(find.text('Later today'), findsOneWidget);
+      expect(find.text('Data Structures Lab'), findsNothing); // done hidden on phone
+      expect(find.text('4 days'), findsOneWidget);
+      expect(find.text('35 days'), findsOneWidget);
+      expect(find.text('Next payment'), findsOneWidget);
+      expect(find.text('in 39 days'), findsOneWidget);
+      expect(find.text('৳38,500'), findsOneWidget);
+      expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
+      expect(find.textContaining('103.5 of 160 credits done'), findsOneWidget);
+
+      // Quiz <= 7 days gets highlighter, exam > 7 days does not
+      expect(
+        find.ancestor(
+          of: find.text('4 days'),
+          matching: find.byType(AmraustHighlighterLabel),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(
+          of: find.text('35 days'),
+          matching: find.byType(AmraustHighlighterLabel),
+        ),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('normal day large tablet shows Today including muted done class', (tester) async {
+      final now = DateTime(2026, 12, 27, 13, 20); // Sunday 1:20 PM
+      await _pumpHome(
+        tester,
+        size: const Size(1024, 768),
+        now: now,
+        theme: AppTheme.dark,
+        repository: _StubHomeRepository(
+          routine: _sampleSundayRoutine,
+          payments: _calmPayment(),
+        ),
+      );
+
+      expect(find.text('Today'), findsOneWidget);
+      expect(find.text('Data Structures Lab'), findsOneWidget);
+      expect(find.text('Done at 1:00 PM'), findsOneWidget);
+      expect(find.text('Data Structures'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('exam week shows Midterm week Day 2 of 7, urgent payment above hero on phone, session ended banner', (tester) async {
+      final now = DateTime(2027, 2, 1, 10, 0); // Monday, Day 2 of 7
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: now,
+        isDemoSession: false,
+        sessionState: IumsSessionState.expired,
+        lastSyncedAt: now.subtract(const Duration(days: 2)),
+        repository: _StubHomeRepository(
+          routine: _sampleSundayRoutine,
+          payments: _urgentPayment(),
+        ),
+      );
+
+      expect(find.text('Monday'), findsOneWidget);
+      expect(find.text('1 February'), findsOneWidget);
+      expect(find.text('Your IUMS session ended'), findsOneWidget);
+      expect(find.text('Data is 2 days old. Tap to sync.'), findsOneWidget);
+      expect(find.text('Payment due'), findsOneWidget);
+      expect(find.text('3 days left'), findsOneWidget);
+      expect(find.text('Midterm week'), findsOneWidget);
+      expect(find.text('Day 2 of 7'), findsOneWidget);
+      expect(find.text('After midterms'), findsOneWidget);
+      expect(find.text('76 days'), findsOneWidget);
+
+      // On phone during exam week, urgent payment is above the Midterm week hero
+      expect(
+        tester.getTopLeft(find.text('Payment due')).dy,
+        lessThan(tester.getTopLeft(find.text('Midterm week')).dy),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('exam week large tablet renders cleanly with no overflow', (tester) async {
+      final now = DateTime(2027, 2, 1, 10, 0);
+      await _pumpHome(
+        tester,
+        size: const Size(1024, 768),
+        now: now,
+        isDemoSession: false,
+        sessionState: IumsSessionState.expired,
+        lastSyncedAt: now.subtract(const Duration(days: 2)),
+        repository: _StubHomeRepository(
+          routine: _sampleSundayRoutine,
+          payments: _urgentPayment(),
+        ),
+      );
+
+      expect(find.text('Midterm week'), findsOneWidget);
+      expect(find.text('Day 2 of 7'), findsOneWidget);
+      expect(find.text('Payment due'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('edge states: holiday, upcoming without duplicate, all done, no classes, empty quiz/exam/payment', (tester) async {
+      // 1) Ongoing holiday
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2027, 2, 21, 10, 0),
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+        calendar: AcademicCalendar.empty,
+      );
+      expect(find.text('Holiday'), findsOneWidget);
+      expect(find.text('Martyr Day & International Mother Language Day'), findsOneWidget);
+      expect(find.text('Add a quiz'), findsOneWidget);
+      expect(find.text('No exam dates'), findsOneWidget);
+      expect(find.byType(HomeBannerCarousel), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // 2) No class now, upcoming class later (must not duplicate first upcoming in Later today)
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2026, 12, 27, 10, 0), // before 11:00 AM lab
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+      );
+      expect(find.text('Up next'), findsOneWidget);
+      expect(find.text('Data Structures Lab'), findsOneWidget); // only once!
+      expect(find.text('Later today'), findsOneWidget);
+      expect(find.text('Electronic Devices and Circuits'), findsOneWidget);
+
+      // 3) All done for today
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2026, 12, 27, 18, 0),
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+      );
+      expect(find.text('All done for today'), findsOneWidget);
+      expect(find.textContaining('Next: Saturday at 8:30 AM'), findsOneWidget);
+      expect(find.text('Later today'), findsNothing);
+
+      // 4) Friday (no classes)
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2026, 12, 25, 10, 0),
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+      );
+      expect(find.text('No classes today'), findsOneWidget);
+      expect(find.textContaining('Next: Tomorrow at 8:30 AM'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('responsive & 1.3x text scale sweep across 360/390/800/1024 light & dark', (tester) async {
+      final sizes = <Size>[
+        const Size(360, 800),
+        const Size(390, 844),
+        const Size(800, 1024),
+        const Size(1024, 768),
+      ];
+      for (final size in sizes) {
+        for (final theme in <ThemeData>[AppTheme.light, AppTheme.dark]) {
+          await _pumpHome(
+            tester,
+            size: size,
+            now: DateTime(2026, 12, 27, 13, 20),
+            theme: theme,
+            textScale: 1.3,
+            repository: _StubHomeRepository(
+              routine: _sampleSundayRoutine,
+              payments: _urgentPayment(),
+            ),
+            quizzes: [
+              ScheduledQuiz(
+                id: 'q1',
+                subjectName: 'Digital Logic Design',
+                dateTime: DateTime(2026, 12, 31, 10, 0),
+              ),
+            ],
+          );
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'Overflow at $size (${theme.brightness}) 1.3x scale',
+          );
+        }
+      }
+    });
+  });
+
+  group('HomeBannerCarousel behavior', () {
+    List<HomeBannerSlide> twoSlides() => [
+          HomeBannerSlide(
+            id: 's1',
+            semanticLabel: 'Slide one',
+            builder: (_) => const ColoredBox(
+              color: Colors.blue,
+              child: Center(child: Text('Slide 1')),
+            ),
+          ),
+          HomeBannerSlide(
+            id: 's2',
+            semanticLabel: 'Slide two',
+            builder: (_) => const ColoredBox(
+              color: Colors.green,
+              child: Center(child: Text('Slide 2')),
+            ),
+          ),
+        ];
+
+    testWidgets('hides when empty and hides dots for 1 slide', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: const Scaffold(body: HomeBannerCarousel(slides: [])),
+        ),
+      );
+      expect(find.bySemanticsLabel('Updates'), findsNothing);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: HomeBannerCarousel(slides: [twoSlides().first]),
+          ),
+        ),
+      );
+      expect(find.text('Slide 1'), findsOneWidget);
+      expect(find.bySemanticsLabel('Show slide 1 of 1'), findsNothing);
+    });
+
+    testWidgets('auto-advances after 5s, pauses while held, resumes on release', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(body: HomeBannerCarousel(slides: twoSlides())),
+        ),
+      );
+
+      expect(find.text('Slide 1'), findsOneWidget);
+
+      // Hold down across the 5s tick -> stays on Slide 1
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('Slide 1')),
+      );
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Slide 1'), findsOneWidget);
+
+      // Release -> resumes timer and advances after 5s
+      await gesture.up();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('Slide 2'), findsOneWidget);
+    });
+
+    testWidgets('stops auto-advancing permanently after dot tap or manual swipe', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(body: HomeBannerCarousel(slides: twoSlides())),
+        ),
+      );
+
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pump();
+        await tester.tap(find.bySemanticsLabel('Show slide 2 of 2'));
+      } finally {
+        semantics.dispose();
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Slide 2'), findsOneWidget);
+
+      // Wait well past 5s -> must stay on Slide 2
+      await tester.pump(const Duration(seconds: 12));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Slide 2'), findsOneWidget);
+
+      // Rebuild fresh and verify manual swipe stops auto-slide permanently
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey<String>('swipe_test'),
+          theme: AppTheme.light,
+          home: Scaffold(body: HomeBannerCarousel(slides: twoSlides())),
+        ),
+      );
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Slide 2'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 12));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Slide 2'), findsOneWidget);
+    });
+
+    testWidgets('does not auto-advance when disableAnimations is true', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Scaffold(body: HomeBannerCarousel(slides: twoSlides())),
+          ),
+        ),
+      );
+
+      await tester.pump(const Duration(seconds: 12));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Slide 1'), findsOneWidget);
+    });
+
+    testWidgets('urgent vs calm payment banner uses dangerTint vs card colors', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: HomePaymentBannerContent(
+              payments: _urgentPayment(),
+              now: DateTime(2027, 2, 1),
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+      final urgentMaterial = tester.widget<Material>(
+        find
+            .ancestor(
+              of: find.text('Payment due'),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      expect(urgentMaterial.color, AppTheme.light.extension<AppSemanticColors>()!.dangerTint);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: HomePaymentBannerContent(
+              payments: _calmPayment(),
+              now: DateTime(2026, 12, 27),
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+      final calmMaterial = tester.widget<Material>(
+        find
+            .ancestor(
+              of: find.text('Next payment'),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      expect(calmMaterial.color, AppTheme.light.extension<AppSemanticColors>()!.card);
+    });
+  });
+}

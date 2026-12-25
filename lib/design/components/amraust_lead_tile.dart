@@ -46,45 +46,52 @@ class AmraustLeadTile extends StatelessWidget {
     final hasSecondary = secondaryText != null && secondaryText!.isNotEmpty;
 
     return Container(
-      constraints: BoxConstraints(minWidth: width, minHeight: height),
+      constraints: BoxConstraints(
+        minWidth: width,
+        maxWidth: width,
+        minHeight: height,
+      ),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(AmraustRadii.tile),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            primaryText,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            softWrap: false,
-            style: hasSecondary
-                ? AmraustText.style(
-                    size: 20,
-                    weight: FontWeight.w700,
-                    width: 88,
-                    height: 1.05,
-                    color: fg,
-                  )
-                : AmraustText.roomTile(color: fg),
-          ),
-          if (hasSecondary)
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
             Text(
-              secondaryText!,
+              primaryText,
               textAlign: TextAlign.center,
               maxLines: 1,
               softWrap: false,
-              style: AmraustText.style(
-                size: 13,
-                weight: FontWeight.w600,
-                height: 1.1,
-                color: fg,
-              ),
+              style: hasSecondary
+                  ? AmraustText.style(
+                      size: 20,
+                      weight: FontWeight.w700,
+                      width: 88,
+                      height: 1.05,
+                      color: fg,
+                    )
+                  : AmraustText.roomTile(color: fg),
             ),
-        ],
+            if (hasSecondary)
+              Text(
+                secondaryText!,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                softWrap: false,
+                style: AmraustText.style(
+                  size: 13,
+                  weight: FontWeight.w600,
+                  height: 1.1,
+                  color: fg,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

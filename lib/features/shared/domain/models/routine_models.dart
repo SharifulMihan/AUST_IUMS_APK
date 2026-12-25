@@ -29,6 +29,40 @@ class RoutineClass {
   String get startTimeLabel => _formatMinutes(startMinutes);
   String get endTimeLabel => _formatMinutes(endMinutes);
 
+  String get compactRoom {
+    final stripped = room
+        .replaceFirst(RegExp(r'^room\s+', caseSensitive: false), '')
+        .trim();
+    if (stripped.length > 8) {
+      final parenMatch =
+          RegExp(r'\(([A-Za-z0-9-]+)\)').firstMatch(stripped);
+      if (parenMatch != null) {
+        return parenMatch.group(1)!;
+      }
+    }
+    return stripped;
+  }
+
+  String get timeRangeLabel {
+    final startHour24 = (startMinutes ~/ 60) % 24;
+    final endHour24 = (endMinutes ~/ 60) % 24;
+    final startSuffix = startHour24 >= 12 ? 'PM' : 'AM';
+    final endSuffix = endHour24 >= 12 ? 'PM' : 'AM';
+    if (startSuffix == endSuffix) {
+      final startNoMeridiem = startTimeLabel.replaceFirst(
+        RegExp(r'\s*(AM|PM)$'),
+        '',
+      );
+      return '$startNoMeridiem to $endTimeLabel';
+    }
+    return '$startTimeLabel to $endTimeLabel';
+  }
+
+  bool get isLab {
+    final lower = classType.toLowerCase();
+    return lower.contains('lab') || lower.contains('sessional');
+  }
+
   static String _formatMinutes(int totalMinutes) {
     final hour24 = (totalMinutes ~/ 60) % 24;
     final minute = totalMinutes % 60;

@@ -27,6 +27,23 @@ class PaymentRecord {
   /// Higher values sort newer semesters first (e.g. Spring 2026 = 20261, Fall 2025 = 20252).
   final int semesterSortKey;
 
+  DateTime? get dueDate => tryParseDate(dueDateLabel);
+
+  int? daysUntilDue(DateTime now) {
+    final due = dueDate;
+    if (due == null) return null;
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(due.year, due.month, due.day);
+    return target.difference(today).inDays;
+  }
+
+  bool isUrgentAt(DateTime now) {
+    if (status == PaymentStatus.overdue) return true;
+    if (status != PaymentStatus.due) return false;
+    final days = daysUntilDue(now);
+    return days != null && days <= 7;
+  }
+
   /// Resolves a readable AUST semester label from explicit JSON fields, numeric
   /// AUST `semesterId`, or the transaction date when AUST omits `semesterName`.
   static (String, int) resolveSemester(
@@ -63,7 +80,7 @@ class PaymentRecord {
     }
 
     // Infer semester from transaction date (Dec..May -> Spring, Jun..Nov -> Fall).
-    final parsed = _tryParseDate(dateHint);
+    final parsed = tryParseDate(dateHint);
     if (parsed != null) {
       final isSpring = parsed.month == 12 || parsed.month <= 5;
       final semYear = parsed.month == 12 ? parsed.year + 1 : parsed.year;
@@ -88,9 +105,13 @@ class PaymentRecord {
     return year * 10 + termWeight;
   }
 
-  static DateTime? _tryParseDate(String raw) {
-    if (raw.isEmpty) return null;
-    final iso = DateTime.tryParse(raw);
+  static DateTime? tryParseDate(String raw) {
+    final cleaned = raw
+        .trim()
+        .replaceFirst(RegExp(r'^due\s+', caseSensitive: false), '')
+        .trim();
+    if (cleaned.isEmpty) return null;
+    final iso = DateTime.tryParse(cleaned);
     if (iso != null) return iso;
 
     // Match formats like "18 Dec 2026", "05 Nov 2025", "18-12-2026", "18/12/2026"
@@ -110,7 +131,7 @@ class PaymentRecord {
     };
     final textMatch = RegExp(
       r'(\d{1,2})[\s/-]+([A-Za-z]{3,9})[\s,/-]+(20\d{2})',
-    ).firstMatch(raw);
+    ).firstMatch(cleaned);
     if (textMatch != null) {
       final d = int.tryParse(textMatch.group(1)!);
       final m = months[textMatch.group(2)!.substring(0, 3).toLowerCase()];
@@ -121,7 +142,7 @@ class PaymentRecord {
     }
 
     final numMatch =
-        RegExp(r'(\d{1,2})[\s/-]+(\d{1,2})[\s/-]+(20\d{2})').firstMatch(raw);
+        RegExp(r'(\d{1,2})[\s/-]+(\d{1,2})[\s/-]+(20\d{2})').firstMatch(cleaned);
     if (numMatch != null) {
       final d = int.tryParse(numMatch.group(1)!);
       final m = int.tryParse(numMatch.group(2)!);
@@ -244,6 +265,40 @@ class PaymentSummary {
   final List<PaymentRecord> records;
 
   bool get hasDues => totalDueBdt > 0;
+
+  PaymentRecord? nextDueRecord(DateTime now) {
+    final open = records
+        .where(
+          (r) =>
+              r.status == PaymentStatus.due ||
+              r.status == PaymentStatus.overdue,
+        )
+        .toList();
+    if (open.isEmpty) return null;
+    open.sort((a, b) {
+      final aOverdue = a.status == PaymentStatus.overdue ? 0 : 1;
+      final bOverdue = b.status == PaymentStatus.overdue ? 0 : 1;
+      if (aOverdue != bOverdue) return aOverdue.compareTo(bOverdue);
+      final aDate = a.dueDate;
+      final bDate = b.dueDate;
+      if (aDate != null && bDate != null) return aDate.compareTo(bDate);
+      if (aDate != null) return -1;
+      if (bDate != null) return 1;
+      return 0;
+    });
+    return open.first;
+  }
+
+  bool isNextPaymentUrgentAt(DateTime now) {
+    if (!hasDues) return false;
+    final rec = nextDueRecord(now);
+    if (rec != null) return rec.isUrgentAt(now);
+    final parsed = PaymentRecord.tryParseDate(nextDeadlineLabel ?? '');
+    if (parsed == null) return false;
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(parsed.year, parsed.month, parsed.day);
+    return target.difference(today).inDays <= 7;
+  }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'totalDueBdt': totalDueBdt,
