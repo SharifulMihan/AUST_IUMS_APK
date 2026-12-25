@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/about/presentation/about_screen.dart';
 import '../features/auth/presentation/login_screen.dart';
 import '../features/exams/presentation/exams_screen.dart';
 import '../features/feedback/presentation/feedback_screen.dart';
@@ -138,6 +139,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/settings',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/about',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const AboutScreen(),
       ),
       StatefulShellRoute(
         builder: (context, state, navigationShell) {

@@ -289,8 +289,10 @@ void main() {
     await tester.tap(find.text('About Amraust'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('Developed by Aust CSE 55'), findsOneWidget);
-    await tester.tap(find.text('OK'));
+    expect(find.textContaining('AUST CSE 55'), findsOneWidget);
+    expect(find.textContaining('Not an official AUST app'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
     await tester.tap(find.text('Send feedback'));
@@ -298,9 +300,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Share your thoughts'), findsNothing);
     expect(find.textContaining('no Gmail or email login'), findsNothing);
-    expect(find.text('Your Name'), findsOneWidget);
+    expect(find.text('Your name'), findsOneWidget);
     expect(find.text('20230104088@aust.edu'), findsNothing);
-    expect(find.text('Feedback Message'), findsOneWidget);
+    expect(find.text('Message'), findsOneWidget);
 
     expect(tester.takeException(), isNull);
   });
@@ -422,7 +424,7 @@ void main() {
     await tester.tap(find.byTooltip('Your profile'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Student Profile'), findsOneWidget);
+    expect(find.text('Profile'), findsOneWidget);
     expect(find.textContaining('B.Sc. in Computer Science'), findsNothing);
     expect(find.textContaining('51st Batch'), findsNothing);
     expect(
@@ -443,10 +445,10 @@ void main() {
         .first;
     await tester.drag(profileScrollable, const Offset(0, -500));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.ensureVisible(find.text('Sign Out'));
+    await tester.ensureVisible(find.text('Sign out'));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Sign Out'), findsOneWidget);
-    await tester.tap(find.text('Sign Out'));
+    expect(find.text('Sign out'), findsOneWidget);
+    await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
     expect(webViewCleared, isTrue);
     expect(find.text('Sign in with your IUMS ID'), findsOneWidget);
@@ -939,21 +941,20 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('Update Available'), findsOneWidget);
+    expect(find.text('Version 1.1.0 is ready'), findsOneWidget);
     expect(find.text('NEW VERSION'), findsNothing);
-    expect(find.text('v1.0.0 → v1.1.0'), findsOneWidget);
-    expect(find.textContaining('21.7 MB'), findsOneWidget);
+    expect(find.text('You have 1.0.0 · 21.7 MB'), findsOneWidget);
     expect(find.textContaining('arm64-v8a'), findsNothing);
     expect(find.text('Fixed CGPA lock persistence.'), findsOneWidget);
 
-    await tester.tap(find.text('Update Now'));
+    await tester.tap(find.text('Update now'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(updateService.downloadCalls, 1);
     expect(updateService.installedPaths, ['/cache/apk_updates/aust_iums_v1.1.0_arm64-v8a.apk']);
-    expect(find.text('Ready to Install'), findsOneWidget);
-    expect(find.text('Install Again'), findsOneWidget);
+    expect(find.text('Ready to install'), findsOneWidget);
+    expect(find.text('Install again'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -975,12 +976,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    await tester.tap(find.text('Update Now'));
+    await tester.tap(find.text('Update now'));
     await tester.pump();
-    expect(find.text('Allow App Updates'), findsOneWidget);
-    expect(find.text('Allow & Continue'), findsOneWidget);
+    expect(find.text('Allow app updates'), findsOneWidget);
+    expect(find.text('Allow & continue'), findsOneWidget);
 
-    await tester.tap(find.text('Allow & Continue'));
+    await tester.tap(find.text('Allow & continue'));
     await tester.pump();
     expect(updateService.settingsOpenedCount, 1);
 
@@ -991,7 +992,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(updateService.downloadCalls, 1);
-    expect(find.text('Ready to Install'), findsOneWidget);
+    expect(find.text('Ready to install'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1016,11 +1017,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    await tester.tap(find.text('Update Now'));
+    await tester.tap(find.text('Update now'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('Reinstall Required'), findsOneWidget);
+    expect(find.text('Reinstall required'), findsOneWidget);
     expect(find.textContaining('different certificate'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -1075,7 +1076,7 @@ void main() {
     await tester.tap(find.text('Check for updates'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Update Available'), findsOneWidget);
+    expect(find.text('Version 1.1.0 is ready'), findsOneWidget);
     final moreBadge = tester.widget<Badge>(
       find.byKey(const Key('more_tab_update_dot')),
     );
@@ -1102,7 +1103,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     // Startup prompt stayed closed because it was snoozed, but Home banner & yellow More dot are visible
-    expect(find.text('Update Now'), findsNothing);
+    expect(find.text('Update now'), findsNothing);
     expect(find.text('Update Available (v1.1.0)'), findsOneWidget);
     final moreBadge = tester.widget<Badge>(
       find.byKey(const Key('more_tab_update_dot')),
@@ -1112,8 +1113,8 @@ void main() {
     await tester.tap(find.text('Update Available (v1.1.0)'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('Update Available'), findsOneWidget);
-    expect(find.text('Update Now'), findsOneWidget);
+    expect(find.text('Version 1.1.0 is ready'), findsOneWidget);
+    expect(find.text('Update now'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1158,7 +1159,7 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('v2.0.0 → v2.1.0'), findsOneWidget);
+    expect(find.text('You have 2.0.0 · 21.7 MB'), findsOneWidget);
     expect(find.text('Instant Routine Fallback'), findsOneWidget);
     expect(find.textContaining('SHA-256'), findsNothing);
     expect(find.textContaining('a9df0c3b5860'), findsNothing);
@@ -1195,7 +1196,7 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
 
     expect(updateService.checkCalls, 2);
     expect(find.byKey(const Key('more_tab_update_dot')), findsOneWidget);
-    expect(find.text('Update Available'), findsOneWidget);
+    expect(find.text('Version 1.1.0 is ready'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1235,12 +1236,15 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Auto-Sync'), findsOneWidget);
-    expect(find.text('Keep CGPA & dues up to date'), findsOneWidget);
-    expect(find.text('Notifications'), findsOneWidget);
-    expect(find.text('4 of 4 enabled'), findsOneWidget);
+    expect(find.text('Auto-sync'), findsOneWidget);
+    expect(find.text('Keeps CGPA and dues up to date'), findsOneWidget);
+    expect(find.text('Notify me about'), findsOneWidget);
+    expect(find.text('AUST notices'), findsOneWidget);
+    expect(find.text('Section quizzes'), findsOneWidget);
+    expect(find.text('Payments due'), findsOneWidget);
+    expect(find.text('Results and data'), findsOneWidget);
 
-    final switchCtx = tester.element(find.byType(Switch));
+    final switchCtx = tester.element(find.byKey(const Key('settings_auto_sync_switch')));
     final switchTheme = Theme.of(switchCtx).switchTheme;
     expect(switchTheme.trackColor?.resolve(<WidgetState>{}), isNotNull);
     expect(switchTheme.thumbColor?.resolve(<WidgetState>{}), isNotNull);

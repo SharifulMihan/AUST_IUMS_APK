@@ -32,64 +32,6 @@ class MoreScreen extends ConsumerWidget {
         .trim();
   }
 
-  void _showAboutSheet(BuildContext context) {
-    showAmraustSheetOrDialog<void>(
-      context: context,
-      builder: (ctx) {
-        final semantic = ctx.semantic;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const AmraustAppIcon(size: 52, borderRadius: 14),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Amraust',
-                        style: AmraustText.sheetTitle(color: semantic.ink),
-                      ),
-                      Text(
-                        'Student companion for AUST',
-                        style: AmraustText.rowSubtitle(
-                          color: semantic.inkMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Text(
-              'Connects directly to iums.aust.edu & aust.edu over HTTPS.',
-              style: AmraustText.body(color: semantic.ink),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Personal data stays encrypted on your device.',
-              style: AmraustText.body(color: semantic.ink),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Developed by Aust CSE 55',
-              style: AmraustText.rowSubtitle(color: semantic.inkMuted),
-            ),
-            const SizedBox(height: 20),
-            AmraustButton(
-              label: 'OK',
-              onPressed: () => Navigator.of(ctx).pop(),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   String _nextExamSubtitle(
     List<ScheduledQuiz> quizzes,
     AcademicCalendar calendar,
@@ -387,7 +329,7 @@ class MoreScreen extends ConsumerWidget {
           ),
           onTap: () {
             markVisited(MoreExplorationSections.about);
-            _showAboutSheet(context);
+            context.push('/about');
           },
         ),
       ],
