@@ -210,11 +210,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Image.asset(
-                        'assets/images/app_logo.png',
+                        'assets/app-icon/app-icon-1024.png',
                         width: 72,
                         height: 78,
                         fit: BoxFit.contain,
-                        semanticLabel: 'amraust Logo',
+                        semanticLabel: 'Amraust Logo',
                       ),
                       const SizedBox(width: 14),
                       Container(

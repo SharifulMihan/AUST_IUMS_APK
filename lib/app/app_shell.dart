@@ -8,17 +8,37 @@ import '../core/identity/section_key.dart';
 import '../core/notifications/notification_channels.dart';
 import '../core/remote_config/data_manifest_service.dart';
 import '../core/update/app_update_models.dart';
+import '../design/components/amraust_icon.dart';
 import '../design/layout/responsive_layout.dart';
 import '../design/theme/app_semantic_colors.dart';
+import '../design/theme/app_typography.dart';
 import '../design/tokens/app_tokens.dart';
 import '../features/update/presentation/app_update_sheet.dart';
 import 'providers.dart';
 
-/// Adaptive navigation shell:
-/// - Phones (`< 600dp`): Bottom NavigationBar with spring-animated kinetic
-///   emerald top indicator ribbon.
-/// - Tablets (`>= 600dp`): Sleek left NavigationRail (extended on `>= 900dp`)
-///   with AUST shield crest for comfortable large-screen ergonomics.
+class _NavItemData {
+  const _NavItemData({
+    required this.label,
+    required this.iconName,
+    this.isMore = false,
+  });
+
+  final String label;
+  final String iconName;
+  final bool isMore;
+}
+
+const List<_NavItemData> _kNavItems = <_NavItemData>[
+  _NavItemData(label: 'Home', iconName: 'home'),
+  _NavItemData(label: 'Routine', iconName: 'routine-calendar'),
+  _NavItemData(label: 'Results', iconName: 'results-cap'),
+  _NavItemData(label: 'More', iconName: 'more-grid', isMore: true),
+];
+
+/// Adaptive navigation shell following Amraust DESIGN.md:
+/// - Phones (`< 600dp`): flat bottom bar with hairline top divider.
+/// - Tablets (`>= 600dp`): 96dp left side rail with app icon on top and
+///   icon-over-label items (never extended).
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({
     required this.navigationShell,
@@ -33,7 +53,6 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell>
     with WidgetsBindingObserver {
-  static const int _tabCount = 4;
   bool _startupUpdateCheckRan = false;
   bool _updateCheckInFlight = false;
 
@@ -204,255 +223,252 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   Widget build(BuildContext context) {
     final isTablet = context.isTablet;
-    final isLargeTablet = context.isLargeTablet;
+    final isDark = context.isDarkMode;
     final currentIndex = widget.navigationShell.currentIndex;
     final navigationShell = widget.navigationShell;
     final semantic = context.semantic;
-    final primary = context.colors.primary;
     final hasUpdate = ref.watch(availableAppUpdateProvider) != null;
     final hasUnvisitedMore = ref.watch(hasUnvisitedMoreSectionsProvider);
 
     if (isTablet) {
-      final railSurface = Theme.of(context).cardTheme.color ??
-          context.colors.surfaceContainerLowest;
       return Scaffold(
         body: Row(
           children: [
-            Container(
-              decoration: BoxDecoration(
-                color: railSurface,
-                border: Border(
-                  right: BorderSide(color: semantic.cardBorder),
-                ),
-              ),
-              child: SafeArea(
-                child: NavigationRail(
-                  selectedIndex: currentIndex,
-                  onDestinationSelected: _onDestinationSelected,
-                  extended: isLargeTablet,
-                  labelType: isLargeTablet
-                      ? NavigationRailLabelType.none
-                      : NavigationRailLabelType.all,
-                  minWidth: 80,
-                  minExtendedWidth: 204,
-                  backgroundColor: railSurface,
-                  indicatorColor: semantic.successContainer,
-                  leading: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      isLargeTablet ? 16 : 0,
-                      14,
-                      isLargeTablet ? 16 : 0,
-                      20,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: primary.withValues(alpha: 0.2),
-                            ),
-                          ),
-                          child: Image.asset(
-                            'assets/images/app_logo.png',
-                            fit: BoxFit.contain,
-                          ),
+            Semantics(
+              container: true,
+              explicitChildNodes: true,
+              child: Container(
+                width: AmraustSizes.tabletRail,
+                color: semantic.surface,
+                child: SafeArea(
+                  right: false,
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 20),
+                      const AmraustAppIcon(size: 48, borderRadius: 12),
+                      const SizedBox(height: 24),
+                      for (var i = 0; i < _kNavItems.length; i++) ...[
+                        _TabletRailItem(
+                          item: _kNavItems[i],
+                          selected: currentIndex == i,
+                          showUpdateDot: _kNavItems[i].isMore && hasUpdate,
+                          showExploreDot:
+                              _kNavItems[i].isMore && hasUnvisitedMore,
+                          onTap: () => _onDestinationSelected(i),
                         ),
-                        if (isLargeTablet) ...[
-                          const SizedBox(width: 10),
-                          Text(
-                            'amraust',
-                            style: context.textTheme.titleSmall?.copyWith(
-                              color: primary,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.2,
-                            ),
-                          ),
-                        ],
+                        if (i < _kNavItems.length - 1)
+                          const SizedBox(height: 10),
                       ],
-                    ),
+                    ],
                   ),
-                  destinations: <NavigationRailDestination>[
-                    const NavigationRailDestination(
-                      icon: Icon(Icons.home_outlined),
-                      selectedIcon: Icon(Icons.home_rounded),
-                      label: Text('Home'),
-                    ),
-                    const NavigationRailDestination(
-                      icon: Icon(Icons.calendar_month_outlined),
-                      selectedIcon: Icon(Icons.calendar_month_rounded),
-                      label: Text('Routine'),
-                    ),
-                    const NavigationRailDestination(
-                      icon: Icon(Icons.school_outlined),
-                      selectedIcon: Icon(Icons.school_rounded),
-                      label: Text('Results'),
-                    ),
-                    NavigationRailDestination(
-                      icon: _MoreNavIcon(
-                        selected: false,
-                        showUpdateDot: hasUpdate,
-                        showExploreDot: hasUnvisitedMore,
-                      ),
-                      selectedIcon: _MoreNavIcon(
-                        selected: true,
-                        showUpdateDot: hasUpdate,
-                        showExploreDot: hasUnvisitedMore,
-                      ),
-                      label: const Text('More'),
-                    ),
-                  ],
                 ),
               ),
             ),
-            Expanded(child: navigationShell),
+            Expanded(
+              child: Semantics(
+                container: true,
+                explicitChildNodes: true,
+                child: navigationShell,
+              ),
+            ),
           ],
         ),
       );
     }
 
-    // Phone bottom bar with spring-sliding emerald motion indicator ribbon
-    final alignmentX = -1.0 + (2.0 * currentIndex / (_tabCount - 1));
+    final barBg = isDark ? semantic.canvas : semantic.surface;
 
-    final barSurface = Theme.of(context).cardTheme.color ??
-        context.colors.surfaceContainerLowest;
     return Scaffold(
       body: navigationShell,
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
-          color: barSurface,
+          color: barBg,
           border: Border(
-            top: BorderSide(color: semantic.cardBorder),
+            top: BorderSide(color: semantic.hairline, width: 1),
           ),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: const Color(0xFF064E3B).withValues(alpha: 0.06),
-              blurRadius: 14,
-              offset: const Offset(0, -4),
-            ),
-          ],
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Kinetic spring-sliding top emerald indicator ribbon
-            SizedBox(
-              height: 3.5,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final tabWidth = constraints.maxWidth / _tabCount;
-                  return AnimatedAlign(
-                    duration: const Duration(milliseconds: 380),
-                    curve: Curves.easeOutBack,
-                    alignment: Alignment(alignmentX, 0),
-                    child: SizedBox(
-                      width: tabWidth,
-                      child: Center(
-                        child: Container(
-                          width: 44,
-                          height: 3.5,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(AppRadius.pill),
-                            gradient: const LinearGradient(
-                              colors: <Color>[
-                                Color(0xFF065F46),
-                                Color(0xFF10B981),
-                              ],
-                            ),
-                            boxShadow: <BoxShadow>[
-                              BoxShadow(
-                                color: const Color(0xFF10B981)
-                                    .withValues(alpha: 0.45),
-                                blurRadius: 6,
-                                offset: const Offset(0, 1),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.only(bottom: 8),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+            child: Row(
+              children: [
+                for (var i = 0; i < _kNavItems.length; i++)
+                  Expanded(
+                    child: _BottomNavItem(
+                      item: _kNavItems[i],
+                      selected: currentIndex == i,
+                      showUpdateDot: _kNavItems[i].isMore && hasUpdate,
+                      showExploreDot:
+                          _kNavItems[i].isMore && hasUnvisitedMore,
+                      onTap: () => _onDestinationSelected(i),
                     ),
-                  );
-                },
-              ),
-            ),
-            NavigationBar(
-              animationDuration: const Duration(milliseconds: 360),
-              selectedIndex: currentIndex,
-              onDestinationSelected: _onDestinationSelected,
-              destinations: <NavigationDestination>[
-                const NavigationDestination(
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home_rounded),
-                  label: 'Home',
-                ),
-                const NavigationDestination(
-                  icon: Icon(Icons.calendar_month_outlined),
-                  selectedIcon: Icon(Icons.calendar_month_rounded),
-                  label: 'Routine',
-                ),
-                const NavigationDestination(
-                  icon: Icon(Icons.school_outlined),
-                  selectedIcon: Icon(Icons.school_rounded),
-                  label: 'Results',
-                ),
-                NavigationDestination(
-                  icon: _MoreNavIcon(
-                    selected: false,
-                    showUpdateDot: hasUpdate,
-                    showExploreDot: hasUnvisitedMore,
                   ),
-                  selectedIcon: _MoreNavIcon(
-                    selected: true,
-                    showUpdateDot: hasUpdate,
-                    showExploreDot: hasUnvisitedMore,
-                  ),
-                  label: 'More',
-                ),
               ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _MoreNavIcon extends StatelessWidget {
-  const _MoreNavIcon({
+class _BottomNavItem extends StatelessWidget {
+  const _BottomNavItem({
+    required this.item,
     required this.selected,
+    required this.showUpdateDot,
+    required this.showExploreDot,
+    required this.onTap,
+  });
+
+  final _NavItemData item;
+  final bool selected;
+  final bool showUpdateDot;
+  final bool showExploreDot;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final color = selected ? semantic.action : semantic.inkMuted;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: item.label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AmraustRadii.tile),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _NavIconWithBadge(
+                iconName: item.iconName,
+                size: 25,
+                color: color,
+                showUpdateDot: showUpdateDot,
+                showExploreDot: showExploreDot,
+              ),
+              const SizedBox(height: 3),
+              Text(
+                item.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AmraustText.navLabel(
+                  active: selected,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabletRailItem extends StatelessWidget {
+  const _TabletRailItem({
+    required this.item,
+    required this.selected,
+    required this.showUpdateDot,
+    required this.showExploreDot,
+    required this.onTap,
+  });
+
+  final _NavItemData item;
+  final bool selected;
+  final bool showUpdateDot;
+  final bool showExploreDot;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final color = selected ? semantic.action : semantic.inkMuted;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: item.label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AmraustRadii.tile),
+        child: SizedBox(
+          width: 72,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 64),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _NavIconWithBadge(
+                  iconName: item.iconName,
+                  size: 26,
+                  color: color,
+                  showUpdateDot: showUpdateDot,
+                  showExploreDot: showExploreDot,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: AmraustText.navLabel(
+                    active: selected,
+                    color: color,
+                    isTablet: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavIconWithBadge extends StatelessWidget {
+  const _NavIconWithBadge({
+    required this.iconName,
+    required this.size,
+    required this.color,
     required this.showUpdateDot,
     required this.showExploreDot,
   });
 
-  final bool selected;
+  final String iconName;
+  final double size;
+  final Color color;
   final bool showUpdateDot;
   final bool showExploreDot;
 
   @override
   Widget build(BuildContext context) {
-    final icon = Icon(
-      selected ? Icons.grid_view_rounded : Icons.grid_view_outlined,
-    );
+    final icon = AmraustIcon(iconName, size: size, color: color);
     if (!showUpdateDot && !showExploreDot) return icon;
+
+    final semantic = context.semantic;
+    final isDark = context.isDarkMode;
     return Badge(
       key: Key(showUpdateDot ? 'more_tab_update_dot' : 'more_tab_explore_dot'),
       smallSize: 8,
-      backgroundColor: const Color(0xFFEF4444),
+      backgroundColor: showUpdateDot ? semantic.highlight : semantic.danger,
+      textColor: isDark ? semantic.onHighlight : semantic.onHighlight,
       child: icon,
     );
   }
 }
 
-/// Eye-catching 3D perspective kinetic tab transition container.
-///
-/// Preserves every tab's scroll & widget state while choreographing a 3D
-/// perspective sweep, depth zoom, directional glide, and a brief top luminous
-/// emerald motion accent when changing tabs.
+/// Preserves every tab's scroll & widget state while fading calmly between
+/// branches (respecting system reduced-motion preferences).
 class AnimatedTabBranchContainer extends StatefulWidget {
   const AnimatedTabBranchContainer({
     required this.currentIndex,
@@ -471,16 +487,13 @@ class AnimatedTabBranchContainer extends StatefulWidget {
 class _AnimatedTabBranchContainerState extends State<AnimatedTabBranchContainer>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  int _previousIndex = 0;
-  int _direction = 1; // +1 = moving right, -1 = moving left
 
   @override
   void initState() {
     super.initState();
-    _previousIndex = widget.currentIndex;
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 380),
+      duration: AppDurations.fast,
       value: 1.0,
     );
   }
@@ -489,11 +502,13 @@ class _AnimatedTabBranchContainerState extends State<AnimatedTabBranchContainer>
   void didUpdateWidget(covariant AnimatedTabBranchContainer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.currentIndex != oldWidget.currentIndex) {
-      _previousIndex = oldWidget.currentIndex;
-      _direction = widget.currentIndex > oldWidget.currentIndex ? 1 : -1;
-      _controller
-        ..reset()
-        ..forward();
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _controller.value = 1.0;
+      } else {
+        _controller
+          ..reset()
+          ..forward();
+      }
     }
   }
 
@@ -505,116 +520,35 @@ class _AnimatedTabBranchContainerState extends State<AnimatedTabBranchContainer>
 
   @override
   Widget build(BuildContext context) {
-    final motionCurve = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutExpo,
-    );
     final fadeCurve = CurvedAnimation(
       parent: _controller,
-      curve: Curves.easeOutCubic,
+      curve: Curves.easeOut,
     );
 
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
-        final t = motionCurve.value;
-        final fadeT = fadeCurve.value;
-        final isAnimating = _controller.isAnimating;
-
+        final opacity = fadeCurve.value.clamp(0.0, 1.0);
         return Stack(
           fit: StackFit.expand,
           children: [
-            ...List<Widget>.generate(widget.children.length, (index) {
-              final isCurrent = index == widget.currentIndex;
-              final isOutgoing =
-                  isAnimating && index == _previousIndex && !isCurrent;
-
-              if (!isCurrent && !isOutgoing) {
-                return Offstage(
+            for (var index = 0; index < widget.children.length; index++)
+              if (index == widget.currentIndex)
+                TickerMode(
+                  enabled: true,
+                  child: Opacity(
+                    opacity: opacity,
+                    child: widget.children[index],
+                  ),
+                )
+              else
+                Offstage(
                   offstage: true,
                   child: TickerMode(
                     enabled: false,
                     child: widget.children[index],
                   ),
-                );
-              }
-
-              final double opacity;
-              final double dx;
-              final double scale;
-              final double rotY;
-
-              if (isCurrent) {
-                opacity = fadeT.clamp(0.0, 1.0);
-                dx = (1.0 - t) * 0.16 * _direction;
-                scale = 0.935 + (0.065 * t);
-                rotY = (1.0 - t) * -0.075 * _direction;
-              } else {
-                opacity = (1.0 - fadeT).clamp(0.0, 1.0);
-                dx = -t * 0.11 * _direction;
-                scale = 1.0 - (0.065 * t);
-                rotY = t * 0.065 * _direction;
-              }
-
-              final perspective = Matrix4.identity()
-                ..setEntry(3, 2, 0.0012)
-                ..rotateY(rotY);
-
-              return IgnorePointer(
-                ignoring: !isCurrent,
-                child: TickerMode(
-                  enabled: isCurrent,
-                  child: Opacity(
-                    opacity: opacity,
-                    child: FractionalTranslation(
-                      translation: Offset(dx, 0),
-                      child: Transform(
-                        alignment: Alignment.center,
-                        transform: perspective,
-                        child: Transform.scale(
-                          scale: scale,
-                          child: widget.children[index],
-                        ),
-                      ),
-                    ),
-                  ),
                 ),
-              );
-            }),
-
-            // Kinetic emerald sweep shimmer bar across top during tab transition
-            if (isAnimating)
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: SafeArea(
-                    bottom: false,
-                    child: Opacity(
-                      opacity: (1.0 - fadeT).clamp(0.0, 0.85),
-                      child: FractionalTranslation(
-                        translation: Offset(
-                          (_direction == 1 ? -1.0 + 2.0 * t : 1.0 - 2.0 * t),
-                          0,
-                        ),
-                        child: Container(
-                          height: 2.5,
-                          decoration: const BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: <Color>[
-                                Color(0x0010B981),
-                                Color(0xFF10B981),
-                                Color(0x0010B981),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
           ],
         );
       },

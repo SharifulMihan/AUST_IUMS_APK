@@ -110,7 +110,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                         ),
                         const SizedBox(height: AppSpacing.xs),
                         Text(
-                          'Thank you for helping improve the amraust app.',
+                          'Thank you for helping improve the Amraust app.',
                           textAlign: TextAlign.center,
                           style: context.textTheme.bodyMedium?.copyWith(
                             color: context.textTheme.bodySmall?.color,

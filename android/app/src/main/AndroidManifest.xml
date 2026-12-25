@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
-        android:label="amraust"
+        android:label="Amraust"
         android:name="${applicationName}"
         android:allowBackup="false"
         android:fullBackupContent="false"

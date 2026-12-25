@@ -137,6 +137,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
+    final themeMode = ref.watch(themeModeProvider);
 
     ref.listen<String?>(sectionKeyProvider, (prev, next) {
       if (prev == next) return;
@@ -154,11 +155,11 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     });
 
     return MaterialApp.router(
-      title: 'amraust',
+      title: 'Amraust',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
-      themeMode: ThemeMode.light,
+      themeMode: themeMode,
       routerConfig: router,
     );
   }

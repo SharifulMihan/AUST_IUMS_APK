@@ -253,10 +253,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                                                 padding:
                                                     const EdgeInsets.all(8),
                                                 child: Image.asset(
-                                                  'assets/images/app_logo.png',
+                                                  'assets/app-icon/app-icon-1024.png',
                                                   fit: BoxFit.contain,
                                                   semanticLabel:
-                                                      'amraust Logo',
+                                                      'Amraust Logo',
                                                 ),
                                               ),
                                               // Specular glossy light sweep across emblem
@@ -316,7 +316,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                               14 * (1 - _titleOpacity.value),
                             ),
                             child: Text(
-                              'amraust',
+                              'Amraust',
                               style: context.textTheme.headlineMedium?.copyWith(
                                 color: _austEmeraldDeep,
                                 fontWeight: FontWeight.w800,

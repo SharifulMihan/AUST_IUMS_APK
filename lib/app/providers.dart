@@ -161,6 +161,22 @@ final notificationPrefsProvider =
   NotificationPrefsNotifier.new,
 );
 
+class ThemeModeNotifier extends Notifier<ThemeMode> {
+  @override
+  ThemeMode build() {
+    return ref.watch(appPreferencesProvider)?.themeMode ?? ThemeMode.system;
+  }
+
+  Future<void> setMode(ThemeMode mode) async {
+    state = mode;
+    await ref.read(appPreferencesProvider)?.setThemeMode(mode);
+  }
+}
+
+final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
+  ThemeModeNotifier.new,
+);
+
 final pushServiceProvider = Provider<PushService>((ref) {
   final service = PushService(
     notificationService: ref.watch(examNotificationServiceProvider),

@@ -48,7 +48,7 @@ class MoreScreen extends ConsumerWidget {
                 ),
               ),
               child: Image.asset(
-                'assets/images/app_logo.png',
+                'assets/app-icon/app-icon-1024.png',
                 fit: BoxFit.contain,
               ),
             ),
@@ -59,7 +59,7 @@ class MoreScreen extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'amraust',
+                    'Amraust',
                     style: context.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),

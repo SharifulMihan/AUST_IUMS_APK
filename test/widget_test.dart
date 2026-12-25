@@ -12,6 +12,7 @@ import 'package:aust_iums/core/update/app_update_service.dart';
 import 'package:aust_iums/design/components/state_views.dart';
 import 'package:aust_iums/design/components/student_avatar.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
+import 'package:aust_iums/design/tokens/app_tokens.dart';
 import 'package:aust_iums/features/exams/presentation/exams_screen.dart';
 import 'package:aust_iums/features/more/presentation/more_screen.dart';
 import 'package:aust_iums/features/profile/presentation/profile_screen.dart';
@@ -88,7 +89,7 @@ void main() {
     final app = await _buildApp(skipSplash: false);
     await tester.pumpWidget(app);
 
-    expect(find.text('amraust'), findsOneWidget);
+    expect(find.text('Amraust'), findsOneWidget);
     expect(find.byType(Image), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
 
@@ -323,7 +324,7 @@ void main() {
   });
 
   testWidgets(
-      'Tablet layout (1024x768) uses NavigationRail, clean More tab, and official 2027 Holidays screen',
+      'Tablet layout (1024x768) uses 96dp side rail, clean More tab, and official 2027 Holidays screen',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(1024, 768));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -336,12 +337,20 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // Tablet uses left NavigationRail instead of phone bottom NavigationBar
-    expect(find.byType(NavigationRail), findsOneWidget);
+    // Tablet uses 96dp left Amraust side rail instead of phone bottom bar or wide NavigationRail
+    expect(find.byType(NavigationRail), findsNothing);
     expect(find.byType(NavigationBar), findsNothing);
+    final semanticsHandle = tester.ensureSemantics();
+    try {
+      await tester.pump();
+      expect(find.bySemanticsLabel('Amraust icon'), findsOneWidget);
+    } finally {
+      semanticsHandle.dispose();
+    }
+    expect(tester.getCenter(find.text('More')).dx, lessThan(AmraustSizes.tabletRail));
 
-    // Navigate to More tab via NavigationRail
-    await tester.tap(find.byIcon(Icons.grid_view_outlined));
+    // Navigate to More tab via side rail
+    await tester.tap(find.text('More'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
 
@@ -1055,7 +1064,7 @@ void main() {
     final moreBadge = tester.widget<Badge>(
       find.byKey(const Key('more_tab_update_dot')),
     );
-    expect(moreBadge.backgroundColor, const Color(0xFFEF4444));
+    expect(moreBadge.backgroundColor, AmraustPalette.highlightLight);
     expect(tester.takeException(), isNull);
   });
 
@@ -1077,13 +1086,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    // Startup prompt stayed closed because it was snoozed, but Home banner & red More dot are visible
+    // Startup prompt stayed closed because it was snoozed, but Home banner & yellow More dot are visible
     expect(find.text('Update Now'), findsNothing);
     expect(find.text('Update Available (v1.1.0)'), findsOneWidget);
     final moreBadge = tester.widget<Badge>(
       find.byKey(const Key('more_tab_update_dot')),
     );
-    expect(moreBadge.backgroundColor, const Color(0xFFEF4444));
+    expect(moreBadge.backgroundColor, AmraustPalette.highlightLight);
 
     await tester.tap(find.text('Update Available (v1.1.0)'));
     await tester.pump();
@@ -1310,13 +1319,15 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
     expect(find.descendant(of: sheet, matching: find.text('0.75 cr')), findsOneWidget);
 
     // Scroll back up to first course (CSE2101, 3.0 cr, A- -> A+) and verify live update + Reset
-    await tester.drag(sheetList, const Offset(0, 600));
+    await tester.drag(sheetList, const Offset(0, 1200));
     await tester.pumpAndSettle();
 
     final firstGradeDropdown = find.descendant(
       of: sheet,
       matching: find.byType(DropdownButton<String>),
     ).first;
+    await tester.ensureVisible(firstGradeDropdown);
+    await tester.pumpAndSettle();
     await tester.tap(firstGradeDropdown);
     await tester.pumpAndSettle();
     await tester.tap(find.text('4.00 (A+)').last);

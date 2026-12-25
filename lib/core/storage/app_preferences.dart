@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../identity/app_identity.dart';
@@ -91,6 +91,7 @@ class AppPreferences {
   static const String _keySubscribedSectionTopic =
       'fcm_subscribed_section_topic_v1';
   static const String _keyVisitedMoreSections = 'visited_more_sections_v1';
+  static const String _keyThemeMode = 'theme_mode_v1';
 
   final SharedPreferences _prefs;
 
@@ -411,5 +412,25 @@ class AppPreferences {
     final next = visitedMoreSections..add(clean);
     await _prefs.setStringList(_keyVisitedMoreSections, next.toList());
     return next;
+  }
+
+  // ── Saved Theme Preference (Auto / Light / Dark) ──────────────────────────
+
+  ThemeMode get themeMode {
+    final raw = _prefs.getString(_keyThemeMode)?.trim().toLowerCase();
+    return switch (raw) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    final value = switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    };
+    await _prefs.setString(_keyThemeMode, value);
   }
 }

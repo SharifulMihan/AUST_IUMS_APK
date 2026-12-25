@@ -2,8 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../tokens/app_tokens.dart';
 import 'app_semantic_colors.dart';
+import 'app_typography.dart';
 
-/// Material 3 light & dark themes tailored for AUST IUMS Companion.
+/// Flat, calm light & true-black dark themes for Amraust.
 abstract final class AppTheme {
   static ThemeData get light => _buildTheme(Brightness.light);
   static ThemeData get dark => _buildTheme(Brightness.dark);
@@ -19,258 +20,248 @@ abstract final class AppTheme {
     final isDark = brightness == Brightness.dark;
     final semantic = isDark ? AppSemanticColors.dark : AppSemanticColors.light;
 
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: AppPalette.primaryLight,
+    final colorScheme = ColorScheme(
       brightness: brightness,
-      primary: isDark ? AppPalette.primaryDark : AppPalette.primaryLight,
-      onPrimary: isDark ? AppPalette.onPrimaryDark : Colors.white,
+      primary: isDark ? AmraustPalette.actionDark : AmraustPalette.fillLight,
+      onPrimary: isDark ? AmraustPalette.onHighlight : Colors.white,
+      primaryContainer: semantic.tint,
+      onPrimaryContainer: semantic.action,
       secondary: isDark ? AppPalette.secondaryDark : AppPalette.secondaryLight,
+      onSecondary: isDark ? AmraustPalette.canvasDark : Colors.white,
+      secondaryContainer: semantic.infoContainer,
+      onSecondaryContainer: semantic.info,
       tertiary: isDark ? AppPalette.tertiaryDark : AppPalette.tertiaryLight,
-      surface: isDark ? AppPalette.canvasDark : AppPalette.canvasLight,
-      surfaceContainerLowest: isDark ? AppPalette.cardDark : Colors.white,
-      surfaceContainerLow: isDark ? AppPalette.cardDark : AppPalette.cardLight,
-      surfaceContainer: isDark ? AppPalette.subtleDark : AppPalette.subtleLight,
-      outline: isDark ? AppPalette.outlineDark : AppPalette.outlineLight,
-      outlineVariant: isDark ? AppPalette.outlineDark : AppPalette.outlineLight,
+      onTertiary: isDark ? AmraustPalette.canvasDark : Colors.white,
+      tertiaryContainer: semantic.warningContainer,
+      onTertiaryContainer: semantic.warning,
+      error: semantic.danger,
+      onError: isDark ? AmraustPalette.canvasDark : Colors.white,
+      errorContainer: semantic.dangerTint,
+      onErrorContainer: semantic.danger,
+      surface: semantic.canvas,
+      onSurface: semantic.ink,
+      onSurfaceVariant: semantic.inkMuted,
+      surfaceContainerLowest: semantic.surface,
+      surfaceContainerLow: semantic.card,
+      surfaceContainer: semantic.tint,
+      surfaceContainerHigh: semantic.raisedTile,
+      surfaceContainerHighest: semantic.raisedTile,
+      outline: semantic.inkMuted,
+      outlineVariant: semantic.hairline,
+      shadow: Colors.transparent,
+      scrim: semantic.scrim,
     );
 
-    final ink = isDark ? AppPalette.inkDark : AppPalette.inkLight;
-    final mutedInk = isDark
-        ? AppPalette.mutedInkDark
-        : AppPalette.mutedInkLight;
+    final ink = semantic.ink;
+    final mutedInk = semantic.inkMuted;
 
-    final baseTextTheme = ThemeData(
-      brightness: brightness,
-      useMaterial3: true,
-    ).textTheme;
-
-    final textTheme = baseTextTheme
-        .copyWith(
-          displaySmall: baseTextTheme.displaySmall?.copyWith(
-            fontSize: 34,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.7,
-            height: 1.15,
-            color: ink,
-          ),
-          headlineSmall: baseTextTheme.headlineSmall?.copyWith(
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.3,
-            color: ink,
-          ),
-          titleLarge: baseTextTheme.titleLarge?.copyWith(
-            fontSize: 19,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.2,
-            color: ink,
-          ),
-          titleMedium: baseTextTheme.titleMedium?.copyWith(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: ink,
-          ),
-          titleSmall: baseTextTheme.titleSmall?.copyWith(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: ink,
-          ),
-          bodyLarge: baseTextTheme.bodyLarge?.copyWith(
-            fontSize: 15,
-            height: 1.45,
-            color: ink,
-          ),
-          bodyMedium: baseTextTheme.bodyMedium?.copyWith(
-            fontSize: 14,
-            height: 1.45,
-            color: ink,
-          ),
-          bodySmall: baseTextTheme.bodySmall?.copyWith(
-            fontSize: 12.5,
-            height: 1.4,
-            color: mutedInk,
-          ),
-          labelLarge: baseTextTheme.labelLarge?.copyWith(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: ink,
-          ),
-          labelMedium: baseTextTheme.labelMedium?.copyWith(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.2,
-            color: mutedInk,
-          ),
-          labelSmall: baseTextTheme.labelSmall?.copyWith(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.5,
-            color: mutedInk,
-          ),
-        )
-        .apply(bodyColor: ink, displayColor: ink);
-
-    final cardColor = isDark ? AppPalette.cardDark : AppPalette.cardLight;
-    final canvasColor = isDark
-        ? AppPalette.canvasDark
-        : AppPalette.canvasLight;
+    final textTheme = TextTheme(
+      displaySmall: AmraustText.tabTitle(isTablet: true, color: ink),
+      headlineMedium: AmraustText.tabTitle(isTablet: false, color: ink),
+      headlineSmall: AmraustText.pageTitle(isTablet: false, color: ink),
+      titleLarge: AmraustText.sectionTitle(color: ink),
+      titleMedium: AmraustText.rowTitle(color: ink),
+      titleSmall: AmraustText.style(
+        size: 15.5,
+        weight: FontWeight.w600,
+        height: 1.25,
+        color: ink,
+      ),
+      bodyLarge: AmraustText.body(color: ink),
+      bodyMedium: AmraustText.style(
+        size: 15,
+        weight: FontWeight.w400,
+        height: 1.4,
+        color: ink,
+      ),
+      bodySmall: AmraustText.rowSubtitle(color: mutedInk),
+      labelLarge: AmraustText.button(color: ink),
+      labelMedium: AmraustText.style(
+        size: 13.5,
+        weight: FontWeight.w600,
+        height: 1.2,
+        color: mutedInk,
+      ),
+      labelSmall: AmraustText.style(
+        size: 12,
+        weight: FontWeight.w600,
+        height: 1.2,
+        color: mutedInk,
+      ),
+    );
 
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
+      fontFamily: AmraustText.fontFamily,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: canvasColor,
+      scaffoldBackgroundColor: semantic.canvas,
+      canvasColor: semantic.canvas,
       textTheme: textTheme,
       extensions: <ThemeExtension<dynamic>>[semantic],
       appBarTheme: AppBarTheme(
-        backgroundColor: canvasColor,
+        backgroundColor: semantic.canvas,
         foregroundColor: ink,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        scrolledUnderElevation: 0.5,
+        scrolledUnderElevation: 0,
         centerTitle: false,
-        titleTextStyle: textTheme.titleLarge,
+        titleTextStyle: AmraustText.pageTitle(isTablet: false, color: ink),
       ),
       cardTheme: CardThemeData(
-        color: cardColor,
+        color: semantic.card,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.lg),
-          side: BorderSide(color: semantic.cardBorder),
+          borderRadius: BorderRadius.circular(AmraustRadii.card),
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: semantic.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(AmraustRadii.sheetTop),
+          ),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: semantic.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AmraustRadii.dialog),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: cardColor,
+        backgroundColor: isDark ? semantic.canvas : semantic.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        height: 70,
-        indicatorColor: colorScheme.primary.withValues(
-          alpha: isDark ? 0.22 : 0.12,
-        ),
+        height: 68,
+        indicatorColor: Colors.transparent,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
-          return TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? colorScheme.primary : mutedInk,
+          return AmraustText.navLabel(
+            active: selected,
+            color: selected ? semantic.action : semantic.inkMuted,
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            size: 24,
-            color: selected ? colorScheme.primary : mutedInk,
+            size: 25,
+            color: selected ? semantic.action : semantic.inkMuted,
           );
         }),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: isDark ? AppPalette.subtleDark : AppPalette.subtleLight,
+        fillColor: semantic.surface,
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: 15,
+          horizontal: 14,
+          vertical: 14,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          borderSide: BorderSide(color: semantic.cardBorder),
+          borderRadius: BorderRadius.circular(AmraustRadii.field),
+          borderSide: BorderSide(color: semantic.inkMuted, width: 1.5),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          borderSide: BorderSide(color: semantic.cardBorder),
+          borderRadius: BorderRadius.circular(AmraustRadii.field),
+          borderSide: BorderSide(color: semantic.inkMuted, width: 1.5),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          borderSide: BorderSide(color: colorScheme.primary, width: 1.6),
+          borderRadius: BorderRadius.circular(AmraustRadii.field),
+          borderSide: BorderSide(color: semantic.action, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          borderSide: BorderSide(color: semantic.danger),
+          borderRadius: BorderRadius.circular(AmraustRadii.field),
+          borderSide: BorderSide(color: semantic.danger, width: 1.5),
         ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AmraustRadii.field),
+          borderSide: BorderSide(color: semantic.danger, width: 1.5),
+        ),
+        hintStyle: AmraustText.body(color: semantic.inkMuted),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 50),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.md),
-          ),
-          textStyle: const TextStyle(
-            fontFamily: 'Roboto',
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-          ),
+          backgroundColor: semantic.fill,
+          foregroundColor: semantic.onFill,
+          elevation: 0,
+          minimumSize: const Size(0, AmraustSizes.buttonHeight),
+          shape: const StadiumBorder(),
+          textStyle: AmraustText.button(),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 48),
-          side: BorderSide(color: semantic.cardBorder),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.md),
+          backgroundColor: semantic.tint,
+          foregroundColor: semantic.action,
+          elevation: 0,
+          side: BorderSide.none,
+          minimumSize: const Size(0, AmraustSizes.buttonHeight),
+          shape: const StadiumBorder(),
+          textStyle: AmraustText.button(),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: semantic.action,
+          minimumSize: const Size(
+            AmraustSizes.touchMin,
+            AmraustSizes.touchMin,
           ),
-          textStyle: const TextStyle(
-            fontFamily: 'Roboto',
-            fontSize: 14.5,
-            fontWeight: FontWeight.w600,
-          ),
+          textStyle: AmraustText.button(),
         ),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: semantic.subtleSurface,
-        selectedColor: colorScheme.primary.withValues(
-          alpha: isDark ? 0.25 : 0.14,
-        ),
-        side: BorderSide(color: semantic.cardBorder),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-        ),
-        labelStyle: textTheme.labelMedium,
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.xs,
-          vertical: AppSpacing.xxs,
-        ),
+        backgroundColor: semantic.tint,
+        selectedColor: semantic.fill,
+        side: BorderSide.none,
+        shape: const StadiumBorder(),
+        labelStyle: AmraustText.chip(color: ink),
+        secondaryLabelStyle: AmraustText.chip(color: semantic.onFill),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       ),
       dividerTheme: DividerThemeData(
-        color: semantic.cardBorder,
+        color: semantic.hairline,
         thickness: 1,
         space: 1,
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
           final disabled = states.contains(WidgetState.disabled);
           if (disabled) {
-            return isDark ? const Color(0xFF4B6358) : const Color(0xFF9FB0A7);
+            return semantic.inkMuted.withValues(alpha: 0.5);
           }
-          if (selected) {
-            return isDark ? AppPalette.onPrimaryDark : Colors.white;
-          }
-          return isDark ? const Color(0xFFA7BDB1) : const Color(0xFF5A7165);
+          return Colors.white;
         }),
         trackColor: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           final disabled = states.contains(WidgetState.disabled);
           if (disabled) {
-            return isDark ? const Color(0xFF172720) : const Color(0xFFE6EEE9);
+            return semantic.raisedTile.withValues(alpha: 0.5);
           }
           if (selected) {
-            return colorScheme.primary;
+            return semantic.fill;
           }
-          return isDark ? const Color(0xFF1A2D25) : const Color(0xFFE6EFEA);
+          return isDark ? AmraustPalette.progressTrackDark : semantic.lab;
         }),
-        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
-          final selected = states.contains(WidgetState.selected);
-          final disabled = states.contains(WidgetState.disabled);
-          if (disabled) {
-            return isDark ? const Color(0xFF283D33) : const Color(0xFFD0DDD6);
-          }
-          if (selected) {
-            return Colors.transparent;
-          }
-          return isDark ? const Color(0xFF4D685B) : const Color(0xFF9BB0A4);
-        }),
-        trackOutlineWidth: WidgetStateProperty.resolveWith((states) {
-          return states.contains(WidgetState.selected) ? 0.0 : 1.5;
-        }),
+        trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+        trackOutlineWidth: WidgetStateProperty.all(0),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: isDark ? semantic.raisedTile : semantic.ink,
+        contentTextStyle: AmraustText.body(
+          color: isDark ? semantic.ink : Colors.white,
+        ),
+        behavior: SnackBarBehavior.floating,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AmraustRadii.field),
+        ),
       ),
     );
   }
