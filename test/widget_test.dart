@@ -255,11 +255,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('3.74'), findsOneWidget);
 
-    // Switch to Routine tab -> deep editorial cards without Scheduled spam
+    // Switch to Routine tab -> Amraust Day/Week views without Scheduled spam
     await tester.tap(find.text('Routine').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Class Routine'), findsOneWidget);
+    expect(find.text('Day'), findsOneWidget);
+    expect(find.text('Week'), findsOneWidget);
     expect(find.text('Scheduled'), findsNothing);
 
     // Switch to More -> About App shows Developed by Aust CSE 55 & Feedback has no intro card
