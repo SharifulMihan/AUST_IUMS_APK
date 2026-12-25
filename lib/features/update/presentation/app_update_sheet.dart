@@ -348,29 +348,41 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
           ] else if (_phase == _UpdateSheetPhase.downloading) ...[
             const SizedBox(height: 18),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(
-                  percentText,
-                  style: AmraustText.style(
-                    size: 40,
-                    weight: FontWeight.w800,
-                    width: 84,
-                    height: 1.0,
-                    color: semantic.action,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      percentText,
+                      style: AmraustText.style(
+                        size: 40,
+                        weight: FontWeight.w800,
+                        width: 84,
+                        height: 1.0,
+                        color: semantic.action,
+                      ),
+                    ),
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  totalMb != null
-                      ? '$receivedMb of $totalMb MB'
-                      : '$receivedMb MB',
-                  style: AmraustText.style(
-                    size: 16,
-                    weight: FontWeight.w400,
-                    height: 1.3,
-                    color: semantic.inkMuted,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      totalMb != null
+                          ? '$receivedMb of $totalMb MB'
+                          : '$receivedMb MB',
+                      textAlign: TextAlign.end,
+                      maxLines: 2,
+                      style: AmraustText.style(
+                        size: 16,
+                        weight: FontWeight.w400,
+                        height: 1.3,
+                        color: semantic.inkMuted,
+                      ),
+                    ),
                   ),
                 ),
               ],

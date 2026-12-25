@@ -165,51 +165,6 @@ abstract final class AppPalette {
   static const Color outlineDark = AmraustPalette.hairlineDark;
   static const Color inkDark = AmraustPalette.inkDark;
   static const Color mutedInkDark = AmraustPalette.inkMutedDark;
-
-  // Legacy Home identity header constants (removed once Home migrates in Phase 2).
-  static const List<Color> headerGradientLight = <Color>[
-    Color(0xFF0F1E2E),
-    Color(0xFF10313A),
-    Color(0xFF0A4F3C),
-  ];
-
-  static const List<Color> headerGradientDark = <Color>[
-    Color(0xFF132436),
-    Color(0xFF143840),
-    Color(0xFF0E533F),
-  ];
-
-  static const Color headerAccentMint = Color(0xFFA7F3D0);
-  static const Color headerEmeraldGlow = Color(0xFF34D399);
-  static const Color headerSkyGlow = Color(0xFF38BDF8);
-  static const Color headerShadow = Color(0xFF0F1E2E);
-
-  // Six harmonious course accent colors for legacy Routine & Attendance cards.
-  static const List<Color> courseAccentsLight = <Color>[
-    Color(0xFF0A6836),
-    Color(0xFF0284C7),
-    Color(0xFF0D9488),
-    Color(0xFF7C3AED),
-    Color(0xFFD97706),
-    Color(0xFFBE185D),
-  ];
-
-  static const List<Color> courseAccentsDark = <Color>[
-    Color(0xFF6EE7A8),
-    Color(0xFF38BDF8),
-    Color(0xFF2DD4BF),
-    Color(0xFFA78BFA),
-    Color(0xFFFBBF24),
-    Color(0xFFF472B6),
-  ];
-
-  static Color courseAccent(int index, Brightness brightness) {
-    final list = brightness == Brightness.dark
-        ? courseAccentsDark
-        : courseAccentsLight;
-    final safeIndex = index.abs() % list.length;
-    return list[safeIndex];
-  }
 }
 
 /// 8-point spacing scale used by legacy screens and components.

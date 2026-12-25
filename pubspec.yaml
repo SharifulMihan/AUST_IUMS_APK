@@ -1,8 +1,8 @@
 name: aust_iums
-description: "Unofficial AUST IUMS student companion app built with Flutter."
+description: "Amraust — unofficial AUST student companion app built with Flutter."
 publish_to: 'none'
 
-version: 3.0.0+13
+version: 3.1.0+14
 
 environment:
   sdk: ^3.14.0
@@ -19,7 +19,6 @@ dependencies:
   flutter_secure_storage: ^9.2.2
   shared_preferences: ^2.3.3
   webview_flutter: ^4.10.0
-  fl_chart: ^0.70.1
   intl: ^0.20.2
   html: ^0.15.5
   flutter_local_notifications: ^18.0.1

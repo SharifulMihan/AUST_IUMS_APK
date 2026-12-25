@@ -728,11 +728,11 @@ class _RoutineWeekGrid extends StatelessWidget {
                                 onTap: () => onSelectDay(slot.dayIndex),
                                 borderRadius: BorderRadius.circular(12),
                                 child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
+                                  padding: EdgeInsets.fromLTRB(
                                     6,
-                                    6,
+                                    height < 48 ? 3 : 5,
                                     4,
-                                    5,
+                                    height < 48 ? 3 : 4,
                                   ),
                                   child: Column(
                                     crossAxisAlignment:
@@ -740,33 +740,37 @@ class _RoutineWeekGrid extends StatelessWidget {
                                     mainAxisAlignment:
                                         MainAxisAlignment.spaceBetween,
                                     children: [
-                                      FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          roomShort,
-                                          maxLines: 1,
-                                          style: AmraustText.style(
-                                            size: 17,
-                                            weight: FontWeight.w800,
-                                            width: 82,
-                                            height: 1.0,
-                                            color: fg,
+                                      Flexible(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            roomShort,
+                                            maxLines: 1,
+                                            style: AmraustText.style(
+                                              size: 17,
+                                              weight: FontWeight.w800,
+                                              width: 82,
+                                              height: 1.0,
+                                              color: fg,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                      FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          cleanCode,
-                                          maxLines: 1,
-                                          style: AmraustText.style(
-                                            size: 13,
-                                            weight: FontWeight.w500,
-                                            width: 75,
-                                            height: 1.1,
-                                            color: fg,
+                                      Flexible(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            cleanCode,
+                                            maxLines: 1,
+                                            style: AmraustText.style(
+                                              size: 13,
+                                              weight: FontWeight.w500,
+                                              width: 75,
+                                              height: 1.1,
+                                              color: fg,
+                                            ),
                                           ),
                                         ),
                                       ),

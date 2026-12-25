@@ -1,11 +1,10 @@
-import 'dart:ui' show Color;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
 import 'package:timezone/data/latest_10y.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../design/tokens/app_tokens.dart';
 import '../../features/exams/domain/exam_models.dart';
 import 'notification_channels.dart';
 
@@ -239,7 +238,7 @@ class ExamNotificationService {
             channelDescription: channel.description,
             importance: channel.importance,
             priority: priority,
-            color: const Color(0xFF047857),
+            color: AmraustPalette.fillLight,
             icon: smallIconName,
           );
           await _plugin.show(
@@ -361,7 +360,7 @@ class ExamNotificationService {
             channelDescription: NotificationChannels.exams.description,
             importance: Importance.high,
             priority: Priority.high,
-            color: const Color(0xFF047857),
+            color: AmraustPalette.fillLight,
             icon: smallIconName,
           );
           final details = NotificationDetails(android: androidDetails);
