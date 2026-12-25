@@ -279,21 +279,21 @@ void main() {
         )
         .first;
     await tester.scrollUntilVisible(
-      find.text('About App'),
+      find.text('About Amraust'),
       200,
       scrollable: moreScrollable,
     );
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Sign Out'), findsNothing);
 
-    await tester.tap(find.text('About App'));
+    await tester.tap(find.text('About Amraust'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('Developed by Aust CSE 55'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pump(const Duration(milliseconds: 300));
 
-    await tester.tap(find.text('Send Feedback'));
+    await tester.tap(find.text('Send feedback'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Share your thoughts'), findsNothing);
@@ -365,16 +365,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
 
-    // Clean More screen: no verbose subtitles, highlighted Upcoming Holidays present
-    expect(find.text('Upcoming Holidays'), findsOneWidget);
-    expect(find.text('All Department Routines'), findsOneWidget);
+    // Clean More screen: no verbose subtitles, Holidays row present
+    expect(find.text('Holidays'), findsOneWidget);
+    expect(find.text('All department routines'), findsOneWidget);
     expect(find.textContaining('Browse BBA'), findsNothing);
 
-    // Open Upcoming Holidays -> official 2027 holiday list renders cleanly on tablet
-    await tester.tap(find.text('Upcoming Holidays'));
+    // Open Holidays -> official 2027 holiday list renders cleanly on tablet
+    await tester.tap(find.text('Holidays'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 450));
-    expect(find.text('AUST Holidays 2027'), findsOneWidget);
+    expect(find.text('Holidays 2027'), findsOneWidget);
     expect(find.text('Shab-e-Meraj'), findsAtLeastNWidgets(1));
     expect(find.text('Eid-ul-Fitr'), findsOneWidget);
 
@@ -408,15 +408,15 @@ void main() {
     expect(find.byTooltip('Your profile'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Tapping Notices bell opens Notice Board
+    // Tapping Notices bell opens Notices
     await tester.tap(find.byTooltip('Notices'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Notice Board'), findsOneWidget);
+    expect(find.text('Notices'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Navigate back and tap profile avatar to open Student Profile
-    await tester.tap(find.byType(BackButton));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.byTooltip('Your profile'));
@@ -1053,7 +1053,7 @@ void main() {
         )
         .first;
     await tester.scrollUntilVisible(
-      find.text('Check for Updates'),
+      find.text('Check for updates'),
       200,
       scrollable: moreScrollable,
     );
@@ -1061,7 +1061,7 @@ void main() {
 
     // Up to date case: no red update dot on More tab
     expect(find.byKey(const Key('more_tab_update_dot')), findsNothing);
-    await tester.tap(find.text('Check for Updates'));
+    await tester.tap(find.text('Check for updates'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text("You're on the latest version (v1.0.0)."), findsOneWidget);
@@ -1072,7 +1072,7 @@ void main() {
       update: _sampleUpdateInfo(),
       currentVersion: const AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
     );
-    await tester.tap(find.text('Check for Updates'));
+    await tester.tap(find.text('Check for updates'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Update Available'), findsOneWidget);
@@ -1386,15 +1386,20 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    await tester.tap(find.text('Add Quiz'));
+    await tester.tap(find.text('Add a quiz'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
+    if (find.text('Other').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Other'));
+      await tester.pump();
+    }
     await tester.enterText(
-      find.byType(TextFormField).first,
+      find.byType(TextField).first,
       'CSE 2103 Quiz 1',
     );
-    await tester.tap(find.text('Save Private Quiz'));
+    await tester.ensureVisible(find.text('Save quiz'));
+    await tester.tap(find.text('Save quiz'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 

@@ -5,15 +5,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/update/app_update_models.dart';
-import '../../../design/components/app_card.dart';
-import '../../../design/components/section_header.dart';
+import '../../../design/components/amraust_components.dart';
 import '../../../design/components/student_avatar.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
+import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
+import '../../exams/domain/exam_models.dart';
 import '../../holidays/domain/holiday_models.dart';
 import '../../update/presentation/app_update_sheet.dart';
 
+/// Flat Amraust More screen matching `13-more` (omitting `Clubs` until
+/// Phase 9).
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
 
@@ -29,80 +32,102 @@ class MoreScreen extends ConsumerWidget {
         .trim();
   }
 
-  void _showAboutDialog(BuildContext context) {
-    final primary = context.colors.primary;
-    showDialog<void>(
+  void _showAboutSheet(BuildContext context) {
+    showAmraustSheetOrDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            Container(
-              width: 38,
-              height: 38,
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: primary.withValues(alpha: 0.2),
-                ),
-              ),
-              child: Image.asset(
-                'assets/app-icon/app-icon-1024.png',
-                fit: BoxFit.contain,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Amraust',
-                    style: context.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  Text(
-                    'Student companion for AUST',
-                    style: context.textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        content: Column(
+      builder: (ctx) {
+        final semantic = ctx.semantic;
+        return Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Row(
+              children: [
+                const AmraustAppIcon(size: 52, borderRadius: 14),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Amraust',
+                        style: AmraustText.sheetTitle(color: semantic.ink),
+                      ),
+                      Text(
+                        'Student companion for AUST',
+                        style: AmraustText.rowSubtitle(
+                          color: semantic.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
             Text(
               'Connects directly to iums.aust.edu & aust.edu over HTTPS.',
-              style: context.textTheme.bodyMedium,
+              style: AmraustText.body(color: semantic.ink),
             ),
-            const SizedBox(height: AppSpacing.xs),
+            const SizedBox(height: 8),
             Text(
               'Personal data stays encrypted on your device.',
-              style: context.textTheme.bodyMedium,
+              style: AmraustText.body(color: semantic.ink),
             ),
-            const SizedBox(height: AppSpacing.md),
-            const Divider(),
-            const SizedBox(height: AppSpacing.sm),
+            const SizedBox(height: 14),
             Text(
               'Developed by Aust CSE 55',
-              style: context.textTheme.bodySmall,
+              style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+            ),
+            const SizedBox(height: 20),
+            AmraustButton(
+              label: 'OK',
+              onPressed: () => Navigator.of(ctx).pop(),
             ),
           ],
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
+        );
+      },
     );
+  }
+
+  String _nextExamSubtitle(
+    List<ScheduledQuiz> quizzes,
+    AcademicCalendar calendar,
+    DateTime now,
+  ) {
+    final upcomingQuizzes = quizzes
+        .where((q) => q.isUpcomingAt(now))
+        .toList(growable: false)
+      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    if (upcomingQuizzes.isNotEmpty) {
+      final rem = upcomingQuizzes.first.remainingAt(now);
+      if (rem.inDays >= 1) {
+        return 'Next quiz in ${rem.inDays} ${rem.inDays == 1 ? "day" : "days"}';
+      }
+      if (rem.inHours >= 1) {
+        return 'Next quiz in ${rem.inHours} ${rem.inHours == 1 ? "hr" : "hrs"}';
+      }
+      return 'Next quiz soon';
+    }
+    final nextMajor = calendar.nextMajorExam(now);
+    if (nextMajor != null) {
+      if (nextMajor.statusAt(now) == ExamStatus.ongoing) {
+        return '${nextMajor.shortTitle} going on';
+      }
+      final days = nextMajor.remainingBeforeStart(now).inDays;
+      return '${nextMajor.shortTitle} in $days ${days == 1 ? "day" : "days"}';
+    }
+    return 'Exam dates and quizzes';
+  }
+
+  String _holidaySubtitle(AustHoliday? next, DateTime now) {
+    if (next == null) return 'Academic holidays';
+    if (next.isOngoingOn(now) || next.daysUntil(now) == 0) {
+      return '${next.name} today';
+    }
+    final days = next.daysUntil(now);
+    if (days == 1) return '${next.name} tomorrow';
+    return '${next.name} in $days days';
   }
 
   @override
@@ -113,6 +138,12 @@ class MoreScreen extends ConsumerWidget {
     final unreadNotices = ref.watch(unreadNoticeCountProvider);
     final payments = ref.watch(paymentsProvider).valueOrNull;
     final visitedSections = ref.watch(visitedMoreSectionsProvider);
+    final quizzes = ref.watch(homeQuizzesProvider);
+    final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
+        AustAcademicCalendar.defaultCalendar;
+    final holidayCalendar = ref.watch(holidaysProvider).valueOrNull ??
+        AustHolidayCalendar.defaultCalendar;
+    final catalog = ref.watch(routineCatalogProvider).valueOrNull;
 
     bool isUnvisited(String sectionId) => !visitedSections.contains(sectionId);
     void markVisited(String sectionId) {
@@ -120,423 +151,342 @@ class MoreScreen extends ConsumerWidget {
     }
 
     final now = DateTime.now();
-    final holidayCalendar = ref.watch(holidaysProvider).valueOrNull ??
-        AustHolidayCalendar.defaultCalendar;
     final nextHoliday = holidayCalendar.nextHoliday(now);
     final currencyFmt = NumberFormat('#,##0', 'en_US');
     final semantic = context.semantic;
-    final primary = context.colors.primary;
+    final isDark = context.isDarkMode;
+    final isLargeTablet = context.isLargeTablet;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('More & Services'),
-      ),
-      body: AdaptiveContent(
-        maxWidth: 780,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            AppSpacing.xs,
-            AppSpacing.md,
-            AppSpacing.xxl,
+    final profileCard = AmraustCard(
+      color: isDark ? semantic.card : semantic.tint,
+      radius: AmraustRadii.hero,
+      margin: const EdgeInsets.symmetric(horizontal: AmraustSpacing.pageSide),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      onTap: () {
+        markVisited(MoreExplorationSections.profile);
+        context.push('/profile');
+      },
+      child: Row(
+        children: [
+          StudentAvatar(
+            initials: profile?.initials ?? 'ST',
+            seed: profile?.id ?? session.studentId,
+            photoBytes: photoBytes,
+            radius: 28,
+            borderColor: Colors.transparent,
           ),
-          children: [
-            // Student identity header
-            AppCard(
-              onTap: () {
-                markVisited(MoreExplorationSections.profile);
-                context.push('/profile');
-              },
-              child: Row(
-                children: [
-                  StudentAvatar(
-                    initials: profile?.initials ?? 'ST',
-                    seed: profile?.id ?? session.studentId,
-                    photoBytes: photoBytes,
-                    radius: 26,
-                    borderColor: primary.withValues(alpha: 0.25),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  profile?.name ?? 'AUST Student',
+                  style: AmraustText.style(
+                    size: 20,
+                    weight: FontWeight.w700,
+                    height: 1.2,
+                    color: semantic.ink,
                   ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          profile?.name ?? 'AUST Student',
-                          style: context.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'ID: ${profile?.id ?? session.studentId ?? 'Portal'}',
-                          style: context.textTheme.bodySmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          formatCompactYearSemester(profile?.yearSemester),
-                          style: context.textTheme.bodySmall,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (isUnvisited(MoreExplorationSections.profile)) ...[
-                    const _ExplorationRedDot(
-                      sectionId: MoreExplorationSections.profile,
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  const Icon(Icons.chevron_right_rounded),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-
-            // Slightly highlighted Upcoming Holidays section
-            Container(
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: <Color>[
-                    Color(0xFFECFDF5),
-                    Color(0xFFD1FAE5),
-                  ],
                 ),
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-                border: Border.all(
-                  color: primary.withValues(alpha: 0.32),
-                  width: 1.2,
+                const SizedBox(height: 1),
+                Text(
+                  'ID: ${profile?.id ?? session.studentId ?? 'Portal'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AmraustText.style(
+                    size: 14.5,
+                    weight: FontWeight.w400,
+                    height: 1.3,
+                    color: semantic.inkMuted,
+                  ),
                 ),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: primary.withValues(alpha: 0.08),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
+                Text(
+                  formatCompactYearSemester(profile?.yearSemester),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AmraustText.style(
+                    size: 14.5,
+                    weight: FontWeight.w400,
+                    height: 1.3,
+                    color: semantic.inkMuted,
                   ),
-                ],
-              ),
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-                clipBehavior: Clip.antiAlias,
-                child: ListTile(
-                  leading: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: primary,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.celebration_outlined,
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                  ),
-                  title: Text(
-                    'Upcoming Holidays',
-                    style: context.textTheme.titleSmall?.copyWith(
-                      color: const Color(0xFF064E3B),
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (nextHoliday != null)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.90),
-                            borderRadius: BorderRadius.circular(AppRadius.pill),
-                            border: Border.all(
-                              color: primary.withValues(alpha: 0.25),
-                            ),
-                          ),
-                          child: Text(
-                            '${nextHoliday.dayBadge} ${nextHoliday.monthShort}',
-                            style: context.textTheme.labelSmall?.copyWith(
-                              color: primary,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      if (isUnvisited(MoreExplorationSections.holidays)) ...[
-                        const SizedBox(width: 6),
-                        const _ExplorationRedDot(
-                          sectionId: MoreExplorationSections.holidays,
-                        ),
-                      ],
-                      const SizedBox(width: 4),
-                      Icon(Icons.chevron_right_rounded, color: primary),
-                    ],
-                  ),
-                  onTap: () {
-                    markVisited(MoreExplorationSections.holidays);
-                    context.push('/holidays');
-                  },
                 ),
-              ),
+              ],
             ),
-            const SizedBox(height: AppSpacing.lg),
-
-            const SectionHeader(title: 'Academics & Finance'),
-            const SizedBox(height: AppSpacing.xs),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: Icon(
-                      Icons.calendar_view_week_outlined,
-                      color: primary,
-                    ),
-                    title: const Text('All Department Routines'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isUnvisited(MoreExplorationSections.allRoutines)) ...[
-                          const _ExplorationRedDot(
-                            sectionId: MoreExplorationSections.allRoutines,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        const Icon(Icons.chevron_right_rounded),
-                      ],
-                    ),
-                    onTap: () {
-                      markVisited(MoreExplorationSections.allRoutines);
-                      context.push('/all-routines');
-                    },
-                  ),
-                  const Divider(),
-                  ListTile(
-                    leading: Icon(
-                      Icons.timer_outlined,
-                      color: primary,
-                    ),
-                    title: const Text('Exam & Quiz Countdown'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isUnvisited(MoreExplorationSections.exams)) ...[
-                          const _ExplorationRedDot(
-                            sectionId: MoreExplorationSections.exams,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        const Icon(Icons.chevron_right_rounded),
-                      ],
-                    ),
-                    onTap: () {
-                      markVisited(MoreExplorationSections.exams);
-                      context.push('/exams');
-                    },
-                  ),
-                  const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.account_balance_wallet_outlined),
-                    title: const Text('Tuition & Payments'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (payments != null && payments.hasDues)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: semantic.dangerContainer,
-                              borderRadius:
-                                  BorderRadius.circular(AppRadius.pill),
-                            ),
-                            child: Text(
-                              '৳${currencyFmt.format(payments.totalDueBdt)}',
-                              style: context.textTheme.labelSmall?.copyWith(
-                                color: semantic.danger,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        if (isUnvisited(MoreExplorationSections.payments)) ...[
-                          const SizedBox(width: 6),
-                          const _ExplorationRedDot(
-                            sectionId: MoreExplorationSections.payments,
-                          ),
-                        ],
-                        const SizedBox(width: 4),
-                        const Icon(Icons.chevron_right_rounded),
-                      ],
-                    ),
-                    onTap: () {
-                      markVisited(MoreExplorationSections.payments);
-                      context.push('/payments');
-                    },
-                  ),
-                  const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.campaign_outlined),
-                    title: const Text('Notice Board'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (unreadNotices > 0)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: semantic.infoContainer,
-                              borderRadius:
-                                  BorderRadius.circular(AppRadius.pill),
-                            ),
-                            child: Text(
-                              '$unreadNotices new',
-                              style: context.textTheme.labelSmall?.copyWith(
-                                color: semantic.info,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        if (isUnvisited(MoreExplorationSections.notices)) ...[
-                          const SizedBox(width: 6),
-                          const _ExplorationRedDot(
-                            sectionId: MoreExplorationSections.notices,
-                          ),
-                        ],
-                        const SizedBox(width: 4),
-                        const Icon(Icons.chevron_right_rounded),
-                      ],
-                    ),
-                    onTap: () {
-                      markVisited(MoreExplorationSections.notices);
-                      context.push('/notices');
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-
-            const SectionHeader(title: 'Official IUMS Portal'),
-            const SizedBox(height: AppSpacing.xs),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: ListTile(
-                leading: Icon(Icons.public_rounded, color: primary),
-                title: const Text('Open Live IUMS Website'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isUnvisited(MoreExplorationSections.portal)) ...[
-                      const _ExplorationRedDot(
-                        sectionId: MoreExplorationSections.portal,
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    const Icon(Icons.open_in_new_rounded, size: 20),
-                  ],
-                ),
-                onTap: () {
-                  markVisited(MoreExplorationSections.portal);
-                  context.push('/portal');
-                },
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-
-            const SectionHeader(title: 'App & Support'),
-            const SizedBox(height: AppSpacing.xs),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: Icon(
-                      Icons.settings_outlined,
-                      color: primary,
-                    ),
-                    title: const Text('Settings'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isUnvisited(MoreExplorationSections.settings)) ...[
-                          const _ExplorationRedDot(
-                            sectionId: MoreExplorationSections.settings,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        const Icon(Icons.chevron_right_rounded),
-                      ],
-                    ),
-                    onTap: () {
-                      markVisited(MoreExplorationSections.settings);
-                      context.push('/settings');
-                    },
-                  ),
-                  const Divider(),
-                  ListTile(
-                    leading: Icon(
-                      Icons.feedback_outlined,
-                      color: primary,
-                    ),
-                    title: const Text('Send Feedback'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isUnvisited(MoreExplorationSections.feedback)) ...[
-                          const _ExplorationRedDot(
-                            sectionId: MoreExplorationSections.feedback,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        const Icon(Icons.chevron_right_rounded),
-                      ],
-                    ),
-                    onTap: () {
-                      markVisited(MoreExplorationSections.feedback);
-                      context.push('/feedback');
-                    },
-                  ),
-                  const Divider(),
-                  const _CheckForUpdatesTile(),
-                  const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.info_outline_rounded),
-                    title: const Text('About App'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isUnvisited(MoreExplorationSections.about)) ...[
-                          const _ExplorationRedDot(
-                            sectionId: MoreExplorationSections.about,
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        const Icon(Icons.chevron_right_rounded),
-                      ],
-                    ),
-                    onTap: () {
-                      markVisited(MoreExplorationSections.about);
-                      _showAboutDialog(context);
-                    },
-                  ),
-                ],
-              ),
-            ),
+          ),
+          if (isUnvisited(MoreExplorationSections.profile)) ...[
+            const _ExplorationDot(sectionId: MoreExplorationSections.profile),
+            const SizedBox(width: 8),
           ],
+          AmraustIcon('chevron-right', size: 18, color: semantic.inkMuted),
+        ],
+      ),
+    );
+
+    final onCampusSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const AmraustSectionTitle(title: 'On campus'),
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'timer'),
+          title: 'Exams and quizzes',
+          subtitle: _nextExamSubtitle(quizzes, calendar, now),
+          trailing: _RowTrailing(
+            showDot: isUnvisited(MoreExplorationSections.exams),
+            dotSectionId: MoreExplorationSections.exams,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.exams);
+            context.push('/exams');
+          },
+        ),
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'announcement'),
+          title: 'Notices',
+          subtitle: 'From aust.edu',
+          trailing: _RowTrailing(
+            badge: unreadNotices > 0
+                ? AmraustHighlighterLabel(
+                    label: '$unreadNotices new',
+                    style: AmraustText.style(
+                      size: 14.5,
+                      weight: FontWeight.w700,
+                      height: 1.2,
+                      color: semantic.onHighlight,
+                    ),
+                  )
+                : null,
+            showDot: isUnvisited(MoreExplorationSections.notices),
+            dotSectionId: MoreExplorationSections.notices,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.notices);
+            context.push('/notices');
+          },
+        ),
+        // Clubs row intentionally omitted until Phase 9.
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'sun'),
+          title: 'Holidays',
+          subtitle: _holidaySubtitle(nextHoliday, now),
+          trailing: _RowTrailing(
+            showDot: isUnvisited(MoreExplorationSections.holidays),
+            dotSectionId: MoreExplorationSections.holidays,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.holidays);
+            context.push('/holidays');
+          },
+        ),
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'all-routines'),
+          title: 'All department routines',
+          subtitle: catalog != null && catalog.departments.isNotEmpty
+              ? '${catalog.departments.length} departments'
+              : 'Browse timetables',
+          trailing: _RowTrailing(
+            showDot: isUnvisited(MoreExplorationSections.allRoutines),
+            dotSectionId: MoreExplorationSections.allRoutines,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.allRoutines);
+            context.push('/all-routines');
+          },
+        ),
+      ],
+    );
+
+    final accountSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AmraustSectionTitle(
+          title: 'Your account',
+          topPadding: isLargeTablet ? 0 : AmraustSpacing.sectionTop,
+        ),
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'wallet'),
+          title: 'Tuition and payments',
+          subtitle: payments == null
+              ? 'View dues and payment history'
+              : (payments.hasDues
+                  ? '৳${currencyFmt.format(payments.totalDueBdt)} due'
+                  : 'Nothing due'),
+          trailing: _RowTrailing(
+            badge: payments != null && payments.hasDues
+                ? AmraustHighlighterLabel(
+                    label: 'Due',
+                    style: AmraustText.style(
+                      size: 14,
+                      weight: FontWeight.w700,
+                      height: 1.2,
+                      color: semantic.onHighlight,
+                    ),
+                  )
+                : null,
+            showDot: isUnvisited(MoreExplorationSections.payments),
+            dotSectionId: MoreExplorationSections.payments,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.payments);
+            context.push('/payments');
+          },
+        ),
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'globe'),
+          title: 'IUMS website',
+          subtitle: 'iums.aust.edu',
+          trailing: _RowTrailing(
+            showDot: isUnvisited(MoreExplorationSections.portal),
+            dotSectionId: MoreExplorationSections.portal,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.portal);
+            context.push('/portal');
+          },
+        ),
+      ],
+    );
+
+    final appSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const AmraustSectionTitle(title: 'App'),
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'settings'),
+          title: 'Settings',
+          trailing: _RowTrailing(
+            showDot: isUnvisited(MoreExplorationSections.settings),
+            dotSectionId: MoreExplorationSections.settings,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.settings);
+            context.push('/settings');
+          },
+        ),
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'feedback'),
+          title: 'Send feedback',
+          trailing: _RowTrailing(
+            showDot: isUnvisited(MoreExplorationSections.feedback),
+            dotSectionId: MoreExplorationSections.feedback,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.feedback);
+            context.push('/feedback');
+          },
+        ),
+        const _CheckForUpdatesTile(),
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'info'),
+          title: 'About Amraust',
+          trailing: _RowTrailing(
+            showDot: isUnvisited(MoreExplorationSections.about),
+            dotSectionId: MoreExplorationSections.about,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.about);
+            _showAboutSheet(context);
+          },
+        ),
+      ],
+    );
+
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(
+        AmraustSpacing.pageSide,
+        isLargeTablet ? 20 : 14,
+        AmraustSpacing.pageSide,
+        14,
+      ),
+      child: Text(
+        'More',
+        style: AmraustText.tabTitle(
+          isTablet: isLargeTablet,
+          color: semantic.ink,
         ),
       ),
+    );
+
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: isLargeTablet
+            ? ListView(
+                padding: const EdgeInsets.only(bottom: 32),
+                children: [
+                  header,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            profileCard,
+                            onCampusSection,
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            accountSection,
+                            appSection,
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              )
+            : AdaptiveContent(
+                maxWidth: 640,
+                child: ListView(
+                  padding: const EdgeInsets.only(bottom: 32),
+                  children: [
+                    header,
+                    profileCard,
+                    onCampusSection,
+                    accountSection,
+                    appSection,
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _RowTrailing extends StatelessWidget {
+  const _RowTrailing({
+    required this.showDot,
+    required this.dotSectionId,
+    this.badge,
+  });
+
+  final bool showDot;
+  final String dotSectionId;
+  final Widget? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (badge != null) ...[
+          badge!,
+          const SizedBox(width: 8),
+        ],
+        if (showDot) ...[
+          _ExplorationDot(sectionId: dotSectionId),
+          const SizedBox(width: 8),
+        ],
+        AmraustIcon('chevron-right', size: 18, color: semantic.inkMuted),
+      ],
     );
   }
 }
@@ -608,58 +558,44 @@ class _CheckForUpdatesTileState extends ConsumerState<_CheckForUpdatesTile> {
     final visited = ref.watch(visitedMoreSectionsProvider);
     final showExploreDot = !visited.contains(MoreExplorationSections.updates);
     final semantic = context.semantic;
-    final primary = context.colors.primary;
 
-    return ListTile(
-      leading: Icon(
-        Icons.system_update_outlined,
-        color: primary,
-      ),
-      title: const Text('Check for Updates'),
+    return AmraustRow(
+      leading: const AmraustIconTile(iconName: 'download'),
+      title: 'Check for updates',
+      subtitle: availableUpdate != null
+          ? 'Version ${availableUpdate.version.displayLabel} available'
+          : null,
       trailing: _checking
-          ? const SizedBox(
+          ? SizedBox(
               width: 18,
               height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: semantic.action,
+              ),
             )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (availableUpdate != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: semantic.successContainer,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                    ),
-                    child: Text(
-                      'Update',
-                      style: context.textTheme.labelSmall?.copyWith(
-                        color: primary,
-                        fontWeight: FontWeight.w700,
+          : _RowTrailing(
+              badge: availableUpdate != null
+                  ? AmraustHighlighterLabel(
+                      label: 'Update',
+                      style: AmraustText.style(
+                        size: 14,
+                        weight: FontWeight.w700,
+                        height: 1.2,
+                        color: semantic.onHighlight,
                       ),
-                    ),
-                  ),
-                if (showExploreDot) ...[
-                  const SizedBox(width: 6),
-                  const _ExplorationRedDot(
-                    sectionId: MoreExplorationSections.updates,
-                  ),
-                ],
-                const SizedBox(width: 4),
-                const Icon(Icons.chevron_right_rounded),
-              ],
+                    )
+                  : null,
+              showDot: showExploreDot,
+              dotSectionId: MoreExplorationSections.updates,
             ),
       onTap: _checking ? null : _checkNow,
     );
   }
 }
 
-class _ExplorationRedDot extends StatelessWidget {
-  const _ExplorationRedDot({required this.sectionId});
+class _ExplorationDot extends StatelessWidget {
+  const _ExplorationDot({required this.sectionId});
 
   final String sectionId;
 
@@ -669,8 +605,8 @@ class _ExplorationRedDot extends StatelessWidget {
       key: Key('more_explore_dot_$sectionId'),
       width: 8,
       height: 8,
-      decoration: const BoxDecoration(
-        color: Color(0xFFEF4444),
+      decoration: BoxDecoration(
+        color: context.semantic.danger,
         shape: BoxShape.circle,
       ),
     );

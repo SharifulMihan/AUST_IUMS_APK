@@ -1,14 +1,268 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../design/components/amraust_components.dart';
 import '../../../design/theme/app_semantic_colors.dart';
+import '../../../design/theme/app_typography.dart';
+import '../../../design/tokens/app_tokens.dart';
 import '../../exams/domain/exam_models.dart';
 import '../domain/shared_quiz.dart';
 
-/// Shared UI actions for pinning, hiding (with Undo), reporting, and
-/// withdrawing shared section quizzes from Home or Exams screens.
+/// Shared UI actions and Amraust sheets/dialogs for managing private and
+/// section-shared quizzes from Home or Exams screens.
 abstract final class SharedQuizActions {
+  /// Formats the headline countdown number + unit for a quiz preview card.
+  static (String value, String unit) countdownParts(
+    ScheduledQuiz quiz,
+    DateTime now,
+  ) {
+    final rem = quiz.remainingAt(now);
+    if (rem.inDays >= 1) {
+      final d = rem.inDays;
+      return ('$d', d == 1 ? 'day' : 'days');
+    }
+    if (rem.inHours >= 1) {
+      final h = rem.inHours;
+      return ('$h', h == 1 ? 'hr' : 'hrs');
+    }
+    final m = rem.inMinutes.clamp(0, 59);
+    return ('$m', 'min');
+  }
+
+  /// Concise source metadata string for cards and the options sheet.
+  static String sourceSummary(ScheduledQuiz quiz) {
+    if (!quiz.isShared) {
+      return 'Private quiz · Only you see this';
+    }
+    final parts = <String>[
+      if (quiz.wasRemovedByPoster)
+        'Removed by the original poster · kept because you pinned it'
+      else if (quiz.isMine)
+        'Added by you'
+      else
+        'Added by a classmate',
+      if (quiz.isPinned && !quiz.wasRemovedByPoster) 'Pinned',
+      if (quiz.isPendingUpload) 'Pending upload',
+      if (quiz.isMine && quiz.reportCount >= QuizListMerger.reportAutoHideThreshold)
+        'Reported by classmates, please verify',
+    ];
+    return parts.join(' · ');
+  }
+
+  /// Opens the Amraust Quiz Options bottom sheet (phone) or centered dialog
+  /// (tablet) using direct callbacks. Reusable by standalone `QuizCountdownCard`.
+  static Future<void> showQuizOptionsDialog({
+    required BuildContext context,
+    required ScheduledQuiz quiz,
+    VoidCallback? onTogglePin,
+    VoidCallback? onHide,
+    VoidCallback? onReport,
+    VoidCallback? onWithdraw,
+    VoidCallback? onDelete,
+  }) {
+    final now = DateTime.now();
+    final (value, unit) = countdownParts(quiz, now);
+    final dateFmt = DateFormat('EEE d MMMM, h:mm a');
+
+    return showAmraustSheetOrDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final semantic = ctx.semantic;
+        final isDark = ctx.isDarkMode;
+        final showPin = quiz.isShared && onTogglePin != null;
+        final showHide = quiz.isShared && onHide != null;
+        final showReport = quiz.isShared &&
+            !quiz.isMine &&
+            !quiz.wasRemovedByPoster &&
+            onReport != null;
+        final showWithdraw = quiz.isShared &&
+            quiz.isMine &&
+            !quiz.wasRemovedByPoster &&
+            onWithdraw != null;
+        final showDelete = !quiz.isShared && onDelete != null;
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Yellow countdown preview card
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              decoration: BoxDecoration(
+                color: semantic.highlight,
+                borderRadius: BorderRadius.circular(AmraustRadii.hero),
+              ),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 68,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            value,
+                            style: AmraustText.style(
+                              size: 52,
+                              weight: FontWeight.w800,
+                              width: 86,
+                              height: 0.9,
+                              color: semantic.onHighlight,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          unit,
+                          style: AmraustText.style(
+                            size: 15.5,
+                            weight: FontWeight.w700,
+                            height: 1.15,
+                            color: semantic.onHighlight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          quiz.subjectName,
+                          style: AmraustText.style(
+                            size: 22,
+                            weight: FontWeight.w700,
+                            height: 1.12,
+                            color: semantic.onHighlight,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          dateFmt.format(quiz.dateTime),
+                          style: AmraustText.style(
+                            size: 15,
+                            weight: FontWeight.w500,
+                            height: 1.35,
+                            color: semantic.onHighlight,
+                          ),
+                        ),
+                        if (quiz.topic.trim().isNotEmpty)
+                          Text(
+                            quiz.topic.trim(),
+                            style: AmraustText.style(
+                              size: 14.5,
+                              weight: FontWeight.w500,
+                              height: 1.35,
+                              color: semantic.onHighlight,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              sourceSummary(quiz),
+              style: AmraustText.style(
+                size: 14.5,
+                weight: FontWeight.w400,
+                height: 1.35,
+                color: semantic.inkMuted,
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (showPin)
+              AmraustRow(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                borderRadius: BorderRadius.circular(AmraustRadii.tile),
+                leading: AmraustIconTile(
+                  iconName: 'pin',
+                  onDarkCard: isDark,
+                ),
+                title: quiz.isPinned ? 'Unpin' : 'Pin',
+                subtitle: quiz.isPinned
+                    ? 'Remove pinned copy from your phone'
+                    : 'Keep it on your phone even if the poster removes it',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onTogglePin();
+                },
+              ),
+            if (showHide)
+              AmraustRow(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                borderRadius: BorderRadius.circular(AmraustRadii.tile),
+                leading: AmraustIconTile(
+                  iconName: 'eye-off',
+                  onDarkCard: isDark,
+                ),
+                title: 'Hide from my Home',
+                subtitle: 'Only you stop seeing it',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onHide();
+                },
+              ),
+            if (showReport)
+              AmraustRow(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                borderRadius: BorderRadius.circular(AmraustRadii.tile),
+                leading: AmraustIconTile(
+                  iconName: 'flag',
+                  onDarkCard: isDark,
+                ),
+                title: 'Report as wrong',
+                subtitle: 'Three reports hide it for the whole section',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onReport();
+                },
+              ),
+            if (showWithdraw)
+              AmraustRow(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                borderRadius: BorderRadius.circular(AmraustRadii.tile),
+                leading: const AmraustIconTile(
+                  iconName: 'trash',
+                  danger: true,
+                ),
+                title: 'Remove for everyone',
+                titleColor: semantic.danger,
+                subtitle: 'Classmates who pinned it keep their copy',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onWithdraw();
+                },
+              ),
+            if (showDelete)
+              AmraustRow(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                borderRadius: BorderRadius.circular(AmraustRadii.tile),
+                leading: const AmraustIconTile(
+                  iconName: 'trash',
+                  danger: true,
+                ),
+                title: 'Remove quiz',
+                titleColor: semantic.danger,
+                subtitle: 'Delete this private countdown from your phone',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onDelete();
+                },
+              ),
+          ],
+        );
+      },
+    );
+  }
+
   static Future<void> togglePin(
     BuildContext context,
     WidgetRef ref,
@@ -61,6 +315,11 @@ abstract final class SharedQuizActions {
       );
   }
 
+  static String _reportReasonDisplay(QuizReportReason reason) => switch (reason) {
+        QuizReportReason.other => 'Something else',
+        _ => reason.label,
+      };
+
   static Future<void> reportQuiz(
     BuildContext context,
     WidgetRef ref,
@@ -71,47 +330,64 @@ abstract final class SharedQuizActions {
     if (remoteId.isEmpty || sectionKey.isEmpty) return;
 
     var selected = QuizReportReason.wrongDate;
-    final confirmed = await showDialog<QuizReportReason>(
+    final dateLabel = DateFormat('EEE d MMMM').format(quiz.dateTime);
+    final confirmed = await showAmraustSheetOrDialog<QuizReportReason>(
       context: context,
+      title: 'What is wrong with this quiz?',
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Report Shared Quiz'),
-          content: Column(
+        builder: (ctx, setState) {
+          final semantic = ctx.semantic;
+          final isDark = ctx.isDarkMode;
+          final rowBg = isDark ? semantic.raisedTile : semantic.tint;
+          return Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Why are you reporting "${quiz.subjectName}"? '
-                'Quizzes reported by 3 classmates are automatically hidden.',
-                style: ctx.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 8),
-              for (final reason in QuizReportReason.values)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    selected == reason
-                        ? Icons.radio_button_checked_rounded
-                        : Icons.radio_button_off_rounded,
-                    color: selected == reason ? ctx.colors.primary : null,
-                  ),
-                  title: Text(reason.label),
-                  onTap: () => setState(() => selected = reason),
+                '${quiz.subjectName}, $dateLabel',
+                style: AmraustText.style(
+                  size: 16,
+                  weight: FontWeight.w400,
+                  height: 1.4,
+                  color: semantic.inkMuted,
                 ),
+              ),
+              const SizedBox(height: 16),
+              for (var i = 0; i < QuizReportReason.values.length; i++) ...[
+                _ReportRadioRow(
+                  label: _reportReasonDisplay(QuizReportReason.values[i]),
+                  selected: selected == QuizReportReason.values[i],
+                  backgroundColor: rowBg,
+                  onTap: () =>
+                      setState(() => selected = QuizReportReason.values[i]),
+                ),
+                if (i < QuizReportReason.values.length - 1)
+                  const SizedBox(height: 8),
+              ],
+              const SizedBox(height: 14),
+              Text(
+                'After three reports it is hidden for the whole section.',
+                style: AmraustText.style(
+                  size: 15,
+                  weight: FontWeight.w400,
+                  height: 1.4,
+                  color: semantic.inkMuted,
+                ),
+              ),
+              const SizedBox(height: 18),
+              AmraustButton(
+                label: 'Send report',
+                onPressed: () => Navigator.of(ctx).pop(selected),
+              ),
+              const SizedBox(height: 6),
+              AmraustButton(
+                label: 'Cancel',
+                variant: AmraustButtonVariant.text,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(selected),
-              child: const Text('Submit Report'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
 
@@ -134,7 +410,9 @@ abstract final class SharedQuizActions {
       if (context.mounted) {
         messenger.showSnackBar(
           const SnackBar(
-            content: Text('Report submitted. Thank you for helping keep your section accurate.'),
+            content: Text(
+              'Report submitted. Thank you for helping keep your section accurate.',
+            ),
           ),
         );
       }
@@ -142,7 +420,9 @@ abstract final class SharedQuizActions {
       if (context.mounted) {
         messenger.showSnackBar(
           const SnackBar(
-            content: Text('Could not submit report (you may have already reported this quiz).'),
+            content: Text(
+              'Could not submit report (you may have already reported this quiz).',
+            ),
           ),
         );
       }
@@ -158,22 +438,29 @@ abstract final class SharedQuizActions {
     final sectionKey = quiz.sectionKey ?? ref.read(sectionKeyProvider) ?? '';
     if (remoteId.isEmpty || sectionKey.isEmpty) return;
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAmraustSheetOrDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Remove for Everyone?'),
-        content: Text(
-          'This will remove "${quiz.subjectName}" from your section\'s shared quiz list.\n\n'
-          'Classmates who pinned this quiz will keep their saved local copy.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+      title: 'Remove for everyone?',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'This removes "${quiz.subjectName}" from your section\'s shared quiz list.\n\n'
+            'Classmates who pinned this quiz will keep their saved local copy.',
+            style: AmraustText.body(color: ctx.semantic.inkMuted),
           ),
-          FilledButton(
+          const SizedBox(height: 22),
+          AmraustButton(
+            label: 'Remove for everyone',
+            variant: AmraustButtonVariant.danger,
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Remove'),
+          ),
+          const SizedBox(height: 6),
+          AmraustButton(
+            label: 'Cancel',
+            variant: AmraustButtonVariant.text,
+            onPressed: () => Navigator.of(ctx).pop(false),
           ),
         ],
       ),
@@ -194,9 +481,91 @@ abstract final class SharedQuizActions {
     } catch (_) {
       if (context.mounted) {
         messenger.showSnackBar(
-          const SnackBar(content: Text('Could not remove quiz. Please try again.')),
+          const SnackBar(
+            content: Text('Could not remove quiz. Please try again.'),
+          ),
         );
       }
     }
+  }
+}
+
+class _ReportRadioRow extends StatelessWidget {
+  const _ReportRadioRow({
+    required this.label,
+    required this.selected,
+    required this.backgroundColor,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final Color backgroundColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final radius = BorderRadius.circular(18);
+
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      selected: selected,
+      button: true,
+      child: Material(
+        color: backgroundColor,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: radius,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 54),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: selected ? semantic.surface : Colors.transparent,
+                      border: Border.all(
+                        color: selected ? semantic.action : semantic.inkMuted,
+                        width: 2,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: selected
+                        ? Container(
+                            width: 11,
+                            height: 11,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: semantic.action,
+                            ),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: AmraustText.style(
+                        size: 17,
+                        weight: FontWeight.w600,
+                        height: 1.3,
+                        color: semantic.ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
