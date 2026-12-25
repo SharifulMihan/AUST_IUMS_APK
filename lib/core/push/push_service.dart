@@ -109,6 +109,7 @@ class PushService {
   StreamSubscription<RemoteMessage>? _onOpenedAppSub;
   StreamSubscription<String>? _onTokenRefreshSub;
   String? _lastSectionKey;
+  Set<String>? _lastFollowedClubIds;
   NotificationPreferences? _lastPrefs;
   bool _initialized = false;
   bool _fcmAvailable = true;
@@ -214,6 +215,20 @@ class PushService {
         channelId: channelId,
         deepLinkRoute: route,
       );
+    } else if (type == PushMessageTypes.clubPost && !prefs.clubsEnabled) {
+      return ForegroundPushDecision(
+        shouldDisplay: false,
+        shouldRefreshData: false,
+        channelId: channelId,
+        deepLinkRoute: route,
+      );
+    } else if (type == PushMessageTypes.appUpdate && !prefs.appUpdatesEnabled) {
+      return ForegroundPushDecision(
+        shouldDisplay: false,
+        shouldRefreshData: false,
+        channelId: channelId,
+        deepLinkRoute: route,
+      );
     } else if (type == PushMessageTypes.syncNudge && !prefs.syncUpdatesEnabled) {
       return ForegroundPushDecision(
         shouldDisplay: false,
@@ -238,7 +253,10 @@ class PushService {
 
   /// Initializes FCM listeners, local notification tap routing, and subscribes
   /// to `all_users` even when logged out.
-  Future<void> initialize({String? initialSectionKey}) async {
+  Future<void> initialize({
+    String? initialSectionKey,
+    Set<String>? initialFollowedClubIds,
+  }) async {
     if (_initialized || kIsWeb) return;
     _initialized = true;
 
@@ -283,6 +301,7 @@ class PushService {
                 _prefs?.notificationPreferences ??
                 const NotificationPreferences.defaults(),
             sectionKey: _lastSectionKey,
+            followedClubIds: _lastFollowedClubIds,
             forceResubscribe: true,
           ),
         );
@@ -296,21 +315,28 @@ class PushService {
 
     await syncTopics(
       sectionKey: initialSectionKey,
+      followedClubIds: initialFollowedClubIds ??
+          _prefs?.followedClubIds ??
+          AppPreferences.defaultFollowedClubIds,
       prefs: _prefs?.notificationPreferences ??
           const NotificationPreferences.defaults(),
       forceResubscribe: true,
     );
   }
 
-  /// Keeps `all_users` and `sec_<sectionKey>` topics synchronized with the
-  /// student's section and notification toggles.
+  /// Keeps `all_users`, `sec_<sectionKey>`, and `club_<clubId>` topics
+  /// synchronized with the student's section, followed clubs, and toggles.
   Future<void> syncTopics({
     required NotificationPreferences prefs,
     String? sectionKey,
+    Set<String>? followedClubIds,
     bool forceResubscribe = false,
   }) async {
     _lastPrefs = prefs;
     _lastSectionKey = sectionKey;
+    if (followedClubIds != null) {
+      _lastFollowedClubIds = Set<String>.from(followedClubIds);
+    }
     final transport = _resolveTransport();
     if (transport == null) return;
 
@@ -338,6 +364,36 @@ class PushService {
         await transport.subscribeToTopic(desiredSectionTopic);
         await _prefs?.setSubscribedSectionTopic(desiredSectionTopic);
       } catch (_) {}
+    }
+
+    final activeFollowedClubs = _lastFollowedClubIds;
+    if (activeFollowedClubs != null) {
+      final desiredClubTopics = prefs.clubsEnabled
+          ? activeFollowedClubs
+              .map(TopicNames.forClub)
+              .whereType<String>()
+              .toSet()
+          : const <String>{};
+      final previousClubTopics =
+          _prefs?.subscribedClubTopics ?? const <String>{};
+
+      for (final oldTopic in previousClubTopics) {
+        if (!desiredClubTopics.contains(oldTopic)) {
+          try {
+            await transport.unsubscribeFromTopic(oldTopic);
+          } catch (_) {}
+        }
+      }
+
+      for (final topic in desiredClubTopics) {
+        if (forceResubscribe || !previousClubTopics.contains(topic)) {
+          try {
+            await transport.subscribeToTopic(topic);
+          } catch (_) {}
+        }
+      }
+
+      await _prefs?.setSubscribedClubTopics(desiredClubTopics);
     }
   }
 

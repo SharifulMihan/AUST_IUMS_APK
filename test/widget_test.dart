@@ -406,15 +406,16 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Hi, Tanvir'), findsOneWidget);
-    expect(find.byTooltip('Notices'), findsOneWidget);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
     expect(find.byTooltip('Your profile'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Tapping Notices bell opens Notices
-    await tester.tap(find.byTooltip('Notices'));
+    // Tapping Notifications bell opens Notifications hub
+    await tester.tap(find.byTooltip('Notifications'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Notices'), findsOneWidget);
+    expect(find.text('Notifications'), findsOneWidget);
+    expect(find.text('AUST notices'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Navigate back and tap profile avatar to open Student Profile
@@ -470,7 +471,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Hi, Tanvir'), findsOneWidget);
-    expect(find.byTooltip('Notices'), findsOneWidget);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
     expect(find.byTooltip('Your profile'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

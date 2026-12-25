@@ -28,6 +28,7 @@ void main() {
             '/exams',
             '/payments',
             '/notices',
+            '/clubs',
             '/portal',
             '/settings',
             '/feedback',

@@ -138,6 +138,10 @@ final remoteDataRevisionProvider = StateProvider<int>((ref) => 0);
 /// (never shown on cold start).
 final pendingNotificationPromptProvider = StateProvider<bool>((ref) => false);
 
+/// Queued notification deep link received while the app was still starting on
+/// `/splash` or before authentication finished.
+final pendingDeepLinkRouteProvider = StateProvider<String?>((ref) => null);
+
 class NotificationPrefsNotifier extends Notifier<NotificationPreferences> {
   @override
   NotificationPreferences build() {
@@ -147,11 +151,13 @@ class NotificationPrefsNotifier extends Notifier<NotificationPreferences> {
 
   Future<void> update(NotificationPreferences next) async {
     state = next;
-    await ref.read(appPreferencesProvider)?.saveNotificationPreferences(next);
+    final appPrefs = ref.read(appPreferencesProvider);
+    await appPrefs?.saveNotificationPreferences(next);
     final sectionKey = ref.read(sectionKeyProvider);
     await ref.read(pushServiceProvider).syncTopics(
           prefs: next,
           sectionKey: sectionKey,
+          followedClubIds: appPrefs?.followedClubIds,
         );
   }
 }
@@ -799,6 +805,7 @@ abstract final class MoreExplorationSections {
   static const String exams = 'exams';
   static const String payments = 'payments';
   static const String notices = 'notices';
+  static const String clubs = 'clubs';
   static const String portal = 'portal';
   static const String settings = 'settings';
   static const String feedback = 'feedback';
@@ -812,6 +819,7 @@ abstract final class MoreExplorationSections {
     exams,
     payments,
     notices,
+    clubs,
     portal,
     settings,
     feedback,

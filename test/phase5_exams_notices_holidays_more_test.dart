@@ -432,6 +432,7 @@ void main() {
             '/profile',
             '/exams',
             '/notices',
+            '/clubs',
             '/holidays',
             '/all-routines',
             '/payments',
@@ -462,7 +463,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Clubs'), findsNothing);
+      expect(find.text('Clubs'), findsOneWidget);
       expect(find.text('Exams and quizzes'), findsOneWidget);
       expect(find.text('Notices'), findsOneWidget);
       expect(find.text('Holidays'), findsOneWidget);
@@ -483,6 +484,7 @@ void main() {
       for (final (label, route) in const <(String, String)>[
         ('Exams and quizzes', '/exams'),
         ('Notices', '/notices'),
+        ('Clubs', '/clubs'),
         ('Holidays', '/holidays'),
         ('All department routines', '/all-routines'),
         ('Tuition and payments', '/payments'),

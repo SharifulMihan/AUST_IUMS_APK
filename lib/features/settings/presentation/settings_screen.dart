@@ -495,7 +495,6 @@ class _NotificationsSection extends ConsumerWidget {
     final notifier = ref.read(notificationPrefsProvider.notifier);
     final isLargeTablet = context.isLargeTablet;
 
-    // "Club announcements" and "App updates" switches omitted until Phase 9.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -516,6 +515,36 @@ class _NotificationsSection extends ConsumerWidget {
               ref,
               v,
               () => notifier.update(prefs.copyWith(noticesEnabled: v)),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'flag'),
+          title: 'Club announcements',
+          subtitle: 'From clubs you follow',
+          trailing: Switch(
+            key: const Key('settings_notif_clubs_switch'),
+            value: prefs.clubsEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(prefs.copyWith(clubsEnabled: v)),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'download'),
+          title: 'App updates',
+          subtitle: 'New features and versions',
+          trailing: Switch(
+            key: const Key('settings_notif_app_updates_switch'),
+            value: prefs.appUpdatesEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(prefs.copyWith(appUpdatesEnabled: v)),
             ),
           ),
         ),

@@ -11,30 +11,40 @@ class NotificationPreferences {
     required this.quizzesEnabled,
     required this.paymentsEnabled,
     required this.syncUpdatesEnabled,
+    this.clubsEnabled = true,
+    this.appUpdatesEnabled = true,
   });
 
   const NotificationPreferences.defaults()
       : noticesEnabled = true,
         quizzesEnabled = true,
         paymentsEnabled = true,
-        syncUpdatesEnabled = true;
+        syncUpdatesEnabled = true,
+        clubsEnabled = true,
+        appUpdatesEnabled = true;
 
   final bool noticesEnabled;
   final bool quizzesEnabled;
   final bool paymentsEnabled;
   final bool syncUpdatesEnabled;
+  final bool clubsEnabled;
+  final bool appUpdatesEnabled;
 
   NotificationPreferences copyWith({
     bool? noticesEnabled,
     bool? quizzesEnabled,
     bool? paymentsEnabled,
     bool? syncUpdatesEnabled,
+    bool? clubsEnabled,
+    bool? appUpdatesEnabled,
   }) {
     return NotificationPreferences(
       noticesEnabled: noticesEnabled ?? this.noticesEnabled,
       quizzesEnabled: quizzesEnabled ?? this.quizzesEnabled,
       paymentsEnabled: paymentsEnabled ?? this.paymentsEnabled,
       syncUpdatesEnabled: syncUpdatesEnabled ?? this.syncUpdatesEnabled,
+      clubsEnabled: clubsEnabled ?? this.clubsEnabled,
+      appUpdatesEnabled: appUpdatesEnabled ?? this.appUpdatesEnabled,
     );
   }
 
@@ -45,7 +55,9 @@ class NotificationPreferences {
             other.noticesEnabled == noticesEnabled &&
             other.quizzesEnabled == quizzesEnabled &&
             other.paymentsEnabled == paymentsEnabled &&
-            other.syncUpdatesEnabled == syncUpdatesEnabled);
+            other.syncUpdatesEnabled == syncUpdatesEnabled &&
+            other.clubsEnabled == clubsEnabled &&
+            other.appUpdatesEnabled == appUpdatesEnabled);
   }
 
   @override
@@ -54,6 +66,8 @@ class NotificationPreferences {
         quizzesEnabled,
         paymentsEnabled,
         syncUpdatesEnabled,
+        clubsEnabled,
+        appUpdatesEnabled,
       );
 }
 
@@ -88,10 +102,24 @@ class AppPreferences {
   static const String _keyNotifQuizzes = 'notif_quizzes_enabled_v1';
   static const String _keyNotifPayments = 'notif_payments_enabled_v1';
   static const String _keyNotifSync = 'notif_sync_enabled_v1';
+  static const String _keyNotifClubs = 'notif_clubs_enabled_v1';
+  static const String _keyNotifAppUpdates = 'notif_app_updates_enabled_v1';
   static const String _keySubscribedSectionTopic =
       'fcm_subscribed_section_topic_v1';
+  static const String _keySubscribedClubTopics =
+      'fcm_subscribed_club_topics_v1';
+  static const String _keyFollowedClubIds = 'followed_club_ids_v1';
+  static const String _keySeenClubPostIds = 'seen_club_post_ids_v1';
+  static const String _keySeenWhatsNewVersion = 'seen_whats_new_version_v1';
+  static const String _keyClubRemindersJson = 'club_event_reminders_v1';
   static const String _keyVisitedMoreSections = 'visited_more_sections_v1';
   static const String _keyThemeMode = 'theme_mode_v1';
+
+  static const Set<String> defaultFollowedClubIds = <String>{
+    'austpic',
+    'austidc',
+    'austrc',
+  };
 
   final SharedPreferences _prefs;
 
@@ -373,6 +401,8 @@ class AppPreferences {
         quizzesEnabled: _prefs.getBool(_keyNotifQuizzes) ?? true,
         paymentsEnabled: _prefs.getBool(_keyNotifPayments) ?? true,
         syncUpdatesEnabled: _prefs.getBool(_keyNotifSync) ?? true,
+        clubsEnabled: _prefs.getBool(_keyNotifClubs) ?? true,
+        appUpdatesEnabled: _prefs.getBool(_keyNotifAppUpdates) ?? true,
       );
 
   Future<void> saveNotificationPreferences(
@@ -382,6 +412,8 @@ class AppPreferences {
     await _prefs.setBool(_keyNotifQuizzes, value.quizzesEnabled);
     await _prefs.setBool(_keyNotifPayments, value.paymentsEnabled);
     await _prefs.setBool(_keyNotifSync, value.syncUpdatesEnabled);
+    await _prefs.setBool(_keyNotifClubs, value.clubsEnabled);
+    await _prefs.setBool(_keyNotifAppUpdates, value.appUpdatesEnabled);
   }
 
   String? get subscribedSectionTopic {
@@ -396,6 +428,86 @@ class AppPreferences {
     } else {
       await _prefs.setString(_keySubscribedSectionTopic, clean);
     }
+  }
+
+  // ── Followed Clubs, Club Alerts & What's New ──────────────────────────────
+
+  Set<String> get followedClubIds {
+    final stored = _prefs.getStringList(_keyFollowedClubIds);
+    if (stored == null) {
+      return Set<String>.from(defaultFollowedClubIds);
+    }
+    return stored
+        .map((id) => id.trim().toLowerCase())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+  }
+
+  Future<void> setFollowedClubIds(Set<String> ids) async {
+    final clean = ids
+        .map((id) => id.trim().toLowerCase())
+        .where((id) => id.isNotEmpty)
+        .toList(growable: false);
+    await _prefs.setStringList(_keyFollowedClubIds, clean);
+  }
+
+  Set<String> get subscribedClubTopics {
+    final stored =
+        _prefs.getStringList(_keySubscribedClubTopics) ?? const <String>[];
+    return stored
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toSet();
+  }
+
+  Future<void> setSubscribedClubTopics(Set<String> topics) async {
+    final clean = topics
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toList(growable: false);
+    await _prefs.setStringList(_keySubscribedClubTopics, clean);
+  }
+
+  Set<String> get seenClubPostIds {
+    final list = _prefs.getStringList(_keySeenClubPostIds) ?? const <String>[];
+    return list.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+  }
+
+  Future<Set<String>> markClubPostsSeen(Iterable<String> ids) async {
+    final existing =
+        (_prefs.getStringList(_keySeenClubPostIds) ?? const <String>[]).toList();
+    final set = existing.toSet();
+    for (final id in ids) {
+      final clean = id.trim();
+      if (clean.isNotEmpty && set.add(clean)) {
+        existing.add(clean);
+      }
+    }
+    final trimmed = existing.length > 250
+        ? existing.sublist(existing.length - 250)
+        : existing;
+    await _prefs.setStringList(_keySeenClubPostIds, trimmed);
+    return trimmed.toSet();
+  }
+
+  String? get seenWhatsNewVersion {
+    final val = _prefs.getString(_keySeenWhatsNewVersion)?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  Future<void> setSeenWhatsNewVersion(String version) async {
+    final clean = version.trim();
+    if (clean.isEmpty) return;
+    await _prefs.setString(_keySeenWhatsNewVersion, clean);
+  }
+
+  String? get clubRemindersJson {
+    final val = _prefs.getString(_keyClubRemindersJson)?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  Future<void> saveClubRemindersJson(String json) async {
+    await _prefs.setString(_keyClubRemindersJson, json);
   }
 
   // ── First-Time More Tab Exploration Dots ──────────────────────────────────

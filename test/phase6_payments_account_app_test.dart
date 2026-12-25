@@ -246,7 +246,7 @@ void main() {
   });
 
   group('Settings, Feedback & Update sheet', () {
-    testWidgets('Settings switches Appearance, persists themeMode, omits Club/App updates switches', (tester) async {
+    testWidgets('Settings switches Appearance, persists themeMode, shows Club/App updates switches', (tester) async {
       final prefs = await _makePrefs();
       final store = CgpaPinStore(useMemoryFallbackForTest: true);
 
@@ -268,8 +268,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Club announcements'), findsNothing);
-      expect(find.text('App updates'), findsNothing);
+      expect(find.text('Club announcements'), findsOneWidget);
+      expect(find.text('App updates'), findsOneWidget);
       expect(find.text('Auto'), findsOneWidget);
       expect(find.text('Light'), findsOneWidget);
       expect(find.text('Dark'), findsOneWidget);

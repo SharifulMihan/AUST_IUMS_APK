@@ -13,8 +13,11 @@ import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
+import '../../clubs/domain/club_models.dart';
+import '../../clubs/presentation/clubs_providers.dart';
 import '../../exams/domain/exam_models.dart';
 import '../../holidays/domain/holiday_models.dart';
+import '../../notifications/presentation/notifications_providers.dart';
 import '../../portal/presentation/iums_portal_screen.dart';
 import '../../shared/data/cached_iums_repository.dart';
 import '../../shared/domain/models/routine_models.dart';
@@ -161,7 +164,9 @@ class HomeScreen extends ConsumerWidget {
     final paymentsAsync = ref.watch(paymentsProvider);
     final routineAsync = ref.watch(routineProvider);
     final holidaysAsync = ref.watch(holidaysProvider);
-    final unreadCount = ref.watch(unreadNoticeCountProvider);
+    final unreadCount = ref.watch(totalUnreadNotificationsProvider);
+    final latestPoster = ref.watch(latestFollowedPosterProvider);
+    final clubsMap = ref.watch(clubsMapProvider);
     final scheduledQuizzes = ref.watch(homeQuizzesProvider);
     final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
         AustAcademicCalendar.defaultCalendar;
@@ -224,19 +229,54 @@ class HomeScreen extends ConsumerWidget {
                   payments.hasDues &&
                   payments.isNextPaymentUrgentAt(now);
 
-              final bannerSlides = <HomeBannerSlide>[
-                if (payments != null && payments.hasDues)
-                  HomeBannerSlide(
-                    id: 'next_payment',
-                    semanticLabel:
-                        'Tuition payment due, tap to view payments',
-                    onTap: () => context.push('/payments'),
-                    builder: (_) => HomePaymentBannerContent(
-                      payments: payments,
-                      now: now,
+              final paymentSlide = (payments != null && payments.hasDues)
+                  ? HomeBannerSlide(
+                      id: 'next_payment',
+                      semanticLabel:
+                          'Tuition payment due, tap to view payments',
                       onTap: () => context.push('/payments'),
-                    ),
-                  ),
+                      builder: (_) => HomePaymentBannerContent(
+                        payments: payments,
+                        now: now,
+                        onTap: () => context.push('/payments'),
+                        reserveDotSpace: latestPoster != null,
+                      ),
+                    )
+                  : null;
+
+              final posterSlide = latestPoster != null
+                  ? () {
+                      final posterClub = clubsMap[latestPoster.clubId] ??
+                          ClubInfo.fallbackForId(latestPoster.clubId);
+                      return HomeBannerSlide(
+                        id: 'club_poster_${latestPoster.id}',
+                        semanticLabel:
+                            '${posterClub.name}: ${latestPoster.title}',
+                        lightDots: true,
+                        onTap: () => context.push(
+                          '/clubs/${latestPoster.clubId}/posts/${latestPoster.id}',
+                          extra: latestPoster,
+                        ),
+                        builder: (_) => HomeClubPosterBannerContent(
+                          post: latestPoster,
+                          club: posterClub,
+                          onTap: () => context.push(
+                            '/clubs/${latestPoster.clubId}/posts/${latestPoster.id}',
+                            extra: latestPoster,
+                          ),
+                        ),
+                      );
+                    }()
+                  : null;
+
+              final bannerSlides = <HomeBannerSlide>[
+                if (hasUrgentPayment) ...[
+                  ?paymentSlide,
+                  ?posterSlide,
+                ] else ...[
+                  ?posterSlide,
+                  ?paymentSlide,
+                ],
               ];
 
               final statusBanners = <Widget>[
@@ -298,7 +338,7 @@ class HomeScreen extends ConsumerWidget {
                 now: now,
                 isExamWeek: isExamWeek,
                 isLargeTablet: isLargeTablet,
-                onNoticesTap: () => context.push('/notices'),
+                onNoticesTap: () => context.push('/notifications'),
                 onProfileTap: () => context.push('/profile'),
               );
 
@@ -670,7 +710,7 @@ class _HomeGreetingHeader extends StatelessWidget {
               ? 'Notifications, $unreadCount new'
               : 'Notifications',
           child: Tooltip(
-            message: 'Notices',
+            message: 'Notifications',
             child: InkWell(
               onTap: onNoticesTap,
               customBorder: const CircleBorder(),

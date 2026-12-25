@@ -4,12 +4,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/about/presentation/about_screen.dart';
 import '../features/auth/presentation/login_screen.dart';
+import '../features/clubs/domain/club_models.dart';
+import '../features/clubs/presentation/club_post_detail_screen.dart';
+import '../features/clubs/presentation/clubs_screen.dart';
+import '../features/clubs/presentation/follow_clubs_screen.dart';
 import '../features/exams/presentation/exams_screen.dart';
 import '../features/feedback/presentation/feedback_screen.dart';
 import '../features/holidays/presentation/holidays_screen.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/more/presentation/more_screen.dart';
 import '../features/notices/presentation/notices_screen.dart';
+import '../features/notifications/presentation/notifications_screen.dart';
+import '../features/notifications/presentation/whats_new_screen.dart';
 import '../features/payments/presentation/payments_screen.dart';
 import '../features/portal/presentation/iums_portal_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
@@ -114,6 +120,35 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/notices',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const NoticesScreen(),
+      ),
+      GoRoute(
+        path: '/notifications',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const NotificationsScreen(),
+      ),
+      GoRoute(
+        path: '/whats-new',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const WhatsNewScreen(),
+      ),
+      GoRoute(
+        path: '/clubs',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const ClubsScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/follow',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const FollowClubsScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/:clubId/posts/:postId',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => ClubPostDetailScreen(
+          clubId: state.pathParameters['clubId'] ?? '',
+          postId: state.pathParameters['postId'] ?? '',
+          initialPost: state.extra is ClubPost ? state.extra! as ClubPost : null,
+        ),
       ),
       GoRoute(
         path: '/feedback',

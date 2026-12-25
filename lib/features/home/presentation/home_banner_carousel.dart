@@ -7,6 +7,7 @@ import '../../../design/components/amraust_components.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
+import '../../clubs/domain/club_models.dart';
 import '../../shared/domain/models/payment_models.dart';
 
 /// One slide inside [HomeBannerCarousel].
@@ -447,6 +448,106 @@ class HomePaymentBannerContent extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Full-bleed club poster slide rendered inside [HomeBannerCarousel].
+class HomeClubPosterBannerContent extends StatelessWidget {
+  const HomeClubPosterBannerContent({
+    required this.post,
+    required this.club,
+    required this.onTap,
+    super.key,
+  });
+
+  final ClubPost post;
+  final ClubInfo club;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: club.brandColor,
+      child: InkWell(
+        onTap: onTap,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (post.hasPosterImage)
+              Image.network(
+                post.posterUrl!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _ClubPosterFallback(
+                  post: post,
+                  club: club,
+                ),
+              )
+            else
+              _ClubPosterFallback(post: post, club: club),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ClubPosterFallback extends StatelessWidget {
+  const _ClubPosterFallback({
+    required this.post,
+    required this.club,
+  });
+
+  final ClubPost post;
+  final ClubInfo club;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: club.brandColor,
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  club.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AmraustText.style(
+                    size: 14,
+                    weight: FontWeight.w700,
+                    height: 1.2,
+                    color: Colors.white.withValues(alpha: 0.9),
+                  ),
+                ),
+              ),
+              AmraustIcon(
+                club.iconName,
+                size: 24,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
+            ],
+          ),
+          Flexible(
+            child: Text(
+              post.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AmraustText.style(
+                size: 24,
+                weight: FontWeight.w800,
+                width: 88,
+                height: 1.12,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

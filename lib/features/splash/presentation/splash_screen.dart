@@ -42,7 +42,18 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     _navTimer = Timer(const Duration(milliseconds: 700), () {
       if (!mounted) return;
       final session = ref.read(appSessionProvider);
-      context.go(session.isAuthenticated ? '/home' : '/login');
+      if (!session.isAuthenticated) {
+        context.go('/login');
+        return;
+      }
+      final pendingRoute = ref.read(pendingDeepLinkRouteProvider);
+      context.go('/home');
+      if (pendingRoute != null && pendingRoute.isNotEmpty) {
+        ref.read(pendingDeepLinkRouteProvider.notifier).state = null;
+        if (pendingRoute != '/home') {
+          context.push(pendingRoute);
+        }
+      }
     });
   }
 

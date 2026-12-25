@@ -11,6 +11,7 @@ import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
+import '../../clubs/presentation/clubs_providers.dart';
 import '../../exams/domain/exam_models.dart';
 import '../../holidays/domain/holiday_models.dart';
 import '../../update/presentation/app_update_sheet.dart';
@@ -78,6 +79,7 @@ class MoreScreen extends ConsumerWidget {
     final profile = ref.watch(profileProvider).valueOrNull;
     final photoBytes = ref.watch(profilePhotoProvider).valueOrNull;
     final unreadNotices = ref.watch(unreadNoticeCountProvider);
+    final unreadClubs = ref.watch(unreadClubPostCountProvider);
     final payments = ref.watch(paymentsProvider).valueOrNull;
     final visitedSections = ref.watch(visitedMoreSectionsProvider);
     final quizzes = ref.watch(homeQuizzesProvider);
@@ -208,7 +210,30 @@ class MoreScreen extends ConsumerWidget {
             context.push('/notices');
           },
         ),
-        // Clubs row intentionally omitted until Phase 9.
+        AmraustRow(
+          leading: const AmraustIconTile(iconName: 'flag'),
+          title: 'Clubs',
+          subtitle: 'AUSTPIC, AUSTIDC and AUSTRC',
+          trailing: _RowTrailing(
+            badge: unreadClubs > 0
+                ? AmraustHighlighterLabel(
+                    label: '$unreadClubs new',
+                    style: AmraustText.style(
+                      size: 14.5,
+                      weight: FontWeight.w700,
+                      height: 1.2,
+                      color: semantic.onHighlight,
+                    ),
+                  )
+                : null,
+            showDot: isUnvisited(MoreExplorationSections.clubs),
+            dotSectionId: MoreExplorationSections.clubs,
+          ),
+          onTap: () {
+            markVisited(MoreExplorationSections.clubs);
+            context.push('/clubs');
+          },
+        ),
         AmraustRow(
           leading: const AmraustIconTile(iconName: 'sun'),
           title: 'Holidays',
