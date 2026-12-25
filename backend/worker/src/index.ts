@@ -1,4 +1,5 @@
 import { verifyBearerSecret, verifyFirebaseIdToken } from './auth';
+import { handleClubRoute, type ClubHandlerDeps } from './clubs';
 import { sendFcmTopicMessage } from './fcm';
 import { cleanupExpiredQuizzes, isAdminUser, readQuizDocument } from './firestore';
 import { checkAndPushNewNotices, getOfficialNotices } from './notices';
@@ -351,50 +352,62 @@ async function handleFeedback(request: Request, env: Env): Promise<Response> {
   return json({ ok: true });
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    try {
-      const url = new URL(request.url);
-      const path = url.pathname.replace(/\/+$/, '') || '/';
+export async function handleRequest(
+  request: Request,
+  env: Env,
+  clubDeps?: ClubHandlerDeps,
+): Promise<Response> {
+  try {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
 
-      if (request.method === 'GET' && path === '/health') {
-        return json({ ok: true, service: 'aust-iums-worker' });
-      }
-      if (request.method === 'GET' && path === '/notices') {
-        try {
-          const payload = await getOfficialNotices(env);
-          return new Response(JSON.stringify(payload), {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/json; charset=utf-8',
-              'Cache-Control': 'public, max-age=300',
-            },
-          });
-        } catch (err) {
-          console.error('Failed to serve /notices', err);
-          return json({ error: 'Unable to fetch AUST notices' }, 502);
-        }
-      }
-      if (request.method === 'POST' && path === '/feedback') {
-        return await handleFeedback(request, env);
-      }
-      if (request.method === 'POST' && path === '/quiz/notify') {
-        return await handleQuizNotify(request, env);
-      }
-      if (request.method === 'POST' && path === '/admin/quiz/notify') {
-        return await handleAdminQuizNotify(request, env);
-      }
-      if (request.method === 'POST' && path === '/admin/data-updated') {
-        return await handleAdminDataUpdated(request, env);
-      }
-      if (request.method === 'POST' && path === '/admin/test-notice') {
-        return await handleAdminTestNotice(request, env);
-      }
-      return json({ error: 'Not found' }, 404);
-    } catch (err) {
-      console.error('Unhandled worker error', err);
-      return json({ error: 'Internal server error' }, 500);
+    if (request.method === 'GET' && path === '/health') {
+      return json({ ok: true, service: 'aust-iums-worker' });
     }
+    if (request.method === 'GET' && path === '/notices') {
+      try {
+        const payload = await getOfficialNotices(env);
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+          },
+        });
+      } catch (err) {
+        console.error('Failed to serve /notices', err);
+        return json({ error: 'Unable to fetch AUST notices' }, 502);
+      }
+    }
+    if (request.method === 'POST' && path === '/feedback') {
+      return await handleFeedback(request, env);
+    }
+    if (request.method === 'POST' && path === '/quiz/notify') {
+      return await handleQuizNotify(request, env);
+    }
+    if (request.method === 'POST' && path === '/admin/quiz/notify') {
+      return await handleAdminQuizNotify(request, env);
+    }
+    if (request.method === 'POST' && path === '/admin/data-updated') {
+      return await handleAdminDataUpdated(request, env);
+    }
+    if (request.method === 'POST' && path === '/admin/test-notice') {
+      return await handleAdminTestNotice(request, env);
+    }
+
+    const clubRes = await handleClubRoute(request, env, path, clubDeps);
+    if (clubRes) return clubRes;
+
+    return json({ error: 'Not found' }, 404);
+  } catch (err) {
+    console.error('Unhandled worker error', err);
+    return json({ error: 'Internal server error' }, 500);
+  }
+}
+
+export default {
+  fetch(request: Request, env: Env): Promise<Response> {
+    return handleRequest(request, env);
   },
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
