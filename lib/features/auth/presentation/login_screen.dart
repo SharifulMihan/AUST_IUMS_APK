@@ -4,6 +4,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/network/iums_api_client.dart';
+import '../../../design/components/amraust_components.dart';
+import '../../../design/layout/responsive_layout.dart';
+import '../../../design/theme/app_semantic_colors.dart';
+import '../../../design/theme/app_typography.dart';
+import '../../../design/tokens/app_tokens.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -13,13 +18,6 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  static const Color _lightHeadingGreen = Color(0xFF136F1E);
-  static const Color _darkHeadingGreen = Color(0xFF4ADE80);
-  static const Color _lightActionGreen = Color(0xFF007B00);
-  static const Color _darkActionGreen = Color(0xFF22A047);
-  static const Color _lightLinkBlue = Color(0xFF2B7CB3);
-  static const Color _darkLinkBlue = Color(0xFF60A5FA);
-
   late final TextEditingController _idController;
   late final TextEditingController _passwordController;
   final FocusNode _idFocusNode = FocusNode();
@@ -134,226 +132,97 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
   }
 
-  InputDecoration _fieldDecoration({
-    required BuildContext context,
-    required String hintText,
-    required Color borderColor,
-    required Color focusedBorderColor,
-    required Color fillColor,
-    required Color hintColor,
-    Widget? suffixIcon,
-  }) {
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(4),
-      borderSide: BorderSide(color: borderColor, width: 1),
-    );
-    return InputDecoration(
-      hintText: hintText,
-      hintStyle: TextStyle(color: hintColor, fontSize: 15),
-      filled: true,
-      fillColor: fillColor,
-      isDense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      enabledBorder: border,
-      border: border,
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(4),
-        borderSide: BorderSide(color: focusedBorderColor, width: 1.5),
-      ),
-      suffixIcon: suffixIcon,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final colorScheme = theme.colorScheme;
+    final semantic = context.semantic;
+    final isDark = context.isDarkMode;
+    final isLargeTablet = context.isLargeTablet;
 
-    final scaffoldColor = isDark ? theme.scaffoldBackgroundColor : Colors.white;
-    final headingGreen = isDark ? _darkHeadingGreen : _lightHeadingGreen;
-    final actionGreen = isDark ? _darkActionGreen : _lightActionGreen;
-    final linkBlue = isDark ? _darkLinkBlue : _lightLinkBlue;
-    final titleInk = isDark ? colorScheme.onSurface : const Color(0xFF1F2937);
-    final mutedInk =
-        isDark ? colorScheme.onSurfaceVariant : const Color(0xFF6B7280);
-    final dividerColor =
-        isDark ? colorScheme.outlineVariant : const Color(0xFFE5E7EB);
-    final fieldFill = isDark ? colorScheme.surfaceContainerLow : Colors.white;
-    final fieldBorder =
-        isDark ? colorScheme.outline : const Color(0xFFD1D5DB);
-    final hintColor =
-        isDark ? colorScheme.onSurfaceVariant : const Color(0xFF9CA3AF);
+    final logoAsset = isDark
+        ? 'assets/logo/logo-on-dark.png'
+        : 'assets/logo/logo-on-light.png';
 
     return Scaffold(
-      backgroundColor: scaffoldColor,
+      backgroundColor: semantic.canvas,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AmraustSpacing.pageSide,
+              vertical: 24,
+            ),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
+              constraints: const BoxConstraints(maxWidth: 420),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    'Integrated University\nManagement System',
-                    style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                      height: 1.2,
-                      color: headingGreen,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Image.asset(
+                      logoAsset,
+                      height: 40,
+                      fit: BoxFit.contain,
+                      semanticLabel: 'Amraust',
                     ),
                   ),
-                  const SizedBox(height: 24),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Image.asset(
-                        'assets/app-icon/app-icon-1024.png',
-                        width: 72,
-                        height: 78,
-                        fit: BoxFit.contain,
-                        semanticLabel: 'Amraust Logo',
-                      ),
-                      const SizedBox(width: 14),
-                      Container(
-                        width: 4,
-                        height: 82,
-                        color: dividerColor,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text.rich(
-                              TextSpan(
-                                children: [
-                                  TextSpan(
-                                    text: 'IUMS',
-                                    style: TextStyle(
-                                      fontSize: 30,
-                                      fontWeight: FontWeight.w700,
-                                      color: titleInk,
-                                      letterSpacing: -0.3,
-                                    ),
-                                  ),
-                                  TextSpan(
-                                    text: ' for',
-                                    style: TextStyle(
-                                      fontSize: 28,
-                                      fontStyle: FontStyle.italic,
-                                      fontWeight: FontWeight.w400,
-                                      color: mutedInk,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Ahsanullah University of\nScience and Technology\n(AUST)',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                height: 1.35,
-                                color: mutedInk,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 36),
+                  const SizedBox(height: 20),
                   Text(
-                    'Sign in with your IUMS Id',
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w700,
-                      color: titleInk,
+                    'Sign in with your IUMS ID',
+                    style: AmraustText.tabTitle(
+                      isTablet: isLargeTablet,
+                      color: semantic.ink,
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Container(
-                    height: 3,
-                    color: actionGreen,
+                  const SizedBox(height: 6),
+                  Text(
+                    'Your routine, results, dues and notices load right after.',
+                    style: AmraustText.body(color: semantic.inkMuted),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 28),
                   AutofillGroup(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          'User ID',
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                            color: titleInk,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
+                        AmraustTextField(
+                          label: 'Student ID',
+                          hintText: 'Enter your student ID',
                           controller: _idController,
                           focusNode: _idFocusNode,
                           enabled: !_submitting,
-                          textInputAction: TextInputAction.next,
                           autocorrect: false,
                           enableSuggestions: false,
-                          autofillHints: const <String>[AutofillHints.username],
-                          style: TextStyle(color: titleInk, fontSize: 15),
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const <String>[
+                            AutofillHints.username,
+                          ],
                           onSubmitted: (_) => _passwordFocusNode.requestFocus(),
-                          decoration: _fieldDecoration(
-                            context: context,
-                            hintText: 'Enter your User ID',
-                            borderColor: fieldBorder,
-                            focusedBorderColor: actionGreen,
-                            fillColor: fieldFill,
-                            hintColor: hintColor,
-                          ),
                         ),
                         const SizedBox(height: 18),
-                        Text(
-                          'Password',
-                          style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                            color: titleInk,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
+                        AmraustTextField(
+                          label: 'IUMS password',
+                          hintText: 'Enter your password',
                           controller: _passwordController,
                           focusNode: _passwordFocusNode,
                           enabled: !_submitting,
                           obscureText: _obscurePassword,
-                          textInputAction: TextInputAction.done,
                           autocorrect: false,
                           enableSuggestions: false,
-                          autofillHints: const <String>[AutofillHints.password],
-                          style: TextStyle(color: titleInk, fontSize: 15),
+                          textInputAction: TextInputAction.done,
+                          autofillHints: const <String>[
+                            AutofillHints.password,
+                          ],
                           onSubmitted: (_) => _submit(),
-                          decoration: _fieldDecoration(
-                            context: context,
-                            hintText: 'Enter your password',
-                            borderColor: fieldBorder,
-                            focusedBorderColor: actionGreen,
-                            fillColor: fieldFill,
-                            hintColor: hintColor,
-                            suffixIcon: IconButton(
-                              onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword,
-                              ),
-                              tooltip: _obscurePassword
-                                  ? 'Show password'
-                                  : 'Hide password',
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility_outlined
-                                    : Icons.visibility_off_outlined,
-                                color: mutedInk,
-                              ),
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(
+                              () => _obscurePassword = !_obscurePassword,
+                            ),
+                            tooltip: _obscurePassword
+                                ? 'Show password'
+                                : 'Hide password',
+                            icon: AmraustIcon(
+                              _obscurePassword ? 'eye' : 'eye-off',
+                              size: 22,
+                              color: semantic.inkMuted,
                             ),
                           ),
                         ),
@@ -361,88 +230,92 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                   ),
                   if (_errorMessage != null) ...[
-                    const SizedBox(height: 14),
-                    Text(
-                      _errorMessage!,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        color: colorScheme.error,
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: semantic.dangerTint,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        _errorMessage!,
+                        style: AmraustText.style(
+                          size: 14.5,
+                          weight: FontWeight.w600,
+                          height: 1.35,
+                          color: semantic.danger,
+                        ),
                       ),
                     ),
                   ],
                   if (_showWebPortalFallback) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 10),
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
+                      child: AmraustButton(
+                        label: 'Sign in via web portal',
+                        iconName: 'open-link',
+                        variant: AmraustButtonVariant.text,
+                        expanded: false,
                         onPressed:
                             _submitting ? null : () => context.push('/signin'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: linkBlue,
-                          padding: EdgeInsets.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                        label: const Text('Sign in via web portal'),
                       ),
                     ),
                   ],
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 24),
+                  AmraustButton(
+                    label: 'Sign in',
+                    variant: AmraustButtonVariant.primary,
+                    loading: _submitting,
+                    onPressed: _submit,
+                  ),
+                  const SizedBox(height: 10),
                   Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 16,
-                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 12,
+                    runSpacing: 4,
                     children: [
-                      FilledButton(
-                        onPressed: _submitting ? null : _submit,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: actionGreen,
-                          foregroundColor: Colors.white,
-                          disabledBackgroundColor:
-                              actionGreen.withValues(alpha: 0.7),
-                          minimumSize: const Size(148, 48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                        ),
-                        child: _submitting
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Text(
-                                'Sign in',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                      ),
-                      TextButton(
+                      AmraustButton(
+                        label: 'Use the IUMS website',
+                        variant: AmraustButtonVariant.text,
+                        expanded: false,
                         onPressed:
                             _submitting ? null : () => context.push('/signin'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: linkBlue,
-                        ),
-                        child: const Text(
-                          'Forgot password?',
-                          style: TextStyle(fontSize: 14.5),
-                        ),
+                      ),
+                      AmraustButton(
+                        label: 'Forgot password?',
+                        variant: AmraustButtonVariant.text,
+                        expanded: false,
+                        onPressed:
+                            _submitting ? null : () => context.push('/signin'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 44),
-                  Text(
-                    '${DateTime.now().year} · Ahsanullah University of Science and Technology',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: mutedInk,
-                    ),
+                  const SizedBox(height: 32),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: AmraustIcon(
+                          'lock',
+                          size: 18,
+                          color: semantic.inkMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Amraust is not an official AUST app. Your password is sent only to iums.aust.edu.',
+                          style: AmraustText.rowSubtitle(
+                            color: semantic.inkMuted,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

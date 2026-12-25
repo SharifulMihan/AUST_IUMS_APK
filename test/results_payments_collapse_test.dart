@@ -36,7 +36,7 @@ Future<Widget> _buildTestApp({
 
 void main() {
   testWidgets(
-      'ResultsScreen starts collapsed, toggles course details per semester, and resets when locked',
+      'ResultsScreen starts on overview without course details, opens SemesterDetailScreen on tap, and locks back to PIN view',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -50,64 +50,50 @@ void main() {
 
     final listScrollable = find.byType(Scrollable).first;
     await tester.scrollUntilVisible(
-      find.text('Semester Breakdown'),
+      find.text('Semesters'),
       200,
       scrollable: listScrollable,
     );
     await tester.pumpAndSettle();
 
     expect(find.text('3rd Year · 1st Semester (Spring 2026)'), findsOneWidget);
-    expect(find.text('Show details'), findsWidgets);
-    expect(find.text('Hide details'), findsNothing);
     expect(find.text('CSE3101'), findsNothing);
     expect(find.text('Database Management Systems'), findsNothing);
     expect(find.text('CSE2201'), findsNothing);
 
-    await tester.scrollUntilVisible(
-      find.text('Show details').first,
-      120,
-      scrollable: listScrollable,
-    );
+    await tester.tap(find.text('3rd Year · 1st Semester (Spring 2026)'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Show details').first);
-    await tester.pumpAndSettle();
-
-    expect(find.text('CSE3101'), findsOneWidget);
+    expect(find.text('Grades'), findsOneWidget);
+    expect(find.textContaining('CSE3101'), findsOneWidget);
     expect(find.text('Database Management Systems'), findsOneWidget);
-    expect(find.text('Hide details'), findsOneWidget);
     expect(find.text('CSE2201'), findsNothing);
 
-    await tester.tap(find.text('Hide details'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
-    expect(find.text('CSE3101'), findsNothing);
-    expect(find.text('Hide details'), findsNothing);
+    expect(find.textContaining('CSE3101'), findsNothing);
+    expect(find.text('Semesters'), findsOneWidget);
 
-    // Expand again, then lock and re-unlock to verify expanded state resets.
-    await tester.tap(find.text('Show details').first);
-    await tester.pumpAndSettle();
-    expect(find.text('CSE3101'), findsOneWidget);
-
+    // Lock Results and confirm PIN view appears
     final container = ProviderScope.containerOf(
       tester.element(find.byType(ResultsScreen)),
     );
-    await tester.tap(find.byIcon(Icons.lock_outline_rounded));
+    await tester.ensureVisible(find.byTooltip('Lock Results'));
     await tester.pumpAndSettle();
-    expect(find.text('Results Protected'), findsOneWidget);
+    await tester.tap(find.byTooltip('Lock Results'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Choose a 4-digit PIN').evaluate().isNotEmpty ||
+          find.text('Enter your PIN to see your results').evaluate().isNotEmpty,
+      isTrue,
+    );
 
     container.read(cgpaUnlockedProvider.notifier).state = true;
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      find.text('Semester Breakdown'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('CSE3101'), findsNothing);
-    expect(find.text('Hide details'), findsNothing);
+    expect(find.text('Semesters'), findsOneWidget);
+    expect(find.textContaining('CSE3101'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

@@ -155,17 +155,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(
-        find.text('Integrated University\nManagement System'),
-        findsOneWidget,
-      );
-      expect(find.text('Sign in with your IUMS Id'), findsOneWidget);
-      expect(find.text('User ID'), findsOneWidget);
-      expect(find.text('Password'), findsOneWidget);
+      expect(find.text('Sign in with your IUMS ID'), findsOneWidget);
+      expect(find.text('Student ID'), findsOneWidget);
+      expect(find.text('IUMS password'), findsOneWidget);
       expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Use the IUMS website'), findsOneWidget);
       expect(find.text('Forgot password?'), findsOneWidget);
       expect(find.text('Sign in via web portal'), findsNothing);
-      expect(find.textContaining('Credentials stay encrypted'), findsNothing);
+      expect(
+        find.text(
+          'Amraust is not an official AUST app. Your password is sent only to iums.aust.edu.',
+        ),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     }
 
@@ -219,7 +221,7 @@ void main() {
       AuthMode.livePortalSession,
     );
     // Redirected off LoginScreen to /home.
-    expect(find.text('Sign in with your IUMS Id'), findsNothing);
+    expect(find.text('Sign in with your IUMS ID'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

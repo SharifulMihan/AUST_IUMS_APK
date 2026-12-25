@@ -16,6 +16,8 @@ class AmraustTextField extends StatelessWidget {
     this.obscureText = false,
     this.readOnly = false,
     this.enabled = true,
+    this.autocorrect = true,
+    this.enableSuggestions = true,
     this.maxLines = 1,
     this.minLines,
     this.maxLength,
@@ -37,6 +39,8 @@ class AmraustTextField extends StatelessWidget {
   final bool obscureText;
   final bool readOnly;
   final bool enabled;
+  final bool autocorrect;
+  final bool enableSuggestions;
   final int? maxLines;
   final int? minLines;
   final int? maxLength;
@@ -74,6 +78,8 @@ class AmraustTextField extends StatelessWidget {
           obscureText: obscureText,
           readOnly: readOnly,
           enabled: enabled,
+          autocorrect: autocorrect,
+          enableSuggestions: enableSuggestions,
           maxLines: maxLines,
           minLines: minLines,
           maxLength: maxLength,

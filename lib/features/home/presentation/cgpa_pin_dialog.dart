@@ -4,17 +4,20 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/security/biometric_auth_service.dart';
 import '../../../core/storage/cgpa_pin_store.dart';
+import '../../../design/components/amraust_components.dart';
+import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
+import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 
 /// Shows a privacy-first setup / unlock flow for CGPA & Results.
 ///
 /// - New users always set and confirm a 4-digit PIN first. Only after the PIN
-///   is saved — and only on phones with actual fingerprint hardware and
+///   is saved — and only on devices with actual fingerprint hardware and
 ///   enrolled biometrics — does the app offer to enable fingerprint unlock.
-/// - Returning users always see the 4-digit PIN entry sheet on every app open,
-///   with a circular fingerprint unlock button centered below the 0 key if
-///   fingerprint unlock is supported and enabled on the device.
+/// - Returning users always see the 4-digit PIN entry keypad, with a
+///   fingerprint key in the bottom-left slot beside `0` when supported and
+///   enabled on the device.
 BuildContext? _activeCgpaPinHostContext;
 int _activeCgpaPinToken = 0;
 
@@ -38,26 +41,129 @@ Future<bool> showCgpaPinModal({
 
     if (!context.mounted) return false;
 
+    final isTablet = context.isTablet;
+    final semantic = context.semantic;
+    final isDark = context.isDarkMode;
     var pinCreatedInSession = false;
-    final result = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (_) => _CgpaPinSheet(
+
+    Future<bool?> showFlow() {
+      final flow = AmraustPinFlowView(
         store: store,
         biometrics: biometrics,
         studentId: studentId,
         hasBiometrics: hasBiometrics,
         hasExistingPin: hasExistingPin,
         biometricEnabled: biometricEnabled,
+        embeddedInPage: false,
+        onDarkSurface: isDark,
         onPinCreated: () => pinCreatedInSession = true,
+        onUnlocked: (ctx) => Navigator.of(ctx).pop(true),
         onForgotPinReset: onForgotPinReset,
-      ),
-    );
+      );
+
+      if (isTablet) {
+        return showDialog<bool>(
+          context: context,
+          barrierDismissible: true,
+          barrierColor: Colors.black.withValues(alpha: 0.45),
+          builder: (dialogCtx) => Dialog(
+            backgroundColor: semantic.surface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 24,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AmraustRadii.dialog),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 660),
+              child: Stack(
+                children: [
+                  SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(32, 48, 32, 32),
+                    child: flow,
+                  ),
+                  Positioned(
+                    right: 12,
+                    top: 12,
+                    child: Semantics(
+                      button: true,
+                      label: 'Close',
+                      child: InkWell(
+                        onTap: () => Navigator.of(dialogCtx).maybePop(false),
+                        customBorder: const CircleBorder(),
+                        child: SizedBox(
+                          width: AmraustSizes.touchMin,
+                          height: AmraustSizes.touchMin,
+                          child: Center(
+                            child: AmraustIcon(
+                              'close',
+                              size: AmraustSizes.icon,
+                              color: semantic.inkMuted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+
+      return showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: semantic.surface,
+        barrierColor: semantic.scrim.withValues(alpha: isDark ? 0.72 : 0.65),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(AmraustRadii.sheetTop),
+          ),
+        ),
+        builder: (sheetCtx) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              AmraustSpacing.pageSide,
+              0,
+              AmraustSpacing.pageSide,
+              20,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(sheetCtx).maybePop(false),
+                  child: SizedBox(
+                    height: 36,
+                    child: Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: semantic.inkMuted,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                flow,
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final result = await showFlow();
     return (result ?? false) || pinCreatedInSession;
   } finally {
     if (_activeCgpaPinToken == token) {
@@ -68,14 +174,20 @@ Future<bool> showCgpaPinModal({
 
 enum _CgpaSheetStage { setupPin, offerFingerprint, unlockPin }
 
-class _CgpaPinSheet extends StatefulWidget {
-  const _CgpaPinSheet({
+/// Reusable Amraust PIN setup, fingerprint offer, and unlock view used inside
+/// both [showCgpaPinModal] and the locked `ResultsScreen`.
+class AmraustPinFlowView extends StatefulWidget {
+  const AmraustPinFlowView({
     required this.store,
     required this.biometrics,
     required this.studentId,
     required this.hasBiometrics,
     required this.hasExistingPin,
     required this.biometricEnabled,
+    required this.onUnlocked,
+    super.key,
+    this.embeddedInPage = false,
+    this.onDarkSurface = false,
     this.onPinCreated,
     this.onForgotPinReset,
   });
@@ -86,14 +198,17 @@ class _CgpaPinSheet extends StatefulWidget {
   final bool hasBiometrics;
   final bool hasExistingPin;
   final bool biometricEnabled;
+  final void Function(BuildContext context) onUnlocked;
+  final bool embeddedInPage;
+  final bool onDarkSurface;
   final VoidCallback? onPinCreated;
   final Future<void> Function()? onForgotPinReset;
 
   @override
-  State<_CgpaPinSheet> createState() => _CgpaPinSheetState();
+  State<AmraustPinFlowView> createState() => _AmraustPinFlowViewState();
 }
 
-class _CgpaPinSheetState extends State<_CgpaPinSheet>
+class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
     with SingleTickerProviderStateMixin {
   late final AnimationController _shakeController;
   late _CgpaSheetStage _stage;
@@ -114,6 +229,20 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
       vsync: this,
       duration: const Duration(milliseconds: 360),
     );
+  }
+
+  @override
+  void didUpdateWidget(covariant AmraustPinFlowView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.studentId != widget.studentId ||
+        oldWidget.hasExistingPin != widget.hasExistingPin) {
+      _stage = widget.hasExistingPin
+          ? _CgpaSheetStage.unlockPin
+          : _CgpaSheetStage.setupPin;
+      _entered = '';
+      _firstSetupPin = null;
+      _errorText = null;
+    }
   }
 
   @override
@@ -140,13 +269,13 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
         await widget.store.setBiometricEnabled(widget.studentId, true);
       } catch (_) {}
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      widget.onUnlocked(context);
     } else {
       setState(() {
         _busy = false;
         _biometricBusy = false;
         _errorText =
-            'Fingerprint not recognized. Try again or tap Not Now to continue.';
+            'Fingerprint not recognized. Try again or tap Not now to continue.';
       });
     }
   }
@@ -161,7 +290,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
       await widget.store.setBiometricEnabled(widget.studentId, false);
     } catch (_) {}
     if (!mounted) return;
-    Navigator.of(context).pop(true);
+    widget.onUnlocked(context);
   }
 
   Future<void> _authenticateWithBiometric() async {
@@ -176,7 +305,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     if (!mounted) return;
 
     if (ok) {
-      Navigator.of(context).pop(true);
+      widget.onUnlocked(context);
     } else {
       setState(() {
         _busy = false;
@@ -214,14 +343,6 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     setState(() {
       _errorText = null;
       _entered = _entered.substring(0, _entered.length - 1);
-    });
-  }
-
-  void _onClear() {
-    if (_busy) return;
-    setState(() {
-      _errorText = null;
-      _entered = '';
     });
   }
 
@@ -264,7 +385,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
             _busy = false;
           });
         } else {
-          Navigator.of(context).pop(true);
+          widget.onUnlocked(context);
         }
         return;
       }
@@ -281,7 +402,7 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
       final ok = await widget.store.verifyPin(widget.studentId, pin);
       if (!mounted) return;
       if (ok) {
-        Navigator.of(context).pop(true);
+        widget.onUnlocked(context);
       } else {
         final newLockout = widget.store.remainingLockout(widget.studentId);
         setState(() => _busy = false);
@@ -322,123 +443,109 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     final resetCallback = widget.onForgotPinReset;
     if (resetCallback == null || _busy) return;
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAmraustSheetOrDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reset CGPA PIN?'),
-        content: const Text(
-          'For your privacy, resetting a forgotten PIN signs you out so you can verify your account again on the official IUMS portal.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+      title: 'Forgot your PIN?',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Resetting it signs you out. Sign in to IUMS again, then choose a new PIN.',
+            style: AmraustText.body(color: ctx.semantic.inkMuted),
           ),
-          FilledButton(
+          const SizedBox(height: 22),
+          AmraustButton(
+            label: 'Sign out and reset PIN',
+            variant: AmraustButtonVariant.danger,
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Sign Out & Reset'),
+          ),
+          const SizedBox(height: 6),
+          AmraustButton(
+            label: 'Cancel',
+            variant: AmraustButtonVariant.text,
+            onPressed: () => Navigator.of(ctx).pop(false),
           ),
         ],
       ),
     );
     if (confirmed != true || !mounted) return;
-    Navigator.of(context).pop(false);
+    if (!widget.embeddedInPage) {
+      Navigator.of(context).pop(false);
+    }
     await resetCallback();
   }
 
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
-    final primary = context.colors.primary;
+    final isTablet = context.isTablet;
+    final tileBg = widget.onDarkSurface ? semantic.raisedTile : semantic.tint;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final keyHeight = viewportHeight < 680 ? 52.0 : 60.0;
 
     if (_stage == _CgpaSheetStage.offerFingerprint) {
-      return SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.xs,
-            AppSpacing.lg,
-            AppSpacing.xl,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 68,
-                  height: 68,
-                  decoration: BoxDecoration(
-                    color: semantic.successContainer,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.fingerprint_rounded,
-                    color: primary,
-                    size: 38,
-                  ),
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 8),
+            Center(
+              child: Container(
+                width: 96,
+                height: 96,
+                decoration: BoxDecoration(
+                  color: tileBg,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: AmraustIcon(
+                  'fingerprint',
+                  size: 46,
+                  color: semantic.action,
                 ),
               ),
-              const SizedBox(height: AppSpacing.md),
-              Center(
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: semantic.successContainer,
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                  ),
-                  child: Text(
-                    'FASTER UNLOCK',
-                    style: context.textTheme.labelSmall?.copyWith(
-                      color: primary,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.7,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs + 2),
+            ),
+            const SizedBox(height: 22),
+            Text(
+              'Unlock faster with your fingerprint',
+              style: AmraustText.sheetTitle(color: semantic.ink),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Your PIN is saved. A fingerprint opens your results without typing it.',
+              style: AmraustText.body(color: semantic.inkMuted),
+              textAlign: TextAlign.center,
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 14),
               Text(
-                'Set Up Fingerprint Unlock',
-                style: context.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
+                _errorText!,
+                style: AmraustText.style(
+                  size: 14.5,
+                  weight: FontWeight.w600,
+                  height: 1.35,
+                  color: semantic.danger,
                 ),
                 textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Your 4-digit PIN is saved. Add your fingerprint so you can unlock CGPA faster next time.',
-                style: context.textTheme.bodySmall,
-                textAlign: TextAlign.center,
-              ),
-              if (_errorText != null) ...[
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  _errorText!,
-                  style: context.textTheme.labelSmall?.copyWith(
-                    color: semantic.danger,
-                    fontWeight: FontWeight.w700,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ],
-              const SizedBox(height: AppSpacing.lg),
-              FilledButton.icon(
-                onPressed: _busy ? null : _enableFingerprintAfterSetup,
-                icon: const Icon(Icons.fingerprint_rounded),
-                label: Text(
-                  _biometricBusy ? 'Verifying...' : 'Enable Fingerprint',
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs + 2),
-              OutlinedButton(
-                onPressed: _busy ? null : _skipFingerprintAfterSetup,
-                child: const Text('Not Now'),
               ),
             ],
-          ),
+            const SizedBox(height: 28),
+            AmraustButton(
+              label: _biometricBusy ? 'Verifying...' : 'Turn on fingerprint',
+              variant: AmraustButtonVariant.primary,
+              onPressed: _busy ? null : _enableFingerprintAfterSetup,
+            ),
+            const SizedBox(height: 8),
+            AmraustButton(
+              label: 'Not now',
+              variant: AmraustButtonVariant.text,
+              onPressed: _busy ? null : _skipFingerprintAfterSetup,
+            ),
+          ],
         ),
       );
     }
@@ -446,268 +553,234 @@ class _CgpaPinSheetState extends State<_CgpaPinSheet>
     final isSetupMode = _stage == _CgpaSheetStage.setupPin;
     final showFingerprintUnlock =
         !isSetupMode && widget.hasBiometrics && widget.biometricEnabled;
+    final deviceWord = isTablet ? 'tablet' : 'phone';
 
     final String title;
     final String subtitle;
+    String? helper;
     if (isSetupMode) {
       if (_firstSetupPin == null) {
-        title = 'Set 4-Digit CGPA PIN';
+        title = 'Choose a 4-digit PIN';
         subtitle =
-            'Create a 4-digit password to keep your CGPA & Results private.';
+            'It hides your CGPA and results when someone else is holding your $deviceWord.';
+        helper = 'You will type it once more to confirm.';
       } else {
-        title = 'Confirm Your PIN';
-        subtitle = 'Re-enter the same 4 digits to confirm your password.';
+        title = 'Type your PIN again';
+        subtitle = 'Enter the same 4 digits to confirm.';
       }
     } else {
-      title = 'Unlock CGPA & Results';
-      subtitle = showFingerprintUnlock
-          ? 'Enter your 4-digit PIN or tap fingerprint to unlock.'
-          : 'Enter your 4-digit PIN to view your academic scores.';
+      title = 'Enter your PIN to see your results';
+      subtitle = '';
     }
 
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          AppSpacing.xxs,
-          AppSpacing.lg,
-          AppSpacing.md,
-        ),
-        child: Column(
+    final dotsWidget = Semantics(
+      label: '${_entered.length} of 4 digits entered',
+      child: AnimatedBuilder(
+        animation: _shakeController,
+        builder: (_, child) {
+          final offset =
+              math.sin(_shakeController.value * math.pi * 4) *
+                  (1.0 - _shakeController.value) *
+                  10.0;
+          return Transform.translate(
+            offset: Offset(offset, 0),
+            child: child,
+          );
+        },
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: semantic.successContainer,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                isSetupMode
-                    ? Icons.shield_outlined
-                    : Icons.lock_outline_rounded,
-                color: primary,
-                size: 24,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              title,
-              style: context.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: context.textTheme.bodySmall,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: AppSpacing.sm),
-
-            // 4 sculpted PIN boxes centered cleanly above the dial pad
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: AnimatedBuilder(
-                animation: _shakeController,
-                builder: (_, child) {
-                  final offset =
-                      math.sin(_shakeController.value * math.pi * 4) *
-                          (1.0 - _shakeController.value) *
-                          10.0;
-                  return Transform.translate(
-                    offset: Offset(offset, 0),
-                    child: child,
-                  );
-                },
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: List<Widget>.generate(4, (i) {
-                    final filled = i < _entered.length;
-                    final isError = _errorText != null;
-                    return AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      margin: EdgeInsets.only(right: i < 3 ? 8 : 0),
-                      width: 44,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: isError
-                            ? semantic.dangerContainer
-                                .withValues(alpha: 0.45)
-                            : (filled
-                                ? semantic.successContainer
-                                    .withValues(alpha: 0.55)
-                                : semantic.subtleSurface),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: isError
-                              ? semantic.danger
-                              : (filled ? primary : semantic.cardBorder),
-                          width: filled || isError ? 1.8 : 1.1,
-                        ),
-                      ),
-                      child: Center(
-                        child: AnimatedScale(
-                          scale: filled ? 1.0 : 0.0,
-                          duration: const Duration(milliseconds: 140),
-                          child: Container(
-                            width: 13,
-                            height: 13,
-                            decoration: BoxDecoration(
-                              color: primary,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
-                ),
-              ),
-            ),
-
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 20),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Center(
-                  child: _errorText != null
-                      ? Text(
-                          _errorText!,
-                          style: context.textTheme.labelSmall?.copyWith(
-                            color: semantic.danger,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          textAlign: TextAlign.center,
-                        )
-                      : null,
-                ),
-              ),
-            ),
-
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 300),
-              child: Column(
-                children: [
-                  _KeypadRow(keys: const ['1', '2', '3'], onDigit: _onDigitTap),
-                  const SizedBox(height: 8),
-                  _KeypadRow(keys: const ['4', '5', '6'], onDigit: _onDigitTap),
-                  const SizedBox(height: 8),
-                  _KeypadRow(keys: const ['7', '8', '9'], onDigit: _onDigitTap),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _KeypadActionButton(
-                          label: 'Clear',
-                          onTap: _onClear,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _KeypadDigitButton(
-                          digit: '0',
-                          onTap: () => _onDigitTap('0'),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _KeypadActionButton(
-                          icon: Icons.backspace_outlined,
-                          tooltip: 'Backspace',
-                          onTap: _onBackspace,
-                        ),
-                      ),
-                    ],
+            for (var i = 0; i < 4; i++) ...[
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: i < _entered.length
+                      ? (_errorText != null ? semantic.danger : semantic.action)
+                      : Colors.transparent,
+                  border: Border.all(
+                    color: _errorText != null
+                        ? semantic.danger
+                        : semantic.action,
+                    width: 2,
                   ),
-                ],
-              ),
-            ),
-            if (showFingerprintUnlock) ...[
-              const SizedBox(height: 10),
-              Center(
-                child: _FingerprintUnlockButton(
-                  busy: _biometricBusy,
-                  onTap: _busy ? null : _authenticateWithBiometric,
                 ),
               ),
-            ],
-            if (!isSetupMode && widget.onForgotPinReset != null) ...[
-              const SizedBox(height: AppSpacing.xxs),
-              TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                onPressed: _busy ? null : _confirmForgotPinReset,
-                child: const Text('Forgot PIN?'),
-              ),
+              if (i < 3) const SizedBox(width: 18),
             ],
           ],
         ),
       ),
     );
-  }
-}
 
-class _FingerprintUnlockButton extends StatelessWidget {
-  const _FingerprintUnlockButton({
-    required this.busy,
-    required this.onTap,
-  });
-
-  final bool busy;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final semantic = context.semantic;
-    final primary = context.colors.primary;
-
-    return Tooltip(
-      message: 'Unlock with Fingerprint',
-      child: Semantics(
-        button: true,
-        label: 'Unlock with Fingerprint',
-        child: Material(
-          key: const Key('cgpa_fingerprint_unlock_button'),
-          color: semantic.successContainer,
-          shape: CircleBorder(
-            side: BorderSide(
-              color: primary.withValues(alpha: 0.35),
-              width: 1.4,
+    final copyBlock = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        if (!isSetupMode) ...[
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: tileBg,
+              shape: BoxShape.circle,
             ),
+            alignment: Alignment.center,
+            child: AmraustIcon('lock', size: 32, color: semantic.action),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: SizedBox(
-              width: 52,
-              height: 52,
-              child: Center(
-                child: busy
-                    ? SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.2,
-                          color: primary,
+          const SizedBox(height: 14),
+        ],
+        Text(
+          title,
+          style: isSetupMode
+              ? AmraustText.tabTitle(isTablet: isTablet, color: semantic.ink)
+              : AmraustText.style(
+                  size: 21,
+                  weight: FontWeight.w600,
+                  height: 1.25,
+                  color: semantic.ink,
+                ),
+          textAlign: TextAlign.center,
+        ),
+        if (subtitle.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            subtitle,
+            style: AmraustText.body(color: semantic.inkMuted),
+            textAlign: TextAlign.center,
+          ),
+        ],
+        const SizedBox(height: 24),
+        dotsWidget,
+        const SizedBox(height: 12),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 22),
+          child: Center(
+            child: _errorText != null
+                ? Text(
+                    _errorText!,
+                    style: AmraustText.style(
+                      size: 14.5,
+                      weight: FontWeight.w600,
+                      height: 1.35,
+                      color: semantic.danger,
+                    ),
+                    textAlign: TextAlign.center,
+                  )
+                : (helper != null
+                    ? Text(
+                        helper,
+                        style: AmraustText.rowSubtitle(
+                          color: semantic.inkMuted,
                         ),
+                        textAlign: TextAlign.center,
                       )
-                    : Icon(
-                        Icons.fingerprint_rounded,
-                        size: 28,
-                        color: primary,
-                      ),
-              ),
-            ),
+                    : null),
           ),
         ),
+        if (!isSetupMode && widget.onForgotPinReset != null) ...[
+          const SizedBox(height: 6),
+          AmraustButton(
+            label: 'Forgot PIN?',
+            variant: AmraustButtonVariant.text,
+            expanded: false,
+            onPressed: _busy ? null : _confirmForgotPinReset,
+          ),
+        ],
+      ],
+    );
+
+    final keypadBlock = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 320),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _KeypadRow(
+            keys: const ['1', '2', '3'],
+            height: keyHeight,
+            tileBg: tileBg,
+            onDigit: _onDigitTap,
+          ),
+          const SizedBox(height: 10),
+          _KeypadRow(
+            keys: const ['4', '5', '6'],
+            height: keyHeight,
+            tileBg: tileBg,
+            onDigit: _onDigitTap,
+          ),
+          const SizedBox(height: 10),
+          _KeypadRow(
+            keys: const ['7', '8', '9'],
+            height: keyHeight,
+            tileBg: tileBg,
+            onDigit: _onDigitTap,
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: showFingerprintUnlock
+                    ? _FingerprintKeyButton(
+                        height: keyHeight,
+                        tileBg: tileBg,
+                        busy: _biometricBusy,
+                        onTap: _busy ? null : _authenticateWithBiometric,
+                      )
+                    : SizedBox(height: keyHeight),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _KeypadDigitButton(
+                  digit: '0',
+                  height: keyHeight,
+                  tileBg: tileBg,
+                  onTap: () => _onDigitTap('0'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _BackspaceKeyButton(
+                  height: keyHeight,
+                  onTap: _onBackspace,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final useSplit = isTablet && constraints.maxWidth >= 560;
+        if (useSplit) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 28),
+                  child: copyBlock,
+                ),
+              ),
+              keypadBlock,
+            ],
+          );
+        }
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            copyBlock,
+            const SizedBox(height: 16),
+            keypadBlock,
+          ],
+        );
+      },
     );
   }
 }
@@ -715,10 +788,14 @@ class _FingerprintUnlockButton extends StatelessWidget {
 class _KeypadRow extends StatelessWidget {
   const _KeypadRow({
     required this.keys,
+    required this.height,
+    required this.tileBg,
     required this.onDigit,
   });
 
   final List<String> keys;
+  final double height;
+  final Color tileBg;
   final ValueChanged<String> onDigit;
 
   @override
@@ -729,10 +806,12 @@ class _KeypadRow extends StatelessWidget {
           Expanded(
             child: _KeypadDigitButton(
               digit: keys[i],
+              height: height,
+              tileBg: tileBg,
               onTap: () => onDigit(keys[i]),
             ),
           ),
-          if (i < keys.length - 1) const SizedBox(width: 12),
+          if (i < keys.length - 1) const SizedBox(width: 10),
         ],
       ],
     );
@@ -742,28 +821,37 @@ class _KeypadRow extends StatelessWidget {
 class _KeypadDigitButton extends StatelessWidget {
   const _KeypadDigitButton({
     required this.digit,
+    required this.height,
+    required this.tileBg,
     required this.onTap,
   });
 
   final String digit;
+  final double height;
+  final Color tileBg;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
+    final radius = BorderRadius.circular(20);
     return Material(
-      color: semantic.subtleSurface,
-      borderRadius: BorderRadius.circular(14),
+      color: tileBg,
+      borderRadius: radius,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        borderRadius: radius,
         child: SizedBox(
-          height: 46,
+          height: height,
           child: Center(
             child: Text(
               digit,
-              style: context.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
+              style: AmraustText.style(
+                size: 27,
+                weight: FontWeight.w600,
+                height: 1.0,
+                color: semantic.ink,
               ),
             ),
           ),
@@ -773,43 +861,100 @@ class _KeypadDigitButton extends StatelessWidget {
   }
 }
 
-class _KeypadActionButton extends StatelessWidget {
-  const _KeypadActionButton({
+class _FingerprintKeyButton extends StatelessWidget {
+  const _FingerprintKeyButton({
+    required this.height,
+    required this.tileBg,
+    required this.busy,
     required this.onTap,
-    this.label,
-    this.icon,
-    this.tooltip,
   });
 
-  final VoidCallback onTap;
-  final String? label;
-  final IconData? icon;
-  final String? tooltip;
+  final double height;
+  final Color tileBg;
+  final bool busy;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final child = Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(14),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          height: 46,
-          child: Center(
-            child: icon != null
-                ? Icon(icon, size: 22, color: context.colors.primary)
-                : Text(
-                    label ?? '',
-                    style: context.textTheme.labelLarge?.copyWith(
-                      color: context.colors.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+    final semantic = context.semantic;
+    final radius = BorderRadius.circular(20);
+    return Tooltip(
+      message: 'Use fingerprint',
+      child: Semantics(
+        button: true,
+        label: 'Use fingerprint',
+        child: Material(
+          key: const Key('cgpa_fingerprint_unlock_button'),
+          color: tileBg,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: radius,
+            child: SizedBox(
+              height: height,
+              child: Center(
+                child: busy
+                    ? SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: semantic.action,
+                        ),
+                      )
+                    : AmraustIcon(
+                        'fingerprint',
+                        size: 30,
+                        color: semantic.action,
+                      ),
+              ),
+            ),
           ),
         ),
       ),
     );
-    return tooltip != null ? Tooltip(message: tooltip!, child: child) : child;
+  }
+}
+
+class _BackspaceKeyButton extends StatelessWidget {
+  const _BackspaceKeyButton({
+    required this.height,
+    required this.onTap,
+  });
+
+  final double height;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final radius = BorderRadius.circular(20);
+    return Tooltip(
+      message: 'Delete',
+      child: Semantics(
+        button: true,
+        label: 'Delete',
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: radius,
+            child: SizedBox(
+              height: height,
+              child: Center(
+                child: AmraustIcon(
+                  'backspace',
+                  size: 27,
+                  color: semantic.ink,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
