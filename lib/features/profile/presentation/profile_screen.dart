@@ -3,15 +3,15 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
-import '../../../design/components/app_card.dart';
-import '../../../design/components/section_header.dart';
+import '../../../design/components/amraust_components.dart';
 import '../../../design/components/state_views.dart';
 import '../../../design/components/student_avatar.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
-import '../../../design/theme/app_theme.dart';
+import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 
+/// Flat Amraust Profile screen matching `42-profile` (phone + 2-col tablet).
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
@@ -20,205 +20,313 @@ class ProfileScreen extends ConsumerWidget {
     final profileAsync = ref.watch(profileProvider);
     final photoBytes = ref.watch(profilePhotoProvider).valueOrNull;
     final cgpaUnlocked = ref.watch(cgpaUnlockedProvider);
+    final semantic = context.semantic;
+    final isDark = context.isDarkMode;
+    final isLargeTablet = context.isLargeTablet;
+
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(
+        10,
+        isLargeTablet ? 20 : 10,
+        16,
+        isLargeTablet ? 14 : 10,
+      ),
+      child: Row(
+        children: [
+          Semantics(
+            button: true,
+            label: 'Back',
+            child: Tooltip(
+              message: 'Back',
+              child: InkWell(
+                onTap: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go('/more');
+                  }
+                },
+                customBorder: const CircleBorder(),
+                child: SizedBox(
+                  width: AmraustSizes.touchMin,
+                  height: AmraustSizes.touchMin,
+                  child: Center(
+                    child: AmraustIcon('back', size: 24, color: semantic.ink),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              'Profile',
+              style: AmraustText.pageTitle(
+                isTablet: isLargeTablet,
+                color: semantic.ink,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Student Profile')),
-      body: profileAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => ErrorStateView(
-          title: 'Could not load profile',
-          message: err.toString(),
-          onRetry: () => ref.invalidate(profileProvider),
-          onOpenPortal: () => context.push('/portal'),
-        ),
-        data: (profile) => AdaptiveContent(
-          maxWidth: 780,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.md,
-              AppSpacing.sm,
-              AppSpacing.md,
-              AppSpacing.xxl,
-            ),
+      body: SafeArea(
+        bottom: false,
+        child: Column(
           children: [
-            // Digital Student ID card with live IUMS photo
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: <Color>[Color(0xFF065F2D), Color(0xFF0C7B40)],
+            header,
+            Expanded(
+              child: profileAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (err, _) => ErrorStateView(
+                  title: 'Could not load profile',
+                  message: err.toString(),
+                  onRetry: () => ref.invalidate(profileProvider),
+                  showOpenPortalAction: true,
+                  onOpenPortal: () => context.push('/portal'),
                 ),
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-              ),
-              child: Row(
-                children: [
-                  StudentAvatar(
-                    initials: profile.initials,
-                    seed: profile.id,
-                    photoBytes: photoBytes,
-                    radius: 30,
-                    borderColor: Colors.white.withValues(alpha: 0.55),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                data: (profile) {
+                  final identityCard = AmraustCard(
+                    color: isDark ? semantic.card : semantic.tint,
+                    radius: AmraustRadii.hero,
+                    margin: EdgeInsets.zero,
+                    padding: const EdgeInsets.all(18),
+                    child: Row(
                       children: [
-                        Text(
-                          profile.name,
-                          style: context.textTheme.titleMedium?.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                          ),
+                        StudentAvatar(
+                          initials: profile.initials,
+                          seed: profile.id,
+                          photoBytes: photoBytes,
+                          radius: 36,
+                          borderColor: Colors.transparent,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'ID: ${profile.id}',
-                          style: AppTheme.tabularNumbersStyle(
-                            context.textTheme.bodyMedium!.copyWith(
-                              color: Colors.white.withValues(alpha: 0.9),
-                            ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                profile.name,
+                                style: AmraustText.style(
+                                  size: 23,
+                                  weight: FontWeight.w700,
+                                  height: 1.18,
+                                  color: semantic.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                'ID ${profile.id}',
+                                style: AmraustText.style(
+                                  size: 15.5,
+                                  weight: FontWeight.w400,
+                                  height: 1.3,
+                                  color: semantic.inkMuted,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
+                  );
 
-            const SectionHeader(title: 'Academic Information'),
-            const SizedBox(height: AppSpacing.xs),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  _DetailRow(
-                    icon: Icons.account_balance_outlined,
-                    label: 'Department',
-                    value: profile.department,
-                  ),
-                  const Divider(),
-                  _DetailRow(
-                    icon: Icons.timeline_rounded,
-                    label: 'Current Level',
-                    value: profile.yearSemester,
-                  ),
-                  const Divider(),
-                  _DetailRow(
-                    icon: Icons.groups_outlined,
-                    label: 'Section & Group',
-                    value: profile.section,
-                  ),
-                  const Divider(),
-                  _DetailRow(
-                    icon: Icons.supervisor_account_outlined,
-                    label: 'Academic Advisor',
-                    value: profile.advisor,
-                  ),
-                  const Divider(),
-                  _DetailRow(
-                    icon: Icons.verified_outlined,
-                    label: 'Academic Standing',
-                    value: cgpaUnlocked
-                        ? profile.standing
-                        : 'Locked (unlock in Results)',
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
+                  final academicSection = Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const AmraustSectionTitle(
+                        title: 'Academic',
+                        horizontalPadding: 0,
+                      ),
+                      _ProfileDetailRow(
+                        iconName: 'results-cap',
+                        label: 'Department',
+                        value: profile.department,
+                      ),
+                      _ProfileDetailRow(
+                        iconName: 'routine-calendar',
+                        label: 'Level',
+                        value: profile.yearSemester,
+                      ),
+                      _ProfileDetailRow(
+                        iconName: 'users',
+                        label: 'Section and lab group',
+                        value: profile.section,
+                      ),
+                      _ProfileDetailRow(
+                        iconName: 'user',
+                        label: 'Advisor',
+                        value: profile.advisor,
+                      ),
+                      _ProfileDetailRow(
+                        iconName: 'lock',
+                        label: 'Academic standing',
+                        value: cgpaUnlocked
+                            ? profile.standing
+                            : 'Unlock in Results',
+                        onTap: cgpaUnlocked
+                            ? null
+                            : () => context.go('/results'),
+                      ),
+                    ],
+                  );
 
-            const SectionHeader(title: 'Contact & Personal'),
-            const SizedBox(height: AppSpacing.xs),
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  _DetailRow(
-                    icon: Icons.email_outlined,
-                    label: 'University Email',
-                    value: profile.email,
-                  ),
-                  const Divider(),
-                  _DetailRow(
-                    icon: Icons.phone_outlined,
-                    label: 'Mobile',
-                    value: profile.phone,
-                  ),
-                  const Divider(),
-                  _DetailRow(
-                    icon: Icons.bloodtype_outlined,
-                    label: 'Blood Group',
-                    value: profile.bloodGroup,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
+                  final contactSection = Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AmraustSectionTitle(
+                        title: 'Contact',
+                        topPadding: isLargeTablet ? 0 : AmraustSpacing.sectionTop,
+                        horizontalPadding: 0,
+                      ),
+                      _ProfileDetailRow(
+                        iconName: 'feedback',
+                        label: 'University email',
+                        value: profile.email,
+                      ),
+                      _ProfileDetailRow(
+                        iconName: 'phone',
+                        label: 'Mobile',
+                        value: profile.phone,
+                      ),
+                      _ProfileDetailRow(
+                        iconName: 'info',
+                        label: 'Blood group',
+                        value: profile.bloodGroup,
+                      ),
+                    ],
+                  );
 
-            const SectionHeader(title: 'Account'),
-            const SizedBox(height: AppSpacing.xs),
-            AppCard(
-              padding: EdgeInsets.zero,
-              borderColor: context.semantic.danger.withValues(alpha: 0.25),
-              child: ListTile(
-                leading: Icon(
-                  Icons.logout_rounded,
-                  color: context.semantic.danger,
-                ),
-                title: Text(
-                  'Sign Out',
-                  style: TextStyle(
-                    color: context.semantic.danger,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                trailing: Icon(
-                  Icons.chevron_right_rounded,
-                  color: context.semantic.danger.withValues(alpha: 0.7),
-                ),
-                onTap: () async {
-                  await ref.read(appSessionProvider.notifier).signOut();
-                  if (context.mounted) {
-                    context.go('/login');
+                  final signOutButton = Padding(
+                    padding: const EdgeInsets.only(top: 24),
+                    child: AmraustButton(
+                      label: 'Sign out',
+                      variant: AmraustButtonVariant.danger,
+                      onPressed: () async {
+                        await ref.read(appSessionProvider.notifier).signOut();
+                        if (context.mounted) {
+                          context.go('/login');
+                        }
+                      },
+                    ),
+                  );
+
+                  if (isLargeTablet) {
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(
+                        AmraustSpacing.pageSide,
+                        4,
+                        AmraustSpacing.pageSide,
+                        32,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                identityCard,
+                                academicSection,
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 28),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                contactSection,
+                                signOutButton,
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
                   }
+
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(
+                      AmraustSpacing.pageSide,
+                      4,
+                      AmraustSpacing.pageSide,
+                      32,
+                    ),
+                    child: AdaptiveContent(
+                      maxWidth: 640,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          identityCard,
+                          academicSection,
+                          contactSection,
+                          signOutButton,
+                        ],
+                      ),
+                    ),
+                  );
                 },
               ),
             ),
           ],
-          ),
         ),
       ),
     );
   }
 }
 
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({
-    required this.icon,
+class _ProfileDetailRow extends StatelessWidget {
+  const _ProfileDetailRow({
+    required this.iconName,
     required this.label,
     required this.value,
+    this.onTap,
   });
 
-  final IconData icon;
+  final String iconName;
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: Icon(icon, color: context.colors.primary),
-      title: Text(label, style: context.textTheme.bodySmall),
-      subtitle: Text(
-        value,
-        style: context.textTheme.bodyLarge?.copyWith(
-          fontWeight: FontWeight.w600,
-        ),
+    final semantic = context.semantic;
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: AmraustSpacing.rowVertical),
+      child: Row(
+        children: [
+          AmraustIconTile(iconName: iconName),
+          const SizedBox(width: AmraustSpacing.rowGap),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  value,
+                  style: AmraustText.rowTitle(color: semantic.ink),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
+    );
+
+    if (onTap == null) return row;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AmraustRadii.tile),
+      child: row,
     );
   }
 }

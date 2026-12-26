@@ -58,3 +58,6 @@ backend/worker/.dev.vars
 backend/worker/node_modules/
 backend/test/node_modules/
 **/*firebase-adminsdk*.json
+
+# Local UI handoff reference bundle (never commit to public repo)
+amraust-handoff/

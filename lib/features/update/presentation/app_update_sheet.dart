@@ -5,13 +5,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/update/app_update_models.dart';
 import '../../../core/update/app_update_service.dart';
+import '../../../design/components/amraust_components.dart';
 import '../../../design/theme/app_semantic_colors.dart';
+import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 
 BuildContext? _activeUpdateSheetHostContext;
 int _activeUpdateSheetToken = 0;
 
-/// Shows the Material 3 in-app update sheet for a verified GitHub Release.
+/// Shows the flat Amraust in-app update sheet (phone) or centered 520dp dialog
+/// (tablet) for a verified GitHub Release (`48-update`, `49-update-progress`).
 Future<void> showAppUpdateSheet({
   required BuildContext context,
   required AppUpdateService service,
@@ -24,14 +27,8 @@ Future<void> showAppUpdateSheet({
   final token = ++_activeUpdateSheetToken;
   _activeUpdateSheetHostContext = context;
   try {
-    await showModalBottomSheet<void>(
+    await showAmraustSheetOrDialog<void>(
       context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
-      ),
       builder: (_) => _AppUpdateSheet(
         service: service,
         update: update,
@@ -253,267 +250,251 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
     _cancelToken?.cancel('User cancelled update download');
   }
 
+  String _cleanVersion(AppVersion v) => '${v.major}.${v.minor}.${v.patch}';
+
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
-    final primary = context.colors.primary;
+    final isDark = context.isDarkMode;
     final isDownloading = _phase == _UpdateSheetPhase.downloading;
     final update = widget.update;
+    final newVersion = _cleanVersion(update.version);
+    final oldVersion = _cleanVersion(update.currentVersion);
     final progressValue =
         (_totalBytes > 0) ? (_receivedBytes / _totalBytes).clamp(0.0, 1.0) : null;
     final percentText =
-        progressValue != null ? '${(progressValue * 100).round()}%' : null;
+        progressValue != null ? '${(progressValue * 100).round()}%' : '...';
     final receivedMb = (_receivedBytes / (1024 * 1024)).toStringAsFixed(1);
     final totalMb = _totalBytes > 0
         ? (_totalBytes / (1024 * 1024)).toStringAsFixed(1)
         : null;
 
+    final title = switch (_phase) {
+      _UpdateSheetPhase.ready => 'Version $newVersion is ready',
+      _UpdateSheetPhase.downloading => 'Downloading version $newVersion',
+      _UpdateSheetPhase.needsPermission => 'Allow app updates',
+      _UpdateSheetPhase.installerOpened => 'Ready to install',
+      _UpdateSheetPhase.signatureMismatch => 'Reinstall required',
+      _UpdateSheetPhase.error => 'Update failed',
+    };
+
     return PopScope(
       canPop: !isDownloading,
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.xs,
-            AppSpacing.lg,
-            AppSpacing.xl,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: AmraustText.sheetTitle(color: semantic.ink),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 62,
-                  height: 62,
-                  decoration: BoxDecoration(
-                    color: _phase == _UpdateSheetPhase.signatureMismatch ||
-                            _phase == _UpdateSheetPhase.error
-                        ? semantic.dangerContainer
-                        : semantic.successContainer,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    switch (_phase) {
-                      _UpdateSheetPhase.needsPermission =>
-                        Icons.security_rounded,
-                      _UpdateSheetPhase.downloading =>
-                        Icons.downloading_rounded,
-                      _UpdateSheetPhase.installerOpened =>
-                        Icons.check_circle_outline_rounded,
-                      _UpdateSheetPhase.signatureMismatch =>
-                        Icons.gpp_maybe_outlined,
-                      _UpdateSheetPhase.error => Icons.error_outline_rounded,
-                      _UpdateSheetPhase.ready => Icons.system_update_rounded,
-                    },
-                    size: 32,
-                    color: _phase == _UpdateSheetPhase.signatureMismatch ||
-                            _phase == _UpdateSheetPhase.error
-                        ? semantic.danger
-                        : primary,
-                  ),
-                ),
+          if (_phase == _UpdateSheetPhase.ready) ...[
+            const SizedBox(height: 6),
+            Text(
+              'You have $oldVersion · ${update.asset.formattedSize}',
+              style: AmraustText.style(
+                size: 16,
+                weight: FontWeight.w400,
+                height: 1.3,
+                color: semantic.inkMuted,
               ),
-              const SizedBox(height: AppSpacing.sm + 2),
-              Text(
-                switch (_phase) {
-                  _UpdateSheetPhase.needsPermission => 'Allow App Updates',
-                  _UpdateSheetPhase.downloading => 'Downloading Update',
-                  _UpdateSheetPhase.installerOpened => 'Ready to Install',
-                  _UpdateSheetPhase.signatureMismatch =>
-                    'Reinstall Required',
-                  _UpdateSheetPhase.error => 'Update Failed',
-                  _UpdateSheetPhase.ready => 'Update Available',
-                },
-                style: context.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 6,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
+            ),
+            const SizedBox(height: 18),
+            for (var i = 0; i < update.highlights.length; i++) ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${update.currentVersion.displayLabel} → ${update.version.displayLabel}',
-                    style: context.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: primary,
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: AmraustIcon(
+                      'check',
+                      size: 21,
+                      color: semantic.action,
                     ),
                   ),
-                  Text(
-                    '· ${update.asset.formattedSize}',
-                    style: context.textTheme.bodySmall,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      update.highlights[i],
+                      style: AmraustText.body(color: semantic.ink),
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: AppSpacing.md),
-
-              if (_phase == _UpdateSheetPhase.ready) ...[
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 200),
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  decoration: BoxDecoration(
-                    color: semantic.subtleSurface,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    border: Border.all(color: semantic.cardBorder),
-                  ),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (var i = 0; i < update.highlights.length; i++) ...[
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(top: 7),
-                                child: Container(
-                                  width: 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    color: primary,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  update.highlights[i],
-                                  style: context.textTheme.bodyMedium,
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (i < update.highlights.length - 1)
-                            const SizedBox(height: 8),
-                        ],
-                      ],
+              if (i < update.highlights.length - 1) const SizedBox(height: 10),
+            ],
+            const SizedBox(height: 18),
+            Text(
+              'Your sign-in, PIN and saved data stay as they are.',
+              style: AmraustText.style(
+                size: 16,
+                weight: FontWeight.w400,
+                height: 1.4,
+                color: semantic.inkMuted,
+              ),
+            ),
+            const SizedBox(height: 20),
+            AmraustButton(
+              label: 'Update now',
+              iconName: 'download',
+              onPressed: _onUpdatePressed,
+            ),
+            const SizedBox(height: 6),
+            AmraustButton(
+              label: 'Later',
+              variant: AmraustButtonVariant.text,
+              onPressed: _onLaterPressed,
+            ),
+          ] else if (_phase == _UpdateSheetPhase.downloading) ...[
+            const SizedBox(height: 18),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      percentText,
+                      style: AmraustText.style(
+                        size: 40,
+                        weight: FontWeight.w800,
+                        width: 84,
+                        height: 1.0,
+                        color: semantic.action,
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: AppSpacing.lg),
-                FilledButton.icon(
-                  onPressed: _onUpdatePressed,
-                  icon: const Icon(Icons.download_rounded),
-                  label: const Text('Update Now'),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                TextButton(
-                  onPressed: _onLaterPressed,
-                  child: const Text('Later'),
-                ),
-              ] else if (_phase == _UpdateSheetPhase.needsPermission) ...[
-                Text(
-                  'Allow amraust to install updates. Your saved login and PIN stay safe.',
-                  style: context.textTheme.bodySmall,
-                  textAlign: TextAlign.center,
-                ),
-                if (_errorMessage != null) ...[
-                  const SizedBox(height: AppSpacing.sm),
-                  Text(
-                    _errorMessage!,
-                    style: context.textTheme.labelSmall?.copyWith(
-                      color: semantic.danger,
-                      fontWeight: FontWeight.w700,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      totalMb != null
+                          ? '$receivedMb of $totalMb MB'
+                          : '$receivedMb MB',
+                      textAlign: TextAlign.end,
+                      maxLines: 2,
+                      style: AmraustText.style(
+                        size: 16,
+                        weight: FontWeight.w400,
+                        height: 1.3,
+                        color: semantic.inkMuted,
+                      ),
                     ),
-                    textAlign: TextAlign.center,
                   ),
-                ],
-                const SizedBox(height: AppSpacing.lg),
-                FilledButton.icon(
-                  onPressed: _openPermissionSettings,
-                  icon: const Icon(Icons.settings_outlined),
-                  label: const Text('Allow & Continue'),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Cancel'),
-                ),
-              ] else if (_phase == _UpdateSheetPhase.downloading) ...[
-                LinearProgressIndicator(
-                  value: progressValue,
-                  minHeight: 8,
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
-                ),
-                const SizedBox(height: AppSpacing.xs + 2),
-                Text(
-                  totalMb != null
-                      ? '${percentText ?? ''} · $receivedMb MB / $totalMb MB'
-                      : '$receivedMb MB downloaded...',
-                  style: context.textTheme.labelMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Text(
-                  'Verifying package integrity…',
-                  style: context.textTheme.bodySmall,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.md),
-                OutlinedButton(
-                  onPressed: _onCancelDownload,
-                  child: const Text('Cancel'),
-                ),
-              ] else if (_phase == _UpdateSheetPhase.installerOpened) ...[
-                Text(
-                  'Tap Update to finish. Your login and PIN stay intact.',
-                  style: context.textTheme.bodySmall,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                if (_downloadedPath != null)
-                  FilledButton.icon(
-                    onPressed: () => _launchInstaller(_downloadedPath!),
-                    icon: const Icon(Icons.install_mobile_rounded),
-                    label: const Text('Install Again'),
-                  ),
-                const SizedBox(height: AppSpacing.xs),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Done'),
-                ),
-              ] else if (_phase == _UpdateSheetPhase.signatureMismatch) ...[
-                Text(
-                  _errorMessage ??
-                      'This update was signed with a different certificate. Uninstall the current app first to install this release.',
-                  style: context.textTheme.bodySmall,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                FilledButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('OK'),
-                ),
-              ] else ...[
-                Text(
-                  _errorMessage ?? 'Could not update right now. Please try again.',
-                  style: context.textTheme.bodySmall,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                FilledButton.icon(
-                  onPressed: _onUpdatePressed,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('Retry'),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Close'),
                 ),
               ],
+            ),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: progressValue,
+                minHeight: 6,
+                backgroundColor: semantic.progressTrack,
+                valueColor: AlwaysStoppedAnimation<Color>(semantic.fill),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Android asks you to confirm the install when this finishes.',
+              style: AmraustText.style(
+                size: 16,
+                weight: FontWeight.w400,
+                height: 1.4,
+                color: semantic.inkMuted,
+              ),
+            ),
+            const SizedBox(height: 20),
+            AmraustButton(
+              label: 'Cancel download',
+              variant: AmraustButtonVariant.secondary,
+              onDarkSurface: isDark,
+              onPressed: _onCancelDownload,
+            ),
+          ] else if (_phase == _UpdateSheetPhase.needsPermission) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Allow amraust to install updates. Your saved sign-in and PIN stay safe.',
+              style: AmraustText.body(color: semantic.inkMuted),
+            ),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                style: AmraustText.rowSubtitle(color: semantic.danger),
+              ),
             ],
-          ),
-        ),
+            const SizedBox(height: 22),
+            AmraustButton(
+              label: 'Allow & continue',
+              iconName: 'settings',
+              onPressed: _openPermissionSettings,
+            ),
+            const SizedBox(height: 6),
+            AmraustButton(
+              label: 'Cancel',
+              variant: AmraustButtonVariant.text,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ] else if (_phase == _UpdateSheetPhase.installerOpened) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Tap Update to finish. Your sign-in and PIN stay intact.',
+              style: AmraustText.body(color: semantic.inkMuted),
+            ),
+            const SizedBox(height: 22),
+            if (_downloadedPath != null)
+              AmraustButton(
+                label: 'Install again',
+                onPressed: () => _launchInstaller(_downloadedPath!),
+              ),
+            const SizedBox(height: 6),
+            AmraustButton(
+              label: 'Done',
+              variant: AmraustButtonVariant.text,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ] else if (_phase == _UpdateSheetPhase.signatureMismatch) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: semantic.dangerTint,
+                borderRadius: BorderRadius.circular(AmraustRadii.field),
+              ),
+              child: Text(
+                _errorMessage ??
+                    'This update was signed with a different certificate. Uninstall the current app first to install this release.',
+                style: AmraustText.body(color: semantic.danger),
+              ),
+            ),
+            const SizedBox(height: 22),
+            AmraustButton(
+              label: 'OK',
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ] else ...[
+            const SizedBox(height: 10),
+            Text(
+              _errorMessage ?? 'Could not update right now. Please try again.',
+              style: AmraustText.body(color: semantic.danger),
+            ),
+            const SizedBox(height: 22),
+            AmraustButton(
+              label: 'Retry',
+              onPressed: _onUpdatePressed,
+            ),
+            const SizedBox(height: 6),
+            AmraustButton(
+              label: 'Close',
+              variant: AmraustButtonVariant.text,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+        ],
       ),
     );
   }

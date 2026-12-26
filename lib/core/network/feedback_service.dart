@@ -58,12 +58,16 @@ class FeedbackService {
   }) {
     final cleanName =
         senderName.trim().isNotEmpty ? senderName.trim() : 'AUST Student';
+    final cleanCategory = category.trim().isNotEmpty ? category.trim() : 'General';
+    final cleanMessage = message
+        .trim()
+        .replaceAll('\r\n', '\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n');
     return (StringBuffer()
           ..writeln('Sender: $cleanName')
-          ..writeln('Topic: $category')
-          ..writeln('Subject: $subject')
-          ..writeln('---')
-          ..write(message.trim()))
+          ..writeln('Category: $cleanCategory')
+          ..writeln()
+          ..write(cleanMessage))
         .toString();
   }
 

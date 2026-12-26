@@ -1,5 +1,6 @@
 import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/design/components/amraust_components.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/features/payments/presentation/payments_screen.dart';
 import 'package:aust_iums/features/results/presentation/results_screen.dart';
@@ -36,7 +37,7 @@ Future<Widget> _buildTestApp({
 
 void main() {
   testWidgets(
-      'ResultsScreen starts collapsed, toggles course details per semester, and resets when locked',
+      'ResultsScreen starts on overview without course details, opens SemesterDetailScreen on tap, and locks back to PIN view',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -50,64 +51,50 @@ void main() {
 
     final listScrollable = find.byType(Scrollable).first;
     await tester.scrollUntilVisible(
-      find.text('Semester Breakdown'),
+      find.text('Semesters'),
       200,
       scrollable: listScrollable,
     );
     await tester.pumpAndSettle();
 
     expect(find.text('3rd Year · 1st Semester (Spring 2026)'), findsOneWidget);
-    expect(find.text('Show details'), findsWidgets);
-    expect(find.text('Hide details'), findsNothing);
     expect(find.text('CSE3101'), findsNothing);
     expect(find.text('Database Management Systems'), findsNothing);
     expect(find.text('CSE2201'), findsNothing);
 
-    await tester.scrollUntilVisible(
-      find.text('Show details').first,
-      120,
-      scrollable: listScrollable,
-    );
+    await tester.tap(find.text('3rd Year · 1st Semester (Spring 2026)'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Show details').first);
-    await tester.pumpAndSettle();
-
-    expect(find.text('CSE3101'), findsOneWidget);
+    expect(find.text('Grades'), findsOneWidget);
+    expect(find.textContaining('CSE3101'), findsOneWidget);
     expect(find.text('Database Management Systems'), findsOneWidget);
-    expect(find.text('Hide details'), findsOneWidget);
     expect(find.text('CSE2201'), findsNothing);
 
-    await tester.tap(find.text('Hide details'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
-    expect(find.text('CSE3101'), findsNothing);
-    expect(find.text('Hide details'), findsNothing);
+    expect(find.textContaining('CSE3101'), findsNothing);
+    expect(find.text('Semesters'), findsOneWidget);
 
-    // Expand again, then lock and re-unlock to verify expanded state resets.
-    await tester.tap(find.text('Show details').first);
-    await tester.pumpAndSettle();
-    expect(find.text('CSE3101'), findsOneWidget);
-
+    // Lock Results and confirm PIN view appears
     final container = ProviderScope.containerOf(
       tester.element(find.byType(ResultsScreen)),
     );
-    await tester.tap(find.byIcon(Icons.lock_outline_rounded));
+    await tester.ensureVisible(find.byTooltip('Lock Results'));
     await tester.pumpAndSettle();
-    expect(find.text('Results Protected'), findsOneWidget);
+    await tester.tap(find.byTooltip('Lock Results'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Choose a 4-digit PIN').evaluate().isNotEmpty ||
+          find.text('Enter your PIN to see your results').evaluate().isNotEmpty,
+      isTrue,
+    );
 
     container.read(cgpaUnlockedProvider.notifier).state = true;
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      find.text('Semester Breakdown'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('CSE3101'), findsNothing);
-    expect(find.text('Hide details'), findsNothing);
+    expect(find.text('Semesters'), findsOneWidget);
+    expect(find.textContaining('CSE3101'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -134,38 +121,47 @@ void main() {
 
     expect(find.text('Fall 2026'), findsOneWidget);
     expect(find.text('Spring 2026'), findsOneWidget);
-    expect(find.text('Show details'), findsNWidgets(2));
-    expect(find.text('Hide details'), findsNothing);
-    expect(
-      find.text('3rd Year 2nd Sem · Tuition (2nd Installment)'),
-      findsNothing,
-    );
+    // DemoIumsRepository omits semesterSortKey, so "Spring 2026" sorts first
+    // (expanded by default) and "Fall 2026" starts collapsed ("Show 2 payments").
+    expect(find.text('Show 2 payments'), findsOneWidget);
+    expect(find.text('Hide payments'), findsOneWidget);
     expect(
       find.text('3rd Year 1st Sem · Final Exam & Lab Fee'),
-      findsNothing,
+      findsOneWidget,
     );
-
-    // DemoIumsRepository records omit semesterSortKey, so "Spring 2026" sorts
-    // before "Fall 2026". Tap "Fall 2026" directly to expand that semester.
-    await tester.tap(find.text('Fall 2026'));
-    await tester.pumpAndSettle();
-
+    // The due item appears once in the top You owe hero card; Fall 2026's
+    // ledger rows remain collapsed until expanded.
     expect(
       find.text('3rd Year 2nd Sem · Tuition (2nd Installment)'),
       findsOneWidget,
     );
     expect(
       find.text('3rd Year 2nd Sem · Registration & 1st Installment'),
-      findsOneWidget,
-    );
-    expect(find.text('Hide details'), findsOneWidget);
-    expect(
-      find.text('3rd Year 1st Sem · Final Exam & Lab Fee'),
       findsNothing,
     );
 
-    // Filter to Due only while Fall 2026 is expanded.
-    final dueChip = find.widgetWithText(ChoiceChip, 'Due');
+    // Expand Fall 2026.
+    await tester.scrollUntilVisible(
+      find.text('Show 2 payments'),
+      200,
+      scrollable: listScrollable,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show 2 payments'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('3rd Year 2nd Sem · Tuition (2nd Installment)'),
+      findsNWidgets(2),
+    );
+    expect(
+      find.text('3rd Year 2nd Sem · Registration & 1st Installment'),
+      findsOneWidget,
+    );
+    expect(find.text('Hide payments'), findsNWidgets(2));
+
+    // Filter to Due only.
+    final dueChip = find.widgetWithText(AmraustChip, 'Due');
     await tester.scrollUntilVisible(
       dueChip,
       -200,
@@ -177,30 +173,29 @@ void main() {
 
     expect(
       find.text('3rd Year 2nd Sem · Tuition (2nd Installment)'),
-      findsOneWidget,
+      findsNWidgets(2),
     );
     expect(
       find.text('3rd Year 2nd Sem · Registration & 1st Installment'),
       findsNothing,
     );
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'All'));
+    await tester.tap(find.widgetWithText(AmraustChip, 'All'));
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
-      find.text('Hide details'),
+      find.text('Hide payments').first,
       200,
       scrollable: listScrollable,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Hide details'));
+    await tester.tap(find.text('Hide payments').first);
     await tester.pumpAndSettle();
 
     expect(
-      find.text('3rd Year 2nd Sem · Tuition (2nd Installment)'),
+      find.text('3rd Year 1st Sem · Final Exam & Lab Fee'),
       findsNothing,
     );
-    expect(find.text('Hide details'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

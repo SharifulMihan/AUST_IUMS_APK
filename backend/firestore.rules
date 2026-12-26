@@ -42,6 +42,38 @@ rules_version = '2';
 //   - createdAt: timestamp (required, == request.time)
 //   - (readable and deletable by admins; owner can read own report in same section)
 //
+// Collection: clubs
+// Document ID: {clubId}
+// Fields (server-managed by Cloudflare Worker; no PII or secrets):
+//   - Public-to-authenticated club directory metadata
+//   - (readable by any authenticated user; all client writes denied)
+//
+// Collection: clubs/{clubId}/posts
+// Document ID: {postId}
+// Fields (server-managed by Cloudflare Worker; no author PII):
+//   - status: string ('active' required for non-admin reads)
+//   - clubId: string (indexed for collectionGroup 'posts' filtering)
+//   - kind: string (indexed for collectionGroup 'posts' filtering)
+//   - createdAt: timestamp (indexed for feed ordering)
+//   - (readable by admins, or authenticated users when status == 'active';
+//      collectionGroup 'posts' read mirrors the same condition; all client writes denied)
+//
+// Collection: clubs/{clubId}/coordinators
+// Document ID: {uid} (Firebase Auth UID)
+// Fields (server-managed by Cloudflare Worker):
+//   - active: bool (indexed for coordinator queries)
+//   - joinedAt: timestamp (indexed for coordinator ordering)
+//   - (readable by admins or the matching owner uid; all client writes denied)
+//
+// Server-Only Collections (all client reads and writes denied; accessed only
+// via the Cloudflare Worker service account):
+//   - clubPostAuthors/{postId}: maps club posts to their author (isolates PII/UID)
+//   - clubCodes/{codeHash}: hashed club join codes (indexed by clubId, active)
+//   - clubCodeTries/{key}: join code attempt / rate-limit tracking
+//   - clubPostRequests/{requestId}: post creation request / idempotency tracking
+//   - clubPosterUploads/{posterId}: uploaded poster metadata tracking
+//   - clubDailyPostCounts/{key}: per-day club post quota tracking
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -386,6 +418,53 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isAdmin() && isValidSectionKey(sectionKey);
       }
+    }
+
+    // ── Amraust Clubs Rules (all writes server-managed by Cloudflare Worker) ──
+
+    match /clubs/{clubId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+
+      match /posts/{postId} {
+        allow read: if isAdmin() || (isAuthenticated() && resource.data.status == 'active');
+        allow write: if false;
+      }
+
+      match /coordinators/{uid} {
+        allow read: if isAdmin() || isOwner(uid);
+        allow write: if false;
+      }
+    }
+
+    // Collection group rule for the unified student/admin Clubs feed.
+    match /{path=**}/posts/{postId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.status == 'active');
+    }
+
+    // Explicit server-only deny blocks (Cloudflare Worker service account only).
+    match /clubPostAuthors/{postId} {
+      allow read, write: if false;
+    }
+
+    match /clubCodes/{codeHash} {
+      allow read, write: if false;
+    }
+
+    match /clubCodeTries/{key} {
+      allow read, write: if false;
+    }
+
+    match /clubPostRequests/{requestId} {
+      allow read, write: if false;
+    }
+
+    match /clubPosterUploads/{posterId} {
+      allow read, write: if false;
+    }
+
+    match /clubDailyPostCounts/{key} {
+      allow read, write: if false;
     }
 
     // Default deny everything else.

@@ -59,6 +59,41 @@ void main() {
       );
       expect(
         PushDeepLink.resolveFromData(
+          const <String, dynamic>{
+            'type': 'club_post',
+            'clubId': 'austpic',
+            'postId': 'post_1234',
+          },
+        ),
+        '/clubs/austpic/posts/post_1234',
+      );
+      expect(
+        PushDeepLink.resolveFromData(
+          const <String, dynamic>{'type': 'club_post', 'clubId': 'bad!'},
+        ),
+        '/clubs',
+      );
+      expect(
+        PushDeepLink.resolveFromData(
+          const <String, dynamic>{'type': 'app_update'},
+        ),
+        '/whats-new',
+      );
+      expect(
+        PushDeepLink.resolveFromLocalPayload('club_post:austrc:robo2026'),
+        '/clubs/austrc/posts/robo2026',
+      );
+      expect(
+        PushDeepLink.channelForType(PushMessageTypes.clubPost),
+        NotificationChannels.clubsId,
+      );
+      expect(
+        TopicNames.forClub('austpic'),
+        'club_austpic',
+      );
+      expect(TopicNames.forClub('BAD ID!'), isNull);
+      expect(
+        PushDeepLink.resolveFromData(
           const <String, dynamic>{'type': 'data_updated'},
         ),
         isNull,
@@ -282,6 +317,51 @@ void main() {
         sectionKey: null,
       );
       expect(service.debugLastSectionKey, isNull);
+    });
+
+    test('syncs club_<clubId> topics on follow/unfollow and mutes them when clubsEnabled is false',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      final transport = _FakeTopicTransport();
+      final service = PushService(
+        notificationService: ExamNotificationService(),
+        prefs: prefs,
+        transport: transport,
+      );
+
+      // Subscribe all 3 default followed clubs.
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        followedClubIds: const <String>{'austpic', 'austidc', 'austrc'},
+      );
+      expect(
+        transport.subscribed,
+        containsAll(<String>['club_austpic', 'club_austidc', 'club_austrc']),
+      );
+
+      // Unfollow austidc -> unsubscribes club_austidc only.
+      transport.subscribed.clear();
+      transport.unsubscribed.clear();
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        followedClubIds: const <String>{'austpic', 'austrc'},
+      );
+      expect(transport.unsubscribed, <String>['club_austidc']);
+      expect(prefs.subscribedClubTopics, <String>{'club_austpic', 'club_austrc'});
+
+      // Mute club announcements -> unsubscribes all remaining club topics.
+      transport.unsubscribed.clear();
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults().copyWith(
+          clubsEnabled: false,
+        ),
+      );
+      expect(
+        transport.unsubscribed,
+        containsAll(<String>['club_austpic', 'club_austrc']),
+      );
+      expect(prefs.subscribedClubTopics, isEmpty);
     });
   });
 

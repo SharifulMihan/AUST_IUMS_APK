@@ -564,3 +564,197 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
     await assertSucceeds(deleteDoc(reportedRef));
   });
 });
+
+describe('Clubs Firestore Security Rules (Phase 8)', () => {
+  async function seedClubFixture() {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'admins', 'real_admin'), { active: true });
+      await setDoc(doc(db, 'clubs', 'austpic'), {
+        name: 'AUSTPIC',
+        fullName: 'AUST Programming and Informatics Club',
+        color: '#2456E6',
+        icon: 'austpic-code',
+        active: true,
+      });
+      await setDoc(doc(db, 'clubs', 'austpic', 'posts', 'p_active'), {
+        clubId: 'austpic',
+        kind: 'announcement',
+        title: 'Orientation',
+        details: 'Room 7A04',
+        eventAt: null,
+        hasTime: false,
+        place: '7A04',
+        posterUrl: null,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+        status: 'active',
+      });
+      await setDoc(doc(db, 'clubs', 'austpic', 'posts', 'p_removed'), {
+        clubId: 'austpic',
+        kind: 'announcement',
+        title: 'Cancelled Event',
+        details: '',
+        eventAt: null,
+        hasTime: false,
+        place: '',
+        posterUrl: null,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+        status: 'removed',
+      });
+      await setDoc(doc(db, 'clubs', 'austpic', 'coordinators', 'coord_a'), {
+        active: true,
+        joinedAt: Timestamp.now(),
+      });
+      await setDoc(doc(db, 'clubs', 'austpic', 'coordinators', 'coord_b'), {
+        active: true,
+        joinedAt: Timestamp.now(),
+      });
+      await setDoc(doc(db, 'clubPostAuthors', 'p_active'), {
+        uid: 'coord_a',
+        clubId: 'austpic',
+      });
+      await setDoc(doc(db, 'clubCodes', 'hash_123'), {
+        clubId: 'austpic',
+        active: true,
+        createdAt: Timestamp.now(),
+      });
+      await setDoc(doc(db, 'clubCodeTries', 'uid_student_1'), {
+        wrong: 2,
+        resetAt: futureTimestamp(1),
+      });
+      await setDoc(doc(db, 'clubPostRequests', 'coord_a_req123456'), {
+        clubId: 'austpic',
+        postId: 'p_active',
+        uid: 'coord_a',
+      });
+      await setDoc(doc(db, 'clubPosterUploads', 'poster_1'), {
+        clubId: 'austpic',
+        uid: 'coord_a',
+        url: 'https://abc.public.blob.vercel-storage.com/p.jpg',
+      });
+      await setDoc(doc(db, 'clubDailyPostCounts', `austpic_${TODAY}`), {
+        clubId: 'austpic',
+        day: TODAY,
+        count: 1,
+      });
+    });
+  }
+
+  it('denies unauthenticated access to all club collections', async () => {
+    await seedClubFixture();
+    const anon = testEnv.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(anon, 'clubs', 'austpic')));
+    await assertFails(getDoc(doc(anon, 'clubs', 'austpic', 'posts', 'p_active')));
+    await assertFails(getDoc(doc(anon, 'clubs', 'austpic', 'coordinators', 'coord_a')));
+    await assertFails(getDoc(doc(anon, 'clubCodes', 'hash_123')));
+    await assertFails(getDoc(doc(anon, 'clubCodeTries', 'uid_student_1')));
+    await assertFails(getDoc(doc(anon, 'clubPostAuthors', 'p_active')));
+  });
+
+  it('lets signed-in students read clubs and active posts, but blocks removed posts and all writes', async () => {
+    await seedClubFixture();
+    const studentDb = testEnv.authenticatedContext('student_1').firestore();
+    const coordDb = testEnv.authenticatedContext('coord_a').firestore();
+
+    await assertSucceeds(getDoc(doc(studentDb, 'clubs', 'austpic')));
+    await assertSucceeds(getDoc(doc(studentDb, 'clubs', 'austpic', 'posts', 'p_active')));
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(studentDb, 'clubs', 'austpic', 'posts'),
+          where('status', '==', 'active'),
+          orderBy('createdAt', 'desc'),
+          limit(30),
+        ),
+      ),
+    );
+    await assertSucceeds(
+      getDocs(
+        query(
+          collectionGroup(studentDb, 'posts'),
+          where('status', '==', 'active'),
+          orderBy('createdAt', 'desc'),
+          limit(30),
+        ),
+      ),
+    );
+
+    // Removed posts are hidden from students.
+    await assertFails(getDoc(doc(studentDb, 'clubs', 'austpic', 'posts', 'p_removed')));
+
+    // Even an active coordinator cannot write clubs, posts, or coordinators directly.
+    await assertFails(
+      setDoc(doc(coordDb, 'clubs', 'austpic', 'posts', 'forged'), {
+        clubId: 'austpic',
+        kind: 'announcement',
+        title: 'Forged',
+        status: 'active',
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(coordDb, 'clubs', 'austpic', 'posts', 'p_active'), { title: 'Edited' }),
+    );
+    await assertFails(deleteDoc(doc(coordDb, 'clubs', 'austpic', 'posts', 'p_active')));
+    await assertFails(
+      setDoc(doc(coordDb, 'clubs', 'austpic', 'coordinators', 'student_1'), {
+        active: true,
+        joinedAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(coordDb, 'clubs', 'austpic'), { name: 'Hacked' }),
+    );
+  });
+
+  it('lets coordinators read only their own coordinator doc and admins read all club docs read-only', async () => {
+    await seedClubFixture();
+    const coordADb = testEnv.authenticatedContext('coord_a').firestore();
+    const adminDb = testEnv
+      .authenticatedContext('real_admin', {
+        firebase: { sign_in_provider: 'password' },
+      })
+      .firestore();
+
+    await assertSucceeds(getDoc(doc(coordADb, 'clubs', 'austpic', 'coordinators', 'coord_a')));
+    await assertFails(getDoc(doc(coordADb, 'clubs', 'austpic', 'coordinators', 'coord_b')));
+    await assertFails(getDocs(collection(coordADb, 'clubs', 'austpic', 'coordinators')));
+
+    // Admin can read removed posts and list coordinators, but still cannot write directly.
+    await assertSucceeds(getDoc(doc(adminDb, 'clubs', 'austpic', 'posts', 'p_removed')));
+    await assertSucceeds(getDocs(collection(adminDb, 'clubs', 'austpic', 'coordinators')));
+    await assertFails(
+      setDoc(doc(adminDb, 'clubs', 'austpic', 'posts', 'direct_admin'), {
+        clubId: 'austpic',
+        status: 'active',
+      }),
+    );
+  });
+
+  it('blocks students and admins from reading or writing server-only club collections', async () => {
+    await seedClubFixture();
+    const studentDb = testEnv.authenticatedContext('coord_a').firestore();
+    const adminDb = testEnv
+      .authenticatedContext('real_admin', {
+        firebase: { sign_in_provider: 'password' },
+      })
+      .firestore();
+
+    const blockedRefs = [
+      ['clubPostAuthors', 'p_active'],
+      ['clubCodes', 'hash_123'],
+      ['clubCodeTries', 'uid_student_1'],
+      ['clubPostRequests', 'coord_a_req123456'],
+      ['clubPosterUploads', 'poster_1'],
+      ['clubDailyPostCounts', `austpic_${TODAY}`],
+    ];
+
+    for (const [col, id] of blockedRefs) {
+      await assertFails(getDoc(doc(studentDb, col, id)));
+      await assertFails(setDoc(doc(studentDb, col, id), { hacked: true }));
+      await assertFails(getDoc(doc(adminDb, col, id)));
+      await assertFails(setDoc(doc(adminDb, col, id), { hacked: true }));
+    }
+  });
+});

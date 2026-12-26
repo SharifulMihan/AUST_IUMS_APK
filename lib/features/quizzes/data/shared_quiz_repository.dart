@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -51,6 +53,22 @@ class SharedQuizRepository {
 
   static const int maxCreatesPerDay = 10;
   static const int queryLimit = 30;
+
+  /// Privacy-preserving deterministic key derived from the student ID so the
+  /// Worker can recover quiz ownership across logout/reinstall using an HMAC
+  /// without ever storing the raw student ID in Firestore.
+  static String? computeOwnerKey(String? studentId) {
+    final clean = (studentId ?? '').trim().toLowerCase();
+    if (clean.isEmpty ||
+        clean == 'n/a' ||
+        clean == 'na' ||
+        clean == 'null' ||
+        clean == 'unknown' ||
+        clean == 'guest') {
+      return null;
+    }
+    return sha256.convert(utf8.encode('amraust-quiz-owner:v1:$clean')).toString();
+  }
 
   final FirebaseAuth _auth;
   final FirebaseFirestore _firestore;
@@ -274,6 +292,7 @@ class SharedQuizRepository {
     required String subjectName,
     required String topic,
     required DateTime dateTime,
+    String? studentId,
   }) async {
     final cleanKey = sectionKey.trim().toLowerCase();
     final cleanSubject = subjectName.trim();
@@ -355,15 +374,23 @@ class SharedQuizRepository {
       _coordinator.markServerConfirmed(uid: uid, sectionKey: cleanKey);
     });
 
-    unawaited(_notifyWorker(sectionKey: cleanKey, quizId: quizId));
+    unawaited(
+      _notifyWorker(
+        sectionKey: cleanKey,
+        quizId: quizId,
+        ownerKey: computeOwnerKey(studentId),
+      ),
+    );
     return quizId;
   }
 
   /// Withdraws a quiz created by the current user (`status: active -> withdrawn`).
-  /// Students who pinned it keep their local snapshot; everyone else stops seeing it.
+  /// Falls back to the Worker `/quiz/withdraw` endpoint (verified by hashed
+  /// ownerKey) when a student's anonymous Firebase UID changed after re-login.
   Future<void> withdrawQuiz({
     required String sectionKey,
     required String quizId,
+    String? studentId,
   }) async {
     final cleanKey = sectionKey.trim().toLowerCase();
     await ensureAnonymousUser(sectionKey: cleanKey);
@@ -373,10 +400,81 @@ class SharedQuizRepository {
         .collection('quizzes')
         .doc(quizId);
 
-    await quizRef.update(<String, dynamic>{
-      'status': 'withdrawn',
-      'withdrawnAt': FieldValue.serverTimestamp(),
-    });
+    try {
+      await quizRef.update(<String, dynamic>{
+        'status': 'withdrawn',
+        'withdrawnAt': FieldValue.serverTimestamp(),
+      });
+      return;
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+    }
+
+    final idToken = await _auth.currentUser?.getIdToken();
+    if (idToken == null || idToken.isEmpty) {
+      throw const ServerFailure('Could not verify your session.');
+    }
+    final ownerKey = computeOwnerKey(studentId);
+    final endpoint =
+        '${_workerBaseUrl.replaceAll(RegExp(r'/+$'), '')}/quiz/withdraw';
+    final res = await _workerDio.post<dynamic>(
+      endpoint,
+      data: <String, dynamic>{
+        'sectionKey': cleanKey,
+        'quizId': quizId,
+        'ownerKey': ?ownerKey,
+      },
+      options: Options(
+        headers: <String, String>{'Authorization': 'Bearer $idToken'},
+      ),
+    );
+    if (res.statusCode != 200) {
+      final msg = res.data is Map ? (res.data['error']?.toString() ?? '') : '';
+      throw ServerFailure(
+        msg.isNotEmpty ? msg : 'Only the creator can remove this quiz.',
+      );
+    }
+  }
+
+  /// Best-effort server recovery of quiz IDs owned by [studentId] in
+  /// [sectionKey] (survives reinstalls, cache clears, and rotated UIDs).
+  Future<Set<String>> fetchMyOwnedQuizIds({
+    required String sectionKey,
+    required String studentId,
+  }) async {
+    final cleanKey = sectionKey.trim().toLowerCase();
+    final ownerKey = computeOwnerKey(studentId);
+    if (!SectionKey.isValid(cleanKey) || ownerKey == null) {
+      return const <String>{};
+    }
+    try {
+      await ensureAnonymousUser(sectionKey: cleanKey);
+      final idToken = await _auth.currentUser?.getIdToken();
+      if (idToken == null || idToken.isEmpty) return const <String>{};
+      final endpoint =
+          '${_workerBaseUrl.replaceAll(RegExp(r'/+$'), '')}/quiz/mine';
+      final res = await _workerDio.post<dynamic>(
+        endpoint,
+        data: <String, dynamic>{
+          'sectionKey': cleanKey,
+          'ownerKey': ownerKey,
+        },
+        options: Options(
+          headers: <String, String>{'Authorization': 'Bearer $idToken'},
+        ),
+      );
+      if (res.statusCode != 200 || res.data is! Map) {
+        return const <String>{};
+      }
+      final rawIds = (res.data as Map<dynamic, dynamic>)['quizIds'];
+      if (rawIds is! List) return const <String>{};
+      return rawIds
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toSet();
+    } catch (_) {
+      return const <String>{};
+    }
   }
 
   /// Reports a classmate's quiz once in an atomic batch (`reports/{uid}` +
@@ -413,6 +511,7 @@ class SharedQuizRepository {
   Future<void> _notifyWorker({
     required String sectionKey,
     required String quizId,
+    String? ownerKey,
   }) async {
     if (_workerBaseUrl.isEmpty) return;
     final uri = Uri.tryParse(_workerBaseUrl);
@@ -435,6 +534,7 @@ class SharedQuizRepository {
           data: <String, dynamic>{
             'sectionKey': sectionKey,
             'quizId': quizId,
+            'ownerKey': ?ownerKey,
           },
           options: Options(
             headers: <String, String>{

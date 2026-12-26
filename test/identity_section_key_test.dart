@@ -271,6 +271,9 @@ void main() {
       expect(afterSignOut.authMode, AuthMode.unauthenticated);
       expect(afterSignOut.isAuthenticated, isFalse);
       expect(prefs.appIdentity, isNull);
+      // Firebase UID owner persists across sign-out so the same student retains
+      // quiz ownership ("Added by you" / "Remove for everyone") upon re-login.
+      expect(prefs.firebaseUidOwnerStudentId, '20230104088');
     });
 
     test('resolves all 8 AUST departments, self-heals BSCENGIN, and handles lab-only section', () {

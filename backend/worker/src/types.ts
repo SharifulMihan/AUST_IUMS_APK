@@ -5,6 +5,8 @@ export interface Env {
   FIREBASE_PROJECT_ID: string;
   NTFY_FEEDBACK_TOPIC?: string;
   NTFY_AUTH_TOKEN?: string;
+  CLUB_CODE_SECRET?: string;
+  VERCEL_CLUB_POSTERS_BLOB_TOKEN?: string;
 }
 
 export interface ServiceAccount {

@@ -1,6 +1,9 @@
-import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../features/clubs/domain/club_models.dart';
+import '../../features/quizzes/domain/shared_quiz.dart';
+import '../../features/shared/domain/models/notice_models.dart';
 import '../identity/app_identity.dart';
 
 /// User notification category preferences editable in More → Notifications.
@@ -11,30 +14,40 @@ class NotificationPreferences {
     required this.quizzesEnabled,
     required this.paymentsEnabled,
     required this.syncUpdatesEnabled,
+    this.clubsEnabled = true,
+    this.appUpdatesEnabled = true,
   });
 
   const NotificationPreferences.defaults()
       : noticesEnabled = true,
         quizzesEnabled = true,
         paymentsEnabled = true,
-        syncUpdatesEnabled = true;
+        syncUpdatesEnabled = true,
+        clubsEnabled = true,
+        appUpdatesEnabled = true;
 
   final bool noticesEnabled;
   final bool quizzesEnabled;
   final bool paymentsEnabled;
   final bool syncUpdatesEnabled;
+  final bool clubsEnabled;
+  final bool appUpdatesEnabled;
 
   NotificationPreferences copyWith({
     bool? noticesEnabled,
     bool? quizzesEnabled,
     bool? paymentsEnabled,
     bool? syncUpdatesEnabled,
+    bool? clubsEnabled,
+    bool? appUpdatesEnabled,
   }) {
     return NotificationPreferences(
       noticesEnabled: noticesEnabled ?? this.noticesEnabled,
       quizzesEnabled: quizzesEnabled ?? this.quizzesEnabled,
       paymentsEnabled: paymentsEnabled ?? this.paymentsEnabled,
       syncUpdatesEnabled: syncUpdatesEnabled ?? this.syncUpdatesEnabled,
+      clubsEnabled: clubsEnabled ?? this.clubsEnabled,
+      appUpdatesEnabled: appUpdatesEnabled ?? this.appUpdatesEnabled,
     );
   }
 
@@ -45,7 +58,9 @@ class NotificationPreferences {
             other.noticesEnabled == noticesEnabled &&
             other.quizzesEnabled == quizzesEnabled &&
             other.paymentsEnabled == paymentsEnabled &&
-            other.syncUpdatesEnabled == syncUpdatesEnabled);
+            other.syncUpdatesEnabled == syncUpdatesEnabled &&
+            other.clubsEnabled == clubsEnabled &&
+            other.appUpdatesEnabled == appUpdatesEnabled);
   }
 
   @override
@@ -54,6 +69,8 @@ class NotificationPreferences {
         quizzesEnabled,
         paymentsEnabled,
         syncUpdatesEnabled,
+        clubsEnabled,
+        appUpdatesEnabled,
       );
 }
 
@@ -88,9 +105,34 @@ class AppPreferences {
   static const String _keyNotifQuizzes = 'notif_quizzes_enabled_v1';
   static const String _keyNotifPayments = 'notif_payments_enabled_v1';
   static const String _keyNotifSync = 'notif_sync_enabled_v1';
+  static const String _keyNotifClubs = 'notif_clubs_enabled_v1';
+  static const String _keyNotifAppUpdates = 'notif_app_updates_enabled_v1';
   static const String _keySubscribedSectionTopic =
       'fcm_subscribed_section_topic_v1';
+  static const String _keySubscribedClubTopics =
+      'fcm_subscribed_club_topics_v1';
+  static const String _keyFollowedClubIds = 'followed_club_ids_v1';
+  static const String _keySeenClubPostIds = 'seen_club_post_ids_v1';
+  static const String _keySeenWhatsNewVersion = 'seen_whats_new_version_v1';
+  static const String _keyClubRemindersJson = 'club_event_reminders_v1';
   static const String _keyVisitedMoreSections = 'visited_more_sections_v1';
+  static const String _keyThemeMode = 'theme_mode_v1';
+  static const String _keyFirebaseUidOwnerStudentId =
+      'firebase_uid_owner_student_id_v1';
+  static const String _keyCoordinatorRecoveredKey =
+      'clubs_coordinator_recovered_v1';
+  static const String _keyHasUserCustomizedClubs =
+      'followed_clubs_user_customized_v1';
+  static const String _cachedSharedQuizKeyPrefix = 'cached_shared_quizzes_v1_';
+  static const String _keyCachedClubs = 'cached_clubs_v1';
+  static const String _keyCachedClubPosts = 'cached_club_posts_v1';
+  static const String _keyCachedNotices = 'cached_notices_v1';
+
+  static const Set<String> defaultFollowedClubIds = <String>{
+    'austpic',
+    'austidc',
+    'austrc',
+  };
 
   final SharedPreferences _prefs;
 
@@ -157,6 +199,7 @@ class AppPreferences {
     await _prefs.setBool(_keyAutoSyncEnabled, false);
     await _prefs.remove(_keyLastStudentId);
     await _prefs.remove(_keyAppIdentity);
+    await _prefs.remove(_keyCoordinatorRecoveredKey);
   }
 
   static String _sanitizeAccount(String studentId) {
@@ -372,6 +415,8 @@ class AppPreferences {
         quizzesEnabled: _prefs.getBool(_keyNotifQuizzes) ?? true,
         paymentsEnabled: _prefs.getBool(_keyNotifPayments) ?? true,
         syncUpdatesEnabled: _prefs.getBool(_keyNotifSync) ?? true,
+        clubsEnabled: _prefs.getBool(_keyNotifClubs) ?? true,
+        appUpdatesEnabled: _prefs.getBool(_keyNotifAppUpdates) ?? true,
       );
 
   Future<void> saveNotificationPreferences(
@@ -381,6 +426,8 @@ class AppPreferences {
     await _prefs.setBool(_keyNotifQuizzes, value.quizzesEnabled);
     await _prefs.setBool(_keyNotifPayments, value.paymentsEnabled);
     await _prefs.setBool(_keyNotifSync, value.syncUpdatesEnabled);
+    await _prefs.setBool(_keyNotifClubs, value.clubsEnabled);
+    await _prefs.setBool(_keyNotifAppUpdates, value.appUpdatesEnabled);
   }
 
   String? get subscribedSectionTopic {
@@ -397,6 +444,95 @@ class AppPreferences {
     }
   }
 
+  // ── Followed Clubs, Club Alerts & What's New ──────────────────────────────
+
+  Set<String> get followedClubIds {
+    final stored = _prefs.getStringList(_keyFollowedClubIds);
+    if (stored == null) {
+      return Set<String>.from(defaultFollowedClubIds);
+    }
+    return stored
+        .map((id) => id.trim().toLowerCase())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+  }
+
+  bool get hasUserCustomizedFollowedClubs =>
+      _prefs.getBool(_keyHasUserCustomizedClubs) ?? false;
+
+  Future<void> setFollowedClubIds(
+    Set<String> ids, {
+    bool markUserCustomized = true,
+  }) async {
+    final clean = ids
+        .map((id) => id.trim().toLowerCase())
+        .where((id) => id.isNotEmpty)
+        .toList(growable: false);
+    await _prefs.setStringList(_keyFollowedClubIds, clean);
+    if (markUserCustomized) {
+      await _prefs.setBool(_keyHasUserCustomizedClubs, true);
+    }
+  }
+
+  Set<String> get subscribedClubTopics {
+    final stored =
+        _prefs.getStringList(_keySubscribedClubTopics) ?? const <String>[];
+    return stored
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toSet();
+  }
+
+  Future<void> setSubscribedClubTopics(Set<String> topics) async {
+    final clean = topics
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toList(growable: false);
+    await _prefs.setStringList(_keySubscribedClubTopics, clean);
+  }
+
+  Set<String> get seenClubPostIds {
+    final list = _prefs.getStringList(_keySeenClubPostIds) ?? const <String>[];
+    return list.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+  }
+
+  Future<Set<String>> markClubPostsSeen(Iterable<String> ids) async {
+    final existing =
+        (_prefs.getStringList(_keySeenClubPostIds) ?? const <String>[]).toList();
+    final set = existing.toSet();
+    for (final id in ids) {
+      final clean = id.trim();
+      if (clean.isNotEmpty && set.add(clean)) {
+        existing.add(clean);
+      }
+    }
+    final trimmed = existing.length > 250
+        ? existing.sublist(existing.length - 250)
+        : existing;
+    await _prefs.setStringList(_keySeenClubPostIds, trimmed);
+    return trimmed.toSet();
+  }
+
+  String? get seenWhatsNewVersion {
+    final val = _prefs.getString(_keySeenWhatsNewVersion)?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  Future<void> setSeenWhatsNewVersion(String version) async {
+    final clean = version.trim();
+    if (clean.isEmpty) return;
+    await _prefs.setString(_keySeenWhatsNewVersion, clean);
+  }
+
+  String? get clubRemindersJson {
+    final val = _prefs.getString(_keyClubRemindersJson)?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  Future<void> saveClubRemindersJson(String json) async {
+    await _prefs.setString(_keyClubRemindersJson, json);
+  }
+
   // ── First-Time More Tab Exploration Dots ──────────────────────────────────
 
   Set<String> get visitedMoreSections {
@@ -411,5 +547,114 @@ class AppPreferences {
     final next = visitedMoreSections..add(clean);
     await _prefs.setStringList(_keyVisitedMoreSections, next.toList());
     return next;
+  }
+
+  // ── Saved Theme Preference (Auto / Light / Dark) ──────────────────────────
+
+  ThemeMode get themeMode {
+    final raw = _prefs.getString(_keyThemeMode)?.trim().toLowerCase();
+    return switch (raw) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    final value = switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    };
+    await _prefs.setString(_keyThemeMode, value);
+  }
+
+  // ── Firebase Anonymous UID Ownership (persisted across logout/login) ────
+
+  String? get firebaseUidOwnerStudentId {
+    final val = _prefs.getString(_keyFirebaseUidOwnerStudentId)?.trim() ?? '';
+    if (_isInvalidStudentId(val)) return null;
+    return val;
+  }
+
+  Future<void> setFirebaseUidOwnerStudentId(String? studentId) async {
+    final clean = studentId?.trim() ?? '';
+    if (_isInvalidStudentId(clean)) {
+      await _prefs.remove(_keyFirebaseUidOwnerStudentId);
+      return;
+    }
+    await _prefs.setString(_keyFirebaseUidOwnerStudentId, clean);
+  }
+
+  String? get coordinatorRecoveredKey {
+    final val = _prefs.getString(_keyCoordinatorRecoveredKey)?.trim() ?? '';
+    return val.isEmpty ? null : val;
+  }
+
+  Future<void> setCoordinatorRecoveredKey(String? value) async {
+    final clean = value?.trim() ?? '';
+    if (clean.isEmpty) {
+      await _prefs.remove(_keyCoordinatorRecoveredKey);
+      return;
+    }
+    await _prefs.setString(_keyCoordinatorRecoveredKey, clean);
+  }
+
+  // ── Lightweight Local Feed Caches (instant cold-start loading) ───────────
+
+  String _sharedQuizCacheKey(String sectionKey) =>
+      '$_cachedSharedQuizKeyPrefix${_sanitizeAccount(sectionKey)}';
+
+  List<SharedQuizDoc> getCachedSharedQuizzes(String sectionKey) {
+    if (sectionKey.trim().isEmpty) return const <SharedQuizDoc>[];
+    return SharedQuizDoc.decodeList(
+      _prefs.getString(_sharedQuizCacheKey(sectionKey)),
+    );
+  }
+
+  Future<void> saveCachedSharedQuizzes(
+    String sectionKey,
+    List<SharedQuizDoc> items,
+  ) async {
+    if (sectionKey.trim().isEmpty) return;
+    final trimmed = items.length > 30 ? items.sublist(0, 30) : items;
+    await _prefs.setString(
+      _sharedQuizCacheKey(sectionKey),
+      SharedQuizDoc.encodeList(trimmed),
+    );
+  }
+
+  Future<void> removeCachedSharedQuiz(String sectionKey, String quizId) async {
+    final cleanId = quizId.trim();
+    if (sectionKey.trim().isEmpty || cleanId.isEmpty) return;
+    final existing = getCachedSharedQuizzes(sectionKey);
+    final next =
+        existing.where((q) => q.id != cleanId).toList(growable: false);
+    if (next.length == existing.length) return;
+    await saveCachedSharedQuizzes(sectionKey, next);
+  }
+
+  List<ClubInfo> getCachedClubs() =>
+      ClubInfo.decodeList(_prefs.getString(_keyCachedClubs));
+
+  Future<void> saveCachedClubs(List<ClubInfo> clubs) async {
+    if (clubs.isEmpty) return;
+    await _prefs.setString(_keyCachedClubs, ClubInfo.encodeList(clubs));
+  }
+
+  List<ClubPost> getCachedClubPosts() =>
+      ClubPost.decodeList(_prefs.getString(_keyCachedClubPosts));
+
+  Future<void> saveCachedClubPosts(List<ClubPost> posts) async {
+    final trimmed = posts.length > 30 ? posts.sublist(0, 30) : posts;
+    await _prefs.setString(_keyCachedClubPosts, ClubPost.encodeList(trimmed));
+  }
+
+  List<NoticeItem> getCachedNotices() =>
+      NoticeItem.decodeList(_prefs.getString(_keyCachedNotices));
+
+  Future<void> saveCachedNotices(List<NoticeItem> notices) async {
+    final trimmed = notices.length > 40 ? notices.sublist(0, 40) : notices;
+    await _prefs.setString(_keyCachedNotices, NoticeItem.encodeList(trimmed));
   }
 }

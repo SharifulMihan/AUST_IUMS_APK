@@ -100,7 +100,7 @@ Future<void> main(List<String> args) async {
   final fullBody = '$notes\n\n### SHA-256 Checksums\n\n```\n${checksumLines.join('\n')}\n```';
   final manifest = <String, dynamic>{
     'tag_name': tag,
-    'name': 'amraust $tag',
+    'name': 'Amraust $tag',
     'draft': false,
     'prerelease': false,
     'published_at': DateTime.now().toUtc().toIso8601String(),

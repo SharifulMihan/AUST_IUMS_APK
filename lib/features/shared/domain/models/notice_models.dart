@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:intl/intl.dart';
 
 import '../../../../core/utils/json_parse.dart';
@@ -160,5 +162,38 @@ class NoticeItem {
           : JsonParse.asString(json['attachmentLabel']),
       url: rawUrl.isNotEmpty ? rawUrl : null,
     );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'title': title,
+        'summary': summary,
+        'body': body,
+        'publishedAtLabel': publishedAtLabel,
+        'publishedAt': publishedAt?.toUtc().toIso8601String(),
+        'category': category.name,
+        'isUnread': isUnread,
+        'attachmentLabel': attachmentLabel,
+        'url': url,
+      };
+
+  static String encodeList(List<NoticeItem> items) =>
+      jsonEncode(items.map((e) => e.toJson()).toList(growable: false));
+
+  static List<NoticeItem> decodeList(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const <NoticeItem>[];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <NoticeItem>[];
+      final out = <NoticeItem>[];
+      for (final item in decoded) {
+        if (item is Map) {
+          out.add(NoticeItem.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+      return out;
+    } catch (_) {
+      return const <NoticeItem>[];
+    }
   }
 }

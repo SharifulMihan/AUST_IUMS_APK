@@ -500,6 +500,73 @@ void main() {
     });
   });
 
+  group('CgpaCalculator.recalculateCgpaReplacingSemester & CourseGrade.effectiveGradePoint', () {
+    test('returns exact current CGPA when immediate previous semester is unchanged', () {
+      const orig = <PlannedCourse>[
+        PlannedCourse(title: 'A', credits: 3.0, targetGradePoint: 3.50),
+        PlannedCourse(title: 'B', credits: 3.0, targetGradePoint: 3.75),
+        PlannedCourse(title: 'Lab', credits: 1.5, targetGradePoint: 4.00),
+      ];
+      final res = CgpaCalculator.recalculateCgpaReplacingSemester(
+        currentCgpa: 3.50,
+        completedCredits: 40.5,
+        originalSemesterCourses: orig,
+        editedSemesterCourses: orig,
+      );
+      expect(res, closeTo(3.50, 0.0001));
+    });
+
+    test('raises and lowers CGPA accurately when editing one or more grades including F', () {
+      const orig = <PlannedCourse>[
+        PlannedCourse(title: 'Theory 1', credits: 3.0, targetGradePoint: 3.00),
+        PlannedCourse(title: 'Theory 2', credits: 3.0, targetGradePoint: 3.50),
+      ];
+      const raised = <PlannedCourse>[
+        PlannedCourse(title: 'Theory 1', credits: 3.0, targetGradePoint: 4.00),
+        PlannedCourse(title: 'Theory 2', credits: 3.0, targetGradePoint: 3.50),
+      ];
+      // Prior: 30 - 6 = 24 cr, 105 - 19.5 = 85.5 pts. Edited: 6 cr, 22.5 pts.
+      // Total: 108 / 30 = 3.60.
+      expect(
+        CgpaCalculator.recalculateCgpaReplacingSemester(
+          currentCgpa: 3.50,
+          completedCredits: 30.0,
+          originalSemesterCourses: orig,
+          editedSemesterCourses: raised,
+        ),
+        closeTo(3.60, 0.0001),
+      );
+
+      const loweredToFail = <PlannedCourse>[
+        PlannedCourse(title: 'Theory 1', credits: 3.0, targetGradePoint: 0.00),
+        PlannedCourse(title: 'Theory 2', credits: 3.0, targetGradePoint: 3.50),
+      ];
+      // Prior: 24 cr, 85.5 pts. Edited: 3 cr passing + 3 cr F = 6 cr, 10.5 pts.
+      // Total: 96 / 30 = 3.20.
+      expect(
+        CgpaCalculator.recalculateCgpaReplacingSemester(
+          currentCgpa: 3.50,
+          completedCredits: 30.0,
+          originalSemesterCourses: orig,
+          editedSemesterCourses: loweredToFail,
+        ),
+        closeTo(3.20, 0.0001),
+      );
+    });
+
+    test('CourseGrade falls back to letter scale when gradePoint is 0 for passing grade', () {
+      final parsed = CourseGrade.fromJson(<String, dynamic>{
+        'no': 'CSE2101',
+        'title': 'Discrete Math',
+        'crhr': 3.0,
+        'letterGrade': 'A-',
+        'gradePoint': 0.0,
+      });
+      expect(parsed.gradePoint, closeTo(3.50, 0.001));
+      expect(parsed.effectiveGradePoint, closeTo(3.50, 0.001));
+    });
+  });
+
   group('CourseAttendance.classesNeededFor75Percent', () {
     test('returns 0 when already >= 75%', () {
       const att = CourseAttendance(
@@ -1007,6 +1074,9 @@ void main() {
       );
 
       expect(payload, contains('Sender: Tanvir Ahmed'));
+      expect(payload, contains('Category: Bug Report'));
+      expect(payload, isNot(contains('---')));
+      expect(payload, isNot(contains('Subject:')));
       expect(payload, isNot(contains('Contact:')));
       expect(payload, isNot(contains('Email')));
       expect(payload, isNot(contains('@')));
@@ -1019,6 +1089,7 @@ void main() {
         message: 'Nice app!',
       );
       expect(blankPayload, contains('Sender: AUST Student'));
+      expect(blankPayload, contains('Category: General'));
     });
 
     test('LiveIumsRepository promotes when gpa > 0 with ungraded carry and disambiguates MPE via gradesheet courses',
