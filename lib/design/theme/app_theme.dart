@@ -247,7 +247,7 @@ abstract final class AppTheme {
           if (selected) {
             return semantic.fill;
           }
-          return isDark ? AmraustPalette.progressTrackDark : semantic.lab;
+          return isDark ? AmraustPalette.progressTrackDark : semantic.progressTrack;
         }),
         trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
         trackOutlineWidth: WidgetStateProperty.all(0),

@@ -130,7 +130,7 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
       _awaitingInstallPermission = false;
       setState(() {
         _errorMessage =
-            'Could not open Android settings. Allow "Install unknown apps" for Amraust in Settings.';
+            'Could not open Android settings. Allow "Install unknown apps" for amraust in Settings.';
       });
     }
   }
@@ -417,7 +417,7 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
           ] else if (_phase == _UpdateSheetPhase.needsPermission) ...[
             const SizedBox(height: 10),
             Text(
-              'Allow Amraust to install updates. Your saved sign-in and PIN stay safe.',
+              'Allow amraust to install updates. Your saved sign-in and PIN stay safe.',
               style: AmraustText.body(color: semantic.inkMuted),
             ),
             if (_errorMessage != null) ...[

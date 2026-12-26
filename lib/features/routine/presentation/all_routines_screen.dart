@@ -11,9 +11,10 @@ import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 import '../../shared/data/routine_catalog_service.dart';
 import '../../shared/domain/models/routine_models.dart';
+import 'routine_week_grid.dart';
 
-/// Filterable explorer for all AUST department routines (Department ->
-/// Semester -> Section -> Day).
+/// Filterable weekly explorer for all AUST department routines
+/// (Department -> Semester -> Section -> Full Week Grid).
 class AllRoutinesScreen extends ConsumerStatefulWidget {
   const AllRoutinesScreen({super.key});
 
@@ -25,19 +26,7 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
   String? _selectedDeptCode;
   String? _selectedSemId;
   String? _selectedSection;
-  late int _selectedDayIndex;
   bool _initializedFromProfile = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final today = RoutineClass.dayIndexFromDateTime(
-      ref.read(routineClockProvider)(),
-    );
-    // Default to Sunday if today is Saturday (0) or Friday (6) so the user
-    // immediately sees classes when browsing schedules on weekends.
-    _selectedDayIndex = (today == 0 || today == 6) ? 1 : today;
-  }
 
   void _syncSelections(RoutineCatalog catalog) {
     if (catalog.departments.isEmpty) return;
@@ -152,7 +141,88 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
     setState(() => _selectedSection = chosen);
   }
 
-  String _dayCountLabel(int total, int labs) {
+  Future<void> _showSlotDetailSheet(BuildContext context, RoutineClass slot) {
+    final (cleanCode, groupTag) =
+        ClassTimelineTile.parseCourseCode(slot.courseCode);
+    final roomShort = ClassTimelineTile.compactRoomOf(slot.room);
+    final dayName = RoutineClass.dayFullNames[slot.dayIndex];
+    final typeLabel = slot.isLab
+        ? (groupTag != null ? 'Lab, group $groupTag' : 'Lab')
+        : slot.classType;
+
+    return showAmraustSheetOrDialog<void>(
+      context: context,
+      title: slot.courseTitle.trim().isNotEmpty ? slot.courseTitle : cleanCode,
+      builder: (ctx) {
+        final semantic = ctx.semantic;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                AmraustLeadTile(
+                  primaryText: roomShort,
+                  backgroundColor: slot.isLab ? semantic.labTile : null,
+                  foregroundColor: slot.isLab ? semantic.labAccent : null,
+                ),
+                const SizedBox(width: AmraustSpacing.rowGap),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$dayName · ${slot.timeRangeLabel}',
+                        style: AmraustText.style(
+                          size: 16,
+                          weight: FontWeight.w700,
+                          height: 1.25,
+                          color: semantic.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        [
+                          if (cleanCode.isNotEmpty) cleanCode,
+                          typeLabel,
+                        ].join(' · '),
+                        style: AmraustText.style(
+                          size: 14.5,
+                          weight: FontWeight.w600,
+                          height: 1.25,
+                          color: slot.isLab
+                              ? semantic.labAccent
+                              : semantic.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (slot.instructor.trim().isNotEmpty) ...[
+              const SizedBox(height: 16),
+              AmraustRow(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                leading: const AmraustIconTile(iconName: 'user'),
+                title: slot.instructor.trim(),
+                subtitle: 'Instructor',
+              ),
+            ],
+            const SizedBox(height: 14),
+            AmraustButton(
+              label: 'Done',
+              variant: AmraustButtonVariant.secondary,
+              onPressed: () => Navigator.of(ctx).pop(),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  String _weekCountLabel(int total, int labs) {
     final clsWord = total == 1 ? 'class' : 'classes';
     if (labs <= 0) return '$total $clsWord';
     final labWord = labs == 1 ? 'lab' : 'labs';
@@ -195,11 +265,7 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
             final allSlots = activeSection.isEmpty
                 ? const <RoutineClass>[]
                 : sem.slotsForSection(activeSection);
-
-            final daySlots = allSlots
-                .where((c) => c.dayIndex == _selectedDayIndex)
-                .toList(growable: false);
-            final labCount = daySlots.where((c) => c.isLab).length;
+            final labCount = allSlots.where((c) => c.isLab).length;
 
             final header = Padding(
               padding: EdgeInsets.fromLTRB(
@@ -290,7 +356,7 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 16),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AmraustSpacing.pageSide,
@@ -316,30 +382,14 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      for (var index = 0; index < 6; index++)
-                        Expanded(
-                          child: _AllRoutinesDayButton(
-                            dayShort: RoutineClass.dayShortNames[index],
-                            count: allSlots
-                                .where((c) => c.dayIndex == index)
-                                .length,
-                            selected: index == _selectedDayIndex,
-                            onTap: () =>
-                                setState(() => _selectedDayIndex = index),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
               ],
             );
 
-            final scheduleList = Column(
+            final headingText = activeSection.isNotEmpty
+                ? '${dept.code} ${sem.shortLabel} · Section $activeSection'
+                : '${dept.code} ${sem.shortLabel}';
+
+            final weeklySection = Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
@@ -347,7 +397,7 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
                     AmraustSpacing.pageSide,
                     18,
                     AmraustSpacing.pageSide,
-                    6,
+                    10,
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -356,17 +406,17 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          RoutineClass.dayFullNames[_selectedDayIndex],
+                          headingText,
                           style: AmraustText.sectionTitle(color: semantic.ink),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          _dayCountLabel(daySlots.length, labCount),
+                          _weekCountLabel(allSlots.length, labCount),
                           textAlign: TextAlign.end,
                           style: AmraustText.style(
-                            size: 15,
+                            size: 14.5,
                             weight: FontWeight.w400,
                             height: 1.3,
                             color: semantic.inkMuted,
@@ -376,9 +426,11 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
                     ],
                   ),
                 ),
-                if (daySlots.isEmpty)
+                if (allSlots.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.only(top: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AmraustSpacing.pageSide,
+                    ),
                     child: AmraustCard(
                       color: semantic.card,
                       padding: const EdgeInsets.all(20),
@@ -386,12 +438,12 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'No classes on this day',
+                            'No classes scheduled for this section',
                             style: AmraustText.rowTitle(color: semantic.ink),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Select another day or section to view scheduled classes.',
+                            'Select another department, semester, or section to view the weekly routine.',
                             style: AmraustText.rowSubtitle(
                               color: semantic.inkMuted,
                             ),
@@ -400,23 +452,17 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
                       ),
                     ),
                   )
-                else ...[
-                  for (var i = 0; i < daySlots.length; i++) ...[
-                    ClassTimelineTile(
-                      startTime: daySlots[i].startTimeLabel,
-                      endTime: daySlots[i].endTimeLabel,
-                      timeRangeLabel: daySlots[i].timeRangeLabel,
-                      courseCode: daySlots[i].courseCode,
-                      courseTitle: daySlots[i].courseTitle,
-                      room: daySlots[i].room,
-                      instructor: daySlots[i].instructor,
-                      classType: daySlots[i].classType,
-                      colorIndex: daySlots[i].colorIndex,
-                      status: ClassTimingStatus.upcoming,
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: RoutineWeekGrid(
+                      allClasses: allSlots,
+                      weekStartSat: null,
+                      showNowLegend: false,
+                      showQuizLegend: false,
+                      onTapSlot: (slot) => _showSlotDetailSheet(context, slot),
                     ),
-                    if (i < daySlots.length - 1) const SizedBox(height: 4),
-                  ],
-                ],
+                  ),
               ],
             );
 
@@ -434,11 +480,8 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
                         Expanded(flex: 4, child: controls),
                         const SizedBox(width: 12),
                         Expanded(
-                          flex: 6,
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 12),
-                            child: scheduleList,
-                          ),
+                          flex: 7,
+                          child: weeklySection,
                         ),
                       ],
                     ),
@@ -455,7 +498,7 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
                   header,
                   const SizedBox(height: 4),
                   controls,
-                  scheduleList,
+                  weeklySection,
                 ],
               ),
             );
@@ -464,7 +507,7 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
             return Align(
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
+                constraints: const BoxConstraints(maxWidth: 680),
                 child: singleCol,
               ),
             );
@@ -550,82 +593,6 @@ class _PickerButton extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _AllRoutinesDayButton extends StatelessWidget {
-  const _AllRoutinesDayButton({
-    required this.dayShort,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String dayShort;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final semantic = context.semantic;
-    final radius = BorderRadius.circular(16);
-    final fg = selected
-        ? Colors.white
-        : (count == 0 ? semantic.inkMuted : semantic.ink);
-
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: count == 0 ? '$dayShort, no classes' : '$dayShort, $count classes',
-      child: Material(
-        color: selected ? semantic.fill : Colors.transparent,
-        borderRadius: radius,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: radius,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 58),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      dayShort,
-                      maxLines: 1,
-                      style: AmraustText.style(
-                        size: 16,
-                        weight: FontWeight.w700,
-                        height: 1.25,
-                        color: fg,
-                      ),
-                    ),
-                  ),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      count == 0 ? 'none' : '$count',
-                      maxLines: 1,
-                      style: AmraustText.style(
-                        size: 13.5,
-                        weight: FontWeight.w500,
-                        height: 1.2,
-                        color: fg,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

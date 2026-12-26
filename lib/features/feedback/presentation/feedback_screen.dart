@@ -184,7 +184,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                'Thank you for helping improve Amraust.',
+                                'Thank you for helping improve amraust.',
                                 textAlign: TextAlign.center,
                                 style: AmraustText.body(
                                   color: semantic.inkMuted,

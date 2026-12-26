@@ -8,6 +8,7 @@ import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 import '../../clubs/domain/club_models.dart';
+import '../../clubs/presentation/club_widgets.dart';
 import '../../shared/domain/models/payment_models.dart';
 
 /// One slide inside [HomeBannerCarousel].
@@ -33,7 +34,7 @@ class HomeBannerSlide {
 /// Auto-advancing Home banner carousel (178dp tall on phone, radius 22).
 ///
 /// Rules (DESIGN.md):
-/// - Advances every 5s in 450ms (`Curves.ease`).
+/// - Advances every 2s in 450ms (`Curves.ease`).
 /// - Pauses while pointer is held down and resumes on release.
 /// - Permanently stops auto-advancing after a manual swipe or dot tap.
 /// - Disables auto-advance when system reduced motion is enabled.
@@ -100,9 +101,19 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
         _pageController.jumpToPage(_currentIndex);
       }
     }
-    if (oldWidget.slides.length != widget.slides.length ||
+    final prevIds = oldWidget.slides.map((s) => s.id).join('|');
+    final nextIds = widget.slides.map((s) => s.id).join('|');
+    if (prevIds != nextIds ||
         oldWidget.autoAdvanceInterval != widget.autoAdvanceInterval) {
-      _syncTimer();
+      if (widget.slides.length <= 1) {
+        _currentIndex = 0;
+        if (_pageController.hasClients) {
+          _pageController.jumpToPage(0);
+        }
+        _stopTimer();
+      } else {
+        _syncTimer();
+      }
     }
   }
 
@@ -218,10 +229,13 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                       },
                       itemBuilder: (context, index) {
                         final slide = widget.slides[index];
-                        return Semantics(
-                          button: slide.onTap != null,
-                          label: slide.semanticLabel,
-                          child: slide.builder(context),
+                        return KeyedSubtree(
+                          key: ValueKey<String>(slide.id),
+                          child: Semantics(
+                            button: slide.onTap != null,
+                            label: slide.semanticLabel,
+                            child: slide.builder(context),
+                          ),
                         );
                       },
                     ),
@@ -231,41 +245,55 @@ class _HomeBannerCarouselState extends State<HomeBannerCarousel> {
                   Positioned(
                     right: 14,
                     bottom: 0,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < widget.slides.length; i++)
-                          Semantics(
-                            button: true,
-                            selected: i == _currentIndex,
-                            label: 'Show slide ${i + 1} of ${widget.slides.length}',
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => _onDotTap(i),
-                              child: SizedBox(
-                                height: AmraustSizes.touchMin,
-                                child: Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 4),
-                                  child: Center(
-                                    child: AnimatedContainer(
-                                      duration: AmraustMotion.bannerDot,
-                                      curve: Curves.easeOut,
-                                      height: 7,
-                                      width: i == _currentIndex ? 20 : 7,
-                                      decoration: BoxDecoration(
-                                        color: dotColor.withValues(
-                                          alpha: i == _currentIndex ? 1.0 : 0.55,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * 0.55,
+                      ),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        reverse: true,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (var i = 0; i < widget.slides.length; i++)
+                              Semantics(
+                                button: true,
+                                selected: i == _currentIndex,
+                                label:
+                                    'Show slide ${i + 1} of ${widget.slides.length}',
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => _onDotTap(i),
+                                  child: SizedBox(
+                                    height: AmraustSizes.touchMin,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 3,
+                                      ),
+                                      child: Center(
+                                        child: AnimatedContainer(
+                                          duration: AmraustMotion.bannerDot,
+                                          curve: Curves.easeOut,
+                                          height: 6,
+                                          width: i == _currentIndex ? 18 : 6,
+                                          decoration: BoxDecoration(
+                                            color: dotColor.withValues(
+                                              alpha: i == _currentIndex
+                                                  ? 1.0
+                                                  : 0.55,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                          ),
                                         ),
-                                        borderRadius: BorderRadius.circular(4),
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                      ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
               ],
@@ -476,10 +504,10 @@ class HomeClubPosterBannerContent extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             if (post.hasPosterImage)
-              Image.network(
-                post.posterUrl!,
+              CachedMediaImage(
+                url: post.posterUrl!,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _ClubPosterFallback(
+                fallback: _ClubPosterFallback(
                   post: post,
                   club: club,
                 ),
@@ -526,11 +554,31 @@ class _ClubPosterFallback extends StatelessWidget {
                   ),
                 ),
               ),
-              AmraustIcon(
-                club.iconName,
-                size: 24,
-                color: Colors.white.withValues(alpha: 0.85),
-              ),
+              if (club.hasLogo)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(7),
+                  child: CachedMediaImage(
+                    url: club.logoUrl!.trim(),
+                    width: 26,
+                    height: 26,
+                    fit: BoxFit.cover,
+                    fallback: AmraustIcon(
+                      kValidClubIconNames.contains(club.iconName.trim())
+                          ? club.iconName.trim()
+                          : 'flag',
+                      size: 24,
+                      color: Colors.white.withValues(alpha: 0.85),
+                    ),
+                  ),
+                )
+              else
+                AmraustIcon(
+                  kValidClubIconNames.contains(club.iconName.trim())
+                      ? club.iconName.trim()
+                      : 'flag',
+                  size: 24,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
             ],
           ),
           Flexible(

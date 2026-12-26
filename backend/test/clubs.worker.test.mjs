@@ -15,11 +15,22 @@ const EMULATOR_BASE = 'http://127.0.0.1:8080/v1';
 const DOCS_URL = `${EMULATOR_BASE}/projects/${PROJECT_ID}/databases/(default)/documents`;
 const CLEAR_URL = `http://127.0.0.1:8080/emulator/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
 
+const kvStore = new Map();
 const TEST_ENV = {
   STATE: {
-    get: async () => null,
-    put: async () => {},
-    delete: async () => {},
+    get: async (key) => kvStore.get(key)?.value ?? null,
+    getWithMetadata: async (key) => {
+      const entry = kvStore.get(key);
+      return entry
+        ? { value: entry.value, metadata: entry.metadata ?? null }
+        : { value: null, metadata: null };
+    },
+    put: async (key, value, options) => {
+      kvStore.set(key, { value, metadata: options?.metadata ?? null });
+    },
+    delete: async (key) => {
+      kvStore.delete(key);
+    },
   },
   FCM_SERVICE_ACCOUNT_JSON: '{}',
   ADMIN_PUSH_KEY: 'unused-in-club-tests',
@@ -73,7 +84,7 @@ function makeDeps() {
   };
 }
 
-async function callWorker(method, path, { token, body, headers = {}, rawBody } = {}) {
+async function callWorker(method, path, { token, body, headers = {}, rawBody, env = TEST_ENV } = {}) {
   const reqHeaders = new Headers(headers);
   if (token) reqHeaders.set('Authorization', `Bearer ${token}`);
   let payload;
@@ -88,7 +99,7 @@ async function callWorker(method, path, { token, body, headers = {}, rawBody } =
     headers: reqHeaders,
     body: payload,
   });
-  const res = await handleRequest(req, TEST_ENV, makeDeps());
+  const res = await handleRequest(req, env, makeDeps());
   const data = await res.json();
   return { status: res.status, data };
 }
@@ -155,6 +166,7 @@ after(() => {
 beforeEach(async () => {
   fcmCalls = [];
   blobUploadOverride = null;
+  kvStore.clear();
   currentTimeMs = Date.parse('2026-12-26T10:00:00.000Z');
 
   const clearRes = await fetch(CLEAR_URL, { method: 'DELETE' });
@@ -707,5 +719,177 @@ describe('Clubs Worker API (Phase 8)', () => {
     });
     assert.equal(posterPost.status, 200);
     assert.equal(posterPost.data.post.posterUrl, jpgUp.data.posterUrl);
+  });
+
+  it('supports GET /admin/club/code decryption, legacy codes, KV media fallback, club logos, and announcement posters', async () => {
+    const kvEnv = { ...TEST_ENV, VERCEL_CLUB_POSTERS_BLOB_TOKEN: '' };
+
+    // Non-admin blocked from reading active code.
+    assert.equal(
+      (await callWorker('GET', '/admin/club/code?clubId=austpic', { token: 'student_a' })).status,
+      403,
+    );
+
+    // Initially no active code.
+    const emptyCode = await callWorker('GET', '/admin/club/code?clubId=austpic', {
+      token: 'real_admin',
+    });
+    assert.equal(emptyCode.status, 200);
+    assert.equal(emptyCode.data.code, null);
+    assert.equal(emptyCode.data.hasLegacyCode, false);
+
+    // Generate code -> GET returns exact decrypted code.
+    const generated = await generateClubCode('austpic');
+    const fetched = await callWorker('GET', '/admin/club/code?clubId=austpic', {
+      token: 'real_admin',
+    });
+    assert.equal(fetched.status, 200);
+    assert.equal(fetched.data.code, generated);
+    assert.equal(fetched.data.hasLegacyCode, false);
+
+    // Rotate code -> GET returns new code; old doc no longer carries codeEncrypted.
+    const rotated = await generateClubCode('austpic');
+    assert.notEqual(rotated, generated);
+    const fetched2 = await callWorker('GET', '/admin/club/code?clubId=austpic', {
+      token: 'real_admin',
+    });
+    assert.equal(fetched2.data.code, rotated);
+
+    // Legacy active code without codeEncrypted reports hasLegacyCode: true.
+    await seedDoc('clubCodes/legacyhash001', {
+      clubId: { stringValue: 'austidc' },
+      active: { booleanValue: true },
+      createdAt: { timestampValue: '2026-12-26T08:00:00.000Z' },
+    });
+    const legacy = await callWorker('GET', '/admin/club/code?clubId=austidc', {
+      token: 'real_admin',
+    });
+    assert.equal(legacy.status, 200);
+    assert.equal(legacy.data.code, null);
+    assert.equal(legacy.data.hasLegacyCode, true);
+
+    // Club logo upload via KV fallback (no Vercel Blob token).
+    const logoUp = await callWorker('POST', '/admin/club/logo/upload', {
+      token: 'real_admin',
+      env: kvEnv,
+      headers: { 'X-Club-Id': 'austdc' },
+      rawBody: VALID_PNG,
+    });
+    assert.equal(logoUp.status, 200);
+    assert.ok(logoUp.data.logoUrl.startsWith('https://worker.test/media/club-logos/austdc/'));
+
+    // Public GET /media/... serves image bytes with immutable cache header; rejects traversal.
+    const mediaPath = new URL(logoUp.data.logoUrl).pathname;
+    const mediaRes = await handleRequest(new Request(`https://worker.test${mediaPath}`), kvEnv, makeDeps());
+    assert.equal(mediaRes.status, 200);
+    assert.equal(mediaRes.headers.get('Content-Type'), 'image/png');
+    assert.ok(mediaRes.headers.get('Cache-Control')?.includes('immutable'));
+    assert.equal(
+      (await handleRequest(new Request('https://worker.test/media/club-logos/../secret.png'), kvEnv, makeDeps())).status,
+      404,
+    );
+
+    // Create club with logoId + generateCode, verify GET /admin/club/code & clearLogo on update.
+    const created = await callWorker('POST', '/admin/club/create', {
+      token: 'real_admin',
+      env: kvEnv,
+      body: {
+        name: 'AUSTDC',
+        description: 'Debating Club',
+        icon: 'flag',
+        color: '#3F4F6B',
+        logoId: logoUp.data.logoId,
+        generateCode: true,
+      },
+    });
+    assert.equal(created.status, 200);
+    assert.equal(created.data.club.logoUrl, logoUp.data.logoUrl);
+    const dcFetched = await callWorker('GET', '/admin/club/code?clubId=austdc', {
+      token: 'real_admin',
+    });
+    assert.equal(dcFetched.data.code, created.data.code);
+
+    const cleared = await callWorker('POST', '/admin/club/update', {
+      token: 'real_admin',
+      env: kvEnv,
+      body: {
+        clubId: 'austdc',
+        name: 'AUSTDC',
+        description: 'Debating Club',
+        icon: 'flag',
+        color: '#3F4F6B',
+        clearLogo: true,
+      },
+    });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.data.club.logoUrl, null);
+
+    // Coordinator uploads poster via KV fallback and attaches/removes it on an announcement.
+    await joinClub('student_a', rotated);
+    const kvPoster = await callWorker('POST', '/club/posters/upload', {
+      token: 'student_a',
+      env: kvEnv,
+      headers: { 'X-Club-Id': 'austpic' },
+      rawBody: VALID_JPEG,
+    });
+    assert.equal(kvPoster.status, 200);
+    assert.ok(kvPoster.data.posterUrl.startsWith('https://worker.test/media/club-posters/austpic/'));
+
+    const annWithPoster = await callWorker('POST', '/club/posts', {
+      token: 'student_a',
+      env: kvEnv,
+      body: {
+        clubId: 'austpic',
+        kind: 'announcement',
+        title: 'Orientation',
+        posterId: kvPoster.data.posterId,
+        notify: false,
+        requestId: 'req_ann_poster_01',
+      },
+    });
+    assert.equal(annWithPoster.status, 200);
+    assert.equal(annWithPoster.data.post.posterUrl, kvPoster.data.posterUrl);
+
+    const annCleared = await callWorker('POST', '/club/posts/update', {
+      token: 'student_a',
+      env: kvEnv,
+      body: {
+        clubId: 'austpic',
+        postId: annWithPoster.data.post.id,
+        title: 'Orientation (No Poster)',
+        details: '',
+        place: '',
+        removePoster: true,
+      },
+    });
+    assert.equal(annCleared.status, 200);
+    assert.equal(annCleared.data.post.posterUrl, null);
+  });
+
+  it('updates department default followed clubs via POST /admin/club/department-defaults', async () => {
+    assert.equal(
+      (
+        await callWorker('POST', '/admin/club/department-defaults', {
+          token: 'student_a',
+          body: { department: 'cse', clubIds: ['austpic'] },
+        })
+      ).status,
+      403,
+    );
+
+    const res = await callWorker('POST', '/admin/club/department-defaults', {
+      token: 'real_admin',
+      body: { department: 'cse', clubIds: ['austpic', 'austrc'] },
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.data.clubIds.sort(), ['austpic', 'austrc']);
+
+    const picDoc = await getRawDoc('clubs/austpic');
+    const idcDoc = await getRawDoc('clubs/austidc');
+    const picDepts = (picDoc.fields.defaultDepartments.arrayValue?.values ?? []).map((v) => v.stringValue);
+    const idcDepts = (idcDoc.fields.defaultDepartments.arrayValue?.values ?? []).map((v) => v.stringValue);
+    assert.equal(picDepts.includes('cse'), true);
+    assert.equal(idcDepts.includes('cse'), false);
+    assert.equal(idcDepts.includes('eee'), true);
   });
 });

@@ -472,7 +472,17 @@ abstract final class SharedQuizActions {
     if (repo == null) return;
 
     try {
-      await repo.withdrawQuiz(sectionKey: sectionKey, quizId: remoteId);
+      final studentId = ref.read(appIdentityProvider)?.studentId ??
+          ref.read(appSessionProvider).studentId ??
+          ref.read(appPreferencesProvider)?.lastStudentId;
+      await repo.withdrawQuiz(
+        sectionKey: sectionKey,
+        quizId: remoteId,
+        studentId: studentId,
+      );
+      await ref
+          .read(appPreferencesProvider)
+          ?.removeCachedSharedQuiz(sectionKey, remoteId);
       if (context.mounted) {
         messenger.showSnackBar(
           SnackBar(content: Text('Removed "${quiz.subjectName}" for everyone.')),

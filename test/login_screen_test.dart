@@ -7,6 +7,7 @@ import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/network/iums_api_client.dart';
 import 'package:aust_iums/core/network/iums_endpoints.dart';
 import 'package:aust_iums/core/notifications/notification_channels.dart';
+import 'package:aust_iums/core/security/biometric_auth_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/core/storage/secure_credential_store.dart';
@@ -127,6 +128,12 @@ Future<
       cgpaPinStoreProvider.overrideWithValue(
         CgpaPinStore(useMemoryFallbackForTest: true),
       ),
+      biometricAuthServiceProvider.overrideWithValue(
+        BiometricAuthService(
+          overrideBiometricAvailable: false,
+          overrideAuthResult: false,
+        ),
+      ),
       secureCredentialStoreProvider.overrideWithValue(store),
       iumsApiClientProvider.overrideWithValue(client),
       iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
@@ -164,7 +171,7 @@ void main() {
       expect(find.text('Sign in via web portal'), findsNothing);
       expect(
         find.text(
-          'Amraust is not an official AUST app. Your password is sent only to iums.aust.edu.',
+          'amraust is not an official AUST app. Your password is sent only to iums.aust.edu.',
         ),
         findsOneWidget,
       );
@@ -208,8 +215,7 @@ void main() {
     await tester.enterText(fields.at(0), '20230104088');
     await tester.enterText(fields.at(1), 'mySecretPw');
     await tester.tap(find.text('Sign in'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
 
     expect(harness.store.savedCredentials?.studentId, '20230104088');
     expect(harness.store.savedCredentials?.password, 'mySecretPw');
@@ -220,8 +226,72 @@ void main() {
       harness.container.read(appSessionProvider).authMode,
       AuthMode.livePortalSession,
     );
-    // Redirected off LoginScreen to /home.
+    // New student without a CGPA PIN is redirected to mandatory PIN setup before Home.
     expect(find.text('Sign in with your IUMS ID'), findsNothing);
+    expect(find.text('Protect your CGPA'), findsOneWidget);
+    expect(find.text('Choose a 4-digit PIN'), findsOneWidget);
+
+    // Enter 1234, confirm 1234 -> lands on Home.
+    for (final d in const <String>['1', '2', '3', '4']) {
+      await tester.tap(find.text(d));
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Type your PIN again'), findsOneWidget);
+    for (final d in const <String>['1', '2', '3', '4']) {
+      await tester.tap(find.text(d));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Protect your CGPA'), findsNothing);
+    expect(harness.container.read(needsCgpaPinSetupProvider), isFalse);
+    expect(harness.container.read(cgpaUnlockedProvider), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Returning student with existing CGPA PIN skips setup and enters Home directly',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final harness = await _buildHarness(
+      handler: (options) async {
+        if (options.path == IumsEndpoints.loginAttemptCount) {
+          return _jsonResponse(0);
+        }
+        if (options.path == IumsEndpoints.login) {
+          return _jsonResponse(<String, dynamic>{
+            'access_token': 'Bearer live-returning-token',
+            'expires_in': 1800,
+          });
+        }
+        return _jsonResponse(<String, dynamic>{}, statusCode: 404);
+      },
+    );
+    addTearDown(harness.container.dispose);
+    await harness.container
+        .read(cgpaPinStoreProvider)
+        .savePin('20230104088', '4321');
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: harness.container,
+        child: const IumsApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), '20230104088');
+    await tester.enterText(fields.at(1), 'mySecretPw');
+    await tester.tap(find.text('Sign in'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('Sign in with your IUMS ID'), findsNothing);
+    expect(find.text('Protect your CGPA'), findsNothing);
+    expect(harness.container.read(needsCgpaPinSetupProvider), isFalse);
     expect(tester.takeException(), isNull);
   });
 

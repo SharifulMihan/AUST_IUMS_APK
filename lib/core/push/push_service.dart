@@ -245,7 +245,7 @@ class PushService {
       shouldDisplay: title.isNotEmpty || body.isNotEmpty,
       shouldRefreshData: false,
       channelId: channelId,
-      title: title.isNotEmpty ? title : 'Amraust',
+      title: title.isNotEmpty ? title : 'amraust',
       body: body,
       deepLinkRoute: route,
     );

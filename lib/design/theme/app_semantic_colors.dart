@@ -25,6 +25,9 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     required this.onHighlight,
     required this.dangerTint,
     required this.lab,
+    required this.labTile,
+    required this.labAccent,
+    required this.labBorder,
     required this.progressTrack,
     required this.scrim,
     required this.hairline,
@@ -56,6 +59,9 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
   final Color onHighlight;
   final Color dangerTint;
   final Color lab;
+  final Color labTile;
+  final Color labAccent;
+  final Color labBorder;
   final Color progressTrack;
   final Color scrim;
   final Color hairline;
@@ -88,7 +94,10 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     onHighlight: AmraustPalette.onHighlight,
     dangerTint: AmraustPalette.dangerTintLight,
     lab: AmraustPalette.labLight,
-    progressTrack: AmraustPalette.labLight,
+    labTile: AmraustPalette.labTileLight,
+    labAccent: AmraustPalette.labAccentLight,
+    labBorder: AmraustPalette.labBorderLight,
+    progressTrack: AmraustPalette.progressTrackLight,
     scrim: AmraustPalette.scrimLight,
     hairline: AmraustPalette.hairlineLight,
     success: AmraustPalette.actionLight,
@@ -119,6 +128,9 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     onHighlight: AmraustPalette.onHighlight,
     dangerTint: AmraustPalette.dangerTintDark,
     lab: AmraustPalette.labDark,
+    labTile: AmraustPalette.labTileDark,
+    labAccent: AmraustPalette.labAccentDark,
+    labBorder: AmraustPalette.labBorderDark,
     progressTrack: AmraustPalette.progressTrackDark,
     scrim: AmraustPalette.scrimDark,
     hairline: AmraustPalette.hairlineDark,
@@ -151,6 +163,9 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
     Color? onHighlight,
     Color? dangerTint,
     Color? lab,
+    Color? labTile,
+    Color? labAccent,
+    Color? labBorder,
     Color? progressTrack,
     Color? scrim,
     Color? hairline,
@@ -181,6 +196,9 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
       onHighlight: onHighlight ?? this.onHighlight,
       dangerTint: dangerTint ?? this.dangerTint,
       lab: lab ?? this.lab,
+      labTile: labTile ?? this.labTile,
+      labAccent: labAccent ?? this.labAccent,
+      labBorder: labBorder ?? this.labBorder,
       progressTrack: progressTrack ?? this.progressTrack,
       scrim: scrim ?? this.scrim,
       hairline: hairline ?? this.hairline,
@@ -221,6 +239,9 @@ class AppSemanticColors extends ThemeExtension<AppSemanticColors> {
       onHighlight: Color.lerp(onHighlight, other.onHighlight, t)!,
       dangerTint: Color.lerp(dangerTint, other.dangerTint, t)!,
       lab: Color.lerp(lab, other.lab, t)!,
+      labTile: Color.lerp(labTile, other.labTile, t)!,
+      labAccent: Color.lerp(labAccent, other.labAccent, t)!,
+      labBorder: Color.lerp(labBorder, other.labBorder, t)!,
       progressTrack: Color.lerp(progressTrack, other.progressTrack, t)!,
       scrim: Color.lerp(scrim, other.scrim, t)!,
       hairline: Color.lerp(hairline, other.hairline, t)!,

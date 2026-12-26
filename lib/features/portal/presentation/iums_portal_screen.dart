@@ -275,12 +275,15 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
               rawTokenJson: parsed.rawJson,
               studentId: tokenStudentId,
               clearCachedDataIfIdentityUnknown: tokenStudentId == null,
+              isReauth: widget.returnToCaller,
             );
         if (!mounted) return;
         if (widget.returnToCaller) {
           Navigator.of(context).pop(true);
         } else {
-          context.go('/home');
+          context.go(
+            ref.read(needsCgpaPinSetupProvider) ? '/setup-pin' : '/home',
+          );
         }
       } else {
         ref.read(iumsApiClientProvider).setAccessToken(parsed.accessToken);
@@ -555,7 +558,7 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
                     ),
                     const Spacer(),
                     AmraustButton(
-                      label: 'Back to Amraust',
+                      label: 'Back to amraust',
                       variant: AmraustButtonVariant.text,
                       compact: true,
                       expanded: false,

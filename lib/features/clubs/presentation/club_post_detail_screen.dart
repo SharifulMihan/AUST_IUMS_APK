@@ -13,8 +13,10 @@ import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 import '../domain/club_models.dart';
+import '../domain/coordinator_models.dart';
 import 'club_widgets.dart';
 import 'clubs_providers.dart';
+import 'coordinator_providers.dart';
 
 /// Detail page for a club poster or announcement (`27-club-post`).
 /// Shows a calm "This post was removed" state when deleted or withdrawn.
@@ -41,6 +43,7 @@ class _ClubPostDetailScreenState extends ConsumerState<ClubPostDetailScreen> {
   bool _wasRemoved = false;
   String? _error;
   bool _busyReminder = false;
+  bool _busyRemove = false;
 
   @override
   void initState() {
@@ -132,6 +135,126 @@ class _ClubPostDetailScreenState extends ConsumerState<ClubPostDetailScreen> {
     }
   }
 
+  Future<void> _showManageSheet(ClubPost post, ClubInfo club) async {
+    await showAmraustSheetOrDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final semantic = ctx.semantic;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              post.title,
+              style: AmraustText.style(
+                size: 20,
+                weight: FontWeight.w700,
+                height: 1.2,
+                color: semantic.ink,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'Coordinator options for ${club.name}',
+              style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+            ),
+            const SizedBox(height: 14),
+            AmraustRow(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              leading: const AmraustIconTile(iconName: 'edit'),
+              title: 'Edit post',
+              subtitle: 'Followers are not notified again',
+              onTap: () {
+                Navigator.of(ctx).pop();
+                context.push('/clubs/post/edit', extra: post);
+              },
+            ),
+            AmraustRow(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              leading: const AmraustIconTile(iconName: 'trash', danger: true),
+              title: 'Remove for everyone',
+              titleColor: semantic.danger,
+              subtitle: 'It leaves Clubs and Home right away',
+              onTap: () {
+                Navigator.of(ctx).pop();
+                unawaited(_confirmAndRemovePost(post));
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _confirmAndRemovePost(ClubPost post) async {
+    if (_busyRemove) return;
+    final confirmed = await showAmraustSheetOrDialog<bool>(
+      context: context,
+      title: 'Remove post?',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '"${post.title}" will leave Clubs and Home right away.',
+            style: AmraustText.body(color: ctx.semantic.inkMuted),
+          ),
+          const SizedBox(height: 20),
+          AmraustButton(
+            label: 'Remove for everyone',
+            variant: AmraustButtonVariant.danger,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+          const SizedBox(height: 6),
+          AmraustButton(
+            label: 'Keep post',
+            variant: AmraustButtonVariant.text,
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busyRemove = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(clubCoordinatorApiProvider).removePost(
+            clubId: post.clubId,
+            postId: post.id,
+          );
+      unawaited(
+        ref.read(clubRemindersProvider.notifier).cancelReminder(post.id),
+      );
+      ref.invalidate(clubPostsProvider);
+      await ref.read(myCoordinatedClubsProvider.notifier).refresh();
+      if (!mounted) return;
+      messenger.showSnackBar(const SnackBar(content: Text('Post removed.')));
+      final router = GoRouter.maybeOf(context);
+      if (router != null && router.canPop()) {
+        router.pop();
+      } else if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      } else {
+        setState(() {
+          _post = null;
+          _wasRemoved = true;
+        });
+      }
+    } on CoordinatorAccessRevokedException catch (e) {
+      await ref.read(myCoordinatedClubsProvider.notifier).refresh();
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    } finally {
+      if (mounted) setState(() => _busyRemove = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
@@ -140,6 +263,11 @@ class _ClubPostDetailScreenState extends ConsumerState<ClubPostDetailScreen> {
     final club = clubsMap[widget.clubId.toLowerCase()] ??
         ClubInfo.fallbackForId(widget.clubId);
     final followed = ref.watch(followedClubIdsProvider).contains(club.id);
+    final coordinated = ref.watch(myCoordinatedClubsProvider).valueOrNull ??
+        const <CoordinatedClub>[];
+    final isClubCoordinator = coordinated.any(
+      (cc) => cc.club.id.toLowerCase() == club.id.toLowerCase(),
+    );
     final reminders = ref.watch(clubRemindersProvider);
     final now = ref.watch(routineClockProvider)();
 
@@ -182,6 +310,14 @@ class _ClubPostDetailScreenState extends ConsumerState<ClubPostDetailScreen> {
               ),
             ),
           ),
+          if (isClubCoordinator && _post != null && !_wasRemoved)
+            IconButton(
+              tooltip: 'Manage post',
+              icon: Icon(Icons.more_vert_rounded, color: semantic.ink),
+              onPressed: _busyRemove
+                  ? null
+                  : () => _showManageSheet(_post!, club),
+            ),
         ],
       ),
     );
@@ -318,6 +454,33 @@ class _ClubPostDetailScreenState extends ConsumerState<ClubPostDetailScreen> {
                   : AmraustButtonVariant.primary,
               onPressed:
                   _busyReminder ? null : () => _toggleReminder(post, club),
+            ),
+          ],
+          if (isClubCoordinator) ...[
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: AmraustButton(
+                    label: 'Edit post',
+                    iconName: 'edit',
+                    variant: AmraustButtonVariant.secondary,
+                    onPressed: _busyRemove
+                        ? null
+                        : () => context.push('/clubs/post/edit', extra: post),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: AmraustButton(
+                    label: 'Remove for everyone',
+                    iconName: 'trash',
+                    variant: AmraustButtonVariant.danger,
+                    onPressed:
+                        _busyRemove ? null : () => _confirmAndRemovePost(post),
+                  ),
+                ),
+              ],
             ),
           ],
         ],

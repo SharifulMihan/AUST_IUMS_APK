@@ -279,14 +279,14 @@ void main() {
         )
         .first;
     await tester.scrollUntilVisible(
-      find.text('About Amraust'),
+      find.text('About amraust'),
       200,
       scrollable: moreScrollable,
     );
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Sign Out'), findsNothing);
 
-    await tester.tap(find.text('About Amraust'));
+    await tester.tap(find.text('About amraust'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('AUST CSE 55'), findsOneWidget);
@@ -356,7 +356,7 @@ void main() {
     final semanticsHandle = tester.ensureSemantics();
     try {
       await tester.pump();
-      expect(find.bySemanticsLabel('Amraust icon'), findsOneWidget);
+      expect(find.bySemanticsLabel('amraust icon'), findsOneWidget);
     } finally {
       semanticsHandle.dispose();
     }
@@ -1354,8 +1354,9 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
       semantics.dispose();
     }
 
-    // Delta badge turns positive (+1.50 / 60.75 = +0.0247 -> Up 0.02 from 3.50)
-    expect(find.text('Up 0.02 from 3.50'), findsOneWidget);
+    // Replacing immediate previous semester: +1.50 / 40.5 = +0.037 -> Up 0.04 from 3.50
+    expect(find.text('Up 0.04 from 3.50'), findsOneWidget);
+    expect(find.text('Semester GPA 3.57 (was 3.50)'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Reset'));
     await tester.pumpAndSettle();

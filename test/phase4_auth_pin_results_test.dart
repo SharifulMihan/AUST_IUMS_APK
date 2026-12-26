@@ -338,5 +338,27 @@ void main() {
       expect(find.text('8 courses'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('SemesterDetailScreen displays GPA label alongside numeric grade point for every subject', (tester) async {
+      final results = await const DemoIumsRepository().fetchResults();
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: SemesterDetailScreen(semester: results.semesters.first),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Header summary has 1 'GPA' stat + each of the 8 courses shows 'GPA' beside its grade point.
+      expect(find.text('GPA'), findsNWidgets(results.semesters.first.courses.length + 1));
+      expect(find.text('4.00'), findsWidgets);
+      expect(find.text('3.75'), findsWidgets);
+      expect(find.text('3.50'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

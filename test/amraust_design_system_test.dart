@@ -245,7 +245,7 @@ void main() {
       try {
         await tester.pump();
         expect(find.byType(AmraustAppIcon), findsOneWidget);
-        expect(find.bySemanticsLabel('Amraust icon'), findsOneWidget);
+        expect(find.bySemanticsLabel('amraust icon'), findsOneWidget);
       } finally {
         semanticsHandle.dispose();
       }

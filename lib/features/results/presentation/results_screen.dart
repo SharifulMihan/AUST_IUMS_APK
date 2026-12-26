@@ -450,15 +450,34 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          sem.gpa.toStringAsFixed(2),
-                          style: AmraustText.style(
-                            size: 21,
-                            weight: FontWeight.w800,
-                            width: 88,
-                            height: 1.3,
-                            color: semantic.ink,
-                          ),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              sem.gpa.toStringAsFixed(2),
+                              style: AmraustText.style(
+                                size: 21,
+                                weight: FontWeight.w800,
+                                width: 88,
+                                height: 1.15,
+                                color: semantic.ink,
+                              ).copyWith(
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              'GPA',
+                              style: AmraustText.style(
+                                size: 11.5,
+                                weight: FontWeight.w600,
+                                height: 1.1,
+                                color: semantic.inkMuted,
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(width: 6),
                         AmraustIcon(

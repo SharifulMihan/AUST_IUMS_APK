@@ -50,9 +50,18 @@ abstract final class AmraustPalette {
   static const Color dangerTintLight = Color(0xFFFCE9EA);
   static const Color dangerTintDark = Color(0xFF331417);
 
-  /// Lab blocks in the week grid, progress track in light.
-  static const Color labLight = Color(0xFFBDE3CA);
-  static const Color labDark = Color(0xFF1D4A30);
+  /// Progress track in light mode (soft green).
+  static const Color progressTrackLight = Color(0xFFBDE3CA);
+
+  /// Lab blocks/banners (calm matte slate-blue distinguishing labs from theory).
+  static const Color labLight = Color(0xFFEAF0F7);
+  static const Color labDark = Color(0xFF141B24);
+  static const Color labTileLight = Color(0xFFDCE6F2);
+  static const Color labTileDark = Color(0xFF1E2937);
+  static const Color labAccentLight = Color(0xFF2B4C7E);
+  static const Color labAccentDark = Color(0xFF9FBCE0);
+  static const Color labBorderLight = Colors.transparent;
+  static const Color labBorderDark = Colors.transparent;
 
   /// Phone page behind a sheet.
   static const Color scrimLight = Color(0xFF7E8C84);
@@ -131,7 +140,7 @@ abstract final class AmraustSizes {
 
 /// Motion timings defined by the Amraust design system.
 abstract final class AmraustMotion {
-  static const Duration bannerEvery = Duration(milliseconds: 5000);
+  static const Duration bannerEvery = Duration(seconds: 2);
   static const Duration bannerSlide = Duration(milliseconds: 450);
   static const Duration bannerDot = Duration(milliseconds: 300);
   static const Curve curve = Curves.ease;

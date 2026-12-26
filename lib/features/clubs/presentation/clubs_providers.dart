@@ -3,17 +3,49 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/cache/media_disk_cache.dart';
 import '../../../core/storage/app_preferences.dart';
 import '../data/clubs_repository.dart';
 import '../domain/club_models.dart';
+import 'coordinator_providers.dart';
 
 final clubsRepositoryProvider = Provider<ClubsRepository>((ref) {
-  final session = ref.watch(appSessionProvider);
-  return FirestoreClubsRepository(isDemo: session.isDemo);
+  final sessionKey = ref.watch(
+    appSessionProvider.select(
+      (s) => (s.isAuthenticated, s.isDemo, s.sessionRevision),
+    ),
+  );
+  return FirestoreClubsRepository(isDemo: sessionKey.$2 || !sessionKey.$1);
 });
 
-final clubsListProvider = StreamProvider<List<ClubInfo>>((ref) {
-  return ref.watch(clubsRepositoryProvider).watchClubs();
+final clubsListProvider = StreamProvider<List<ClubInfo>>((ref) async* {
+  final repo = ref.watch(clubsRepositoryProvider);
+  final prefs = ref.watch(appPreferencesProvider);
+  final isLive = ref.watch(
+    appSessionProvider.select((s) => s.isAuthenticated && !s.isDemo),
+  );
+  if (isLive && prefs != null) {
+    final cached = prefs.getCachedClubs();
+    if (cached.isNotEmpty) {
+      yield cached;
+      unawaited(
+        MediaDiskCache.instance.prefetchUrls(
+          cached.map((c) => c.logoUrl ?? ''),
+        ),
+      );
+    }
+  }
+  await for (final clubs in repo.watchClubs()) {
+    if (isLive && prefs != null && clubs.isNotEmpty) {
+      unawaited(prefs.saveCachedClubs(clubs));
+      unawaited(
+        MediaDiskCache.instance.prefetchUrls(
+          clubs.map((c) => c.logoUrl ?? ''),
+        ),
+      );
+    }
+    yield clubs;
+  }
 });
 
 final clubsMapProvider = Provider<Map<String, ClubInfo>>((ref) {
@@ -23,8 +55,34 @@ final clubsMapProvider = Provider<Map<String, ClubInfo>>((ref) {
   };
 });
 
-final clubPostsProvider = StreamProvider<List<ClubPost>>((ref) {
-  return ref.watch(clubsRepositoryProvider).watchRecentPosts(limit: 30);
+final clubPostsProvider = StreamProvider<List<ClubPost>>((ref) async* {
+  final repo = ref.watch(clubsRepositoryProvider);
+  final prefs = ref.watch(appPreferencesProvider);
+  final isLive = ref.watch(
+    appSessionProvider.select((s) => s.isAuthenticated && !s.isDemo),
+  );
+  if (isLive && prefs != null) {
+    final cached = prefs.getCachedClubPosts();
+    if (cached.isNotEmpty) {
+      yield cached;
+      unawaited(
+        MediaDiskCache.instance.prefetchUrls(
+          cached.map((p) => p.posterUrl ?? ''),
+        ),
+      );
+    }
+  }
+  await for (final posts in repo.watchRecentPosts(limit: 30)) {
+    if (isLive && prefs != null) {
+      unawaited(prefs.saveCachedClubPosts(posts));
+      unawaited(
+        MediaDiskCache.instance.prefetchUrls(
+          posts.map((p) => p.posterUrl ?? ''),
+        ),
+      );
+    }
+    yield posts;
+  }
 });
 
 class FollowedClubsNotifier extends Notifier<Set<String>> {
@@ -51,6 +109,7 @@ class FollowedClubsNotifier extends Notifier<Set<String>> {
           sectionKey: ref.read(sectionKeyProvider),
           followedClubIds: next,
         );
+    unawaited(_syncFollowersToServer(next));
   }
 
   Future<void> setFollowing(String clubId, bool following) async {
@@ -66,6 +125,38 @@ class FollowedClubsNotifier extends Notifier<Set<String>> {
           sectionKey: ref.read(sectionKeyProvider),
           followedClubIds: next,
         );
+    unawaited(_syncFollowersToServer(next));
+  }
+
+  Future<void> applyDepartmentDefaultsIfUnset({
+    required List<ClubInfo> clubs,
+    required String? departmentCode,
+  }) async {
+    final prefs = ref.read(appPreferencesProvider);
+    if (prefs == null || prefs.hasUserCustomizedFollowedClubs || clubs.isEmpty) {
+      return;
+    }
+    final defaults = clubs
+        .where((c) => c.active && c.isDefaultForDepartment(departmentCode))
+        .map((c) => c.id)
+        .toSet();
+    if (defaults.length == state.length && defaults.containsAll(state)) {
+      return;
+    }
+    state = defaults;
+    await prefs.setFollowedClubIds(defaults, markUserCustomized: false);
+    await ref.read(pushServiceProvider).syncTopics(
+          prefs: ref.read(notificationPrefsProvider),
+          sectionKey: ref.read(sectionKeyProvider),
+          followedClubIds: defaults,
+        );
+    unawaited(_syncFollowersToServer(defaults));
+  }
+
+  Future<void> _syncFollowersToServer(Set<String> ids) async {
+    try {
+      await ref.read(clubCoordinatorApiProvider).syncFollowedClubs(ids);
+    } catch (_) {}
   }
 }
 
@@ -83,12 +174,15 @@ final followedClubPostsProvider = Provider<List<ClubPost>>((ref) {
       .toList(growable: false);
 });
 
-final latestFollowedPosterProvider = Provider<ClubPost?>((ref) {
+final followedPosterPostsProvider = Provider<List<ClubPost>>((ref) {
   final posts = ref.watch(followedClubPostsProvider);
-  for (final post in posts) {
-    if (post.hasPosterImage) return post;
-  }
-  return null;
+  return posts
+      .where((p) => !p.isRemoved && p.hasPosterImage)
+      .toList(growable: false);
+});
+
+final latestFollowedPosterProvider = Provider<ClubPost?>((ref) {
+  return ref.watch(followedPosterPostsProvider).firstOrNull;
 });
 
 class SeenClubPostsNotifier extends Notifier<Set<String>> {

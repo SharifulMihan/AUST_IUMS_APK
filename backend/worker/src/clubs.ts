@@ -11,6 +11,9 @@ const NORMALIZED_CODE_RE = /^[A-Z0-9]{6}$/;
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_POSTER_BYTES = 2 * 1024 * 1024;
 const MAX_MULTIPART_BYTES = MAX_POSTER_BYTES + 64 * 1024;
+const MAX_LOGO_BYTES = 512 * 1024;
+const MAX_LOGO_MULTIPART_BYTES = MAX_LOGO_BYTES + 64 * 1024;
+const MEDIA_PATH_RE = /^club-(posters|logos)\/[a-z0-9_-]{2,32}\/[a-f0-9]{16,64}\.(jpg|png|webp)$/;
 const MAX_WRONG_PER_UID = 5;
 const MAX_WRONG_PER_IP = 30;
 const RATE_WINDOW_MS = 60 * 60 * 1000;
@@ -21,8 +24,16 @@ const MAX_POSTS_FEED = 30;
 const PUBLIC_BLOB_SUFFIX = '.public.blob.vercel-storage.com';
 const DEFAULT_FIRESTORE_BASE_URL = 'https://firestore.googleapis.com/v1';
 
+export type IumsVerifyResult =
+  | { status: 'ok'; studentId: string }
+  | { status: 'invalid' }
+  | { status: 'unavailable' };
+
+const STUDENT_ID_RE = /^[A-Za-z0-9._-]{4,32}$/;
+
 export interface ClubHandlerDeps {
   verifyToken?: (env: Env, idToken: string) => Promise<VerifiedFirebaseToken | null>;
+  verifyIumsToken?: (iumsToken: string) => Promise<IumsVerifyResult>;
   getAccessToken?: (env: Env) => Promise<string>;
   firestoreBaseUrl?: string;
   sendFcm?: (env: Env, payload: FcmTopicPayload) => Promise<void>;
@@ -39,9 +50,11 @@ interface ResolvedContext {
   env: Env;
   projectId: string;
   token: string;
+  origin: string;
   firestoreBaseUrl: string;
   documentsRoot: string;
   docsPrefix: string;
+  verifyIumsToken: (iumsToken: string) => Promise<IumsVerifyResult>;
   sendFcm: (env: Env, payload: FcmTopicPayload) => Promise<void>;
   uploadPosterBlob: (
     token: string,
@@ -58,6 +71,7 @@ interface FirestoreValue {
   integerValue?: string;
   timestampValue?: string;
   nullValue?: null;
+  arrayValue?: { values?: FirestoreValue[] };
 }
 
 interface FirestoreDoc {
@@ -65,12 +79,35 @@ interface FirestoreDoc {
   fields?: Record<string, FirestoreValue>;
 }
 
+const ALLOWED_CLUB_ICONS = new Set<string>([
+  'austpic-code',
+  'austidc-bulb',
+  'austrc-robot',
+  'flag',
+  'globe',
+  'picture',
+  'users',
+  'announcement',
+  'results-cap',
+  'calculator',
+  'gift',
+  'settings',
+]);
+const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+const MAX_FOLLOWED_CLUBS_SYNC = 50;
+const ALLOWED_DEPARTMENTS = ['cse', 'eee', 'ce', 'me', 'ipe', 'te', 'arch', 'bba'] as const;
+const ALLOWED_DEPARTMENT_SET = new Set<string>(ALLOWED_DEPARTMENTS);
+const DEFAULT_FOLLOWED_CLUB_IDS = new Set<string>(['austpic', 'austidc', 'austrc']);
+
 interface ClubSummary {
   id: string;
   name: string;
   fullName: string;
   color: string;
   icon: string;
+  logoUrl: string | null;
+  followerCount: number;
+  defaultDepartments: string[] | null;
 }
 
 interface PostResponse {
@@ -124,6 +161,9 @@ function encodeValue(value: unknown): FirestoreValue {
   if (typeof value === 'number') {
     return { integerValue: String(Math.trunc(value)) };
   }
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(encodeValue) } };
+  }
   return { stringValue: String(value) };
 }
 
@@ -143,6 +183,19 @@ function getNullableString(doc: FirestoreDoc | null, key: string): string | null
   const f = doc?.fields?.[key];
   if (!f || 'nullValue' in f) return null;
   return f.stringValue ?? null;
+}
+
+function getNullableStringArray(doc: FirestoreDoc | null, key: string): string[] | null {
+  const f = doc?.fields?.[key];
+  if (!f || 'nullValue' in f) return null;
+  const rawValues = f.arrayValue?.values;
+  if (!Array.isArray(rawValues)) return [];
+  const out: string[] = [];
+  for (const item of rawValues) {
+    const str = (item.stringValue ?? '').trim().toLowerCase();
+    if (str) out.push(str);
+  }
+  return out;
 }
 
 function getBool(doc: FirestoreDoc | null, key: string): boolean {
@@ -184,6 +237,9 @@ function clubSummaryFromDoc(doc: FirestoreDoc): ClubSummary {
     fullName: getString(doc, 'fullName'),
     color: getString(doc, 'color'),
     icon: getString(doc, 'icon'),
+    logoUrl: getNullableString(doc, 'logoUrl'),
+    followerCount: Math.max(0, getInt(doc, 'followerCount')),
+    defaultDepartments: getNullableStringArray(doc, 'defaultDepartments'),
   };
 }
 
@@ -468,6 +524,160 @@ async function hashClientIp(secret: string, ip: string): Promise<string> {
   return hmacSha256Hex(secret, `club-ip:v1:${ip}`);
 }
 
+async function hashCoordinatorStudent(secret: string, studentId: string): Promise<string> {
+  return hmacSha256Hex(secret, `club-coord-student:v1:${studentId.trim().toLowerCase()}`);
+}
+
+async function resolveCoordStudentHash(env: Env, coordDoc: FirestoreDoc): Promise<string> {
+  const existing = getString(coordDoc, 'studentHash').trim().toLowerCase();
+  if (existing) return existing;
+  const studentId = getString(coordDoc, 'studentId').trim();
+  const secret = (env.CLUB_CODE_SECRET ?? '').trim();
+  if (!studentId || !secret) return '';
+  return hashCoordinatorStudent(secret, studentId);
+}
+
+function extractIumsToken(request: Request, body?: Record<string, unknown>): string {
+  const headerToken = (request.headers.get('X-IUMS-Token') ?? '').trim();
+  if (headerToken) return headerToken;
+  const bodyToken = typeof body?.iumsToken === 'string' ? body.iumsToken.trim() : '';
+  return bodyToken;
+}
+
+function extractStudentIdFromIumsPayload(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const obj = payload as Record<string, unknown>;
+  for (const key of ['id', 'studentId', 'userId']) {
+    const val = obj[key];
+    if (typeof val === 'string' || typeof val === 'number') {
+      const cleaned = String(val).trim();
+      if (STUDENT_ID_RE.test(cleaned)) return cleaned;
+    }
+  }
+  const infoList = obj.infoList;
+  if (Array.isArray(infoList)) {
+    for (const entry of infoList) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const item = entry as Record<string, unknown>;
+      if (String(item.key ?? '').trim().toLowerCase() === 'studentid') {
+        const cleaned = String(item.value ?? '').trim();
+        if (STUDENT_ID_RE.test(cleaned)) return cleaned;
+      }
+    }
+  }
+  return null;
+}
+
+async function fetchIumsStudentId(url: string, cleanToken: string): Promise<IumsVerifyResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: cleanToken,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (res.status === 401 || res.status === 403) {
+      return { status: 'invalid' };
+    }
+    if (!res.ok) {
+      return { status: 'unavailable' };
+    }
+    let payload: unknown;
+    try {
+      payload = await res.json();
+    } catch {
+      return { status: 'unavailable' };
+    }
+    const studentId = extractStudentIdFromIumsPayload(payload);
+    if (studentId) {
+      return { status: 'ok', studentId };
+    }
+    return { status: 'unavailable' };
+  } catch {
+    return { status: 'unavailable' };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function defaultVerifyIumsToken(iumsToken: string): Promise<IumsVerifyResult> {
+  const cleanToken = iumsToken.trim();
+  if (!cleanToken || cleanToken.length > 2048) {
+    return { status: 'invalid' };
+  }
+  const primary = await fetchIumsStudentId(
+    'https://iums.aust.edu/ums-webservice-academic/academic/student',
+    cleanToken,
+  );
+  if (primary.status === 'ok' || primary.status === 'invalid') {
+    return primary;
+  }
+  return fetchIumsStudentId(
+    'https://iums.aust.edu/ums-webservice-academic/userHome',
+    cleanToken,
+  );
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+async function deriveCodeEncryptionKey(secret: string): Promise<CryptoKey> {
+  const encoded = new TextEncoder().encode(`club-code-enc:v1:${secret}`);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return crypto.subtle.importKey(
+    'raw',
+    digest,
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+async function encryptClubCode(secret: string, code: string): Promise<string> {
+  const key = await deriveCodeEncryptionKey(secret);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const plaintext = new TextEncoder().encode(code);
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext),
+  );
+  return `v1:${bytesToBase64(iv)}:${bytesToBase64(ciphertext)}`;
+}
+
+async function decryptClubCode(secret: string, encoded: string): Promise<string | null> {
+  const parts = encoded.split(':');
+  if (parts.length !== 3 || parts[0] !== 'v1') return null;
+  try {
+    const iv = base64ToBytes(parts[1]);
+    if (iv.length !== 12) return null;
+    const ct = base64ToBytes(parts[2]);
+    const key = await deriveCodeEncryptionKey(secret);
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    const code = new TextDecoder().decode(plainBuf).trim().toUpperCase();
+    return NORMALIZED_CODE_RE.test(code) ? code : null;
+  } catch {
+    return null;
+  }
+}
+
 function extractClientIp(request: Request): string {
   const cfIp = request.headers.get('CF-Connecting-IP')?.trim();
   if (cfIp) return cfIp;
@@ -571,16 +781,103 @@ function detectImageFormat(bytes: Uint8Array): { mime: string; ext: string } | n
   return null;
 }
 
-function isValidPublicPosterUrl(rawUrl: string): boolean {
+function isValidPublicPosterUrl(rawUrl: string, allowedOrigin?: string): boolean {
   try {
     const u = new URL(rawUrl);
-    return (
-      u.protocol === 'https:' &&
-      u.hostname.toLowerCase().endsWith(PUBLIC_BLOB_SUFFIX)
-    );
+    if (u.protocol !== 'https:') return false;
+    if (u.hostname.toLowerCase().endsWith(PUBLIC_BLOB_SUFFIX)) return true;
+    if (
+      allowedOrigin &&
+      u.origin === allowedOrigin &&
+      u.pathname.startsWith('/media/') &&
+      MEDIA_PATH_RE.test(u.pathname.slice('/media/'.length))
+    ) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
+}
+
+async function storeClubMedia(
+  ctx: ResolvedContext,
+  pathname: string,
+  bytes: Uint8Array,
+  contentType: string,
+): Promise<{ url: string }> {
+  if (!MEDIA_PATH_RE.test(pathname)) {
+    throw new HttpError(400, { error: 'Invalid media path' });
+  }
+  const blobToken = (ctx.env.VERCEL_CLUB_POSTERS_BLOB_TOKEN ?? '').trim();
+  if (blobToken) {
+    const uploaded = await ctx.uploadPosterBlob(blobToken, pathname, bytes, contentType);
+    if (!isValidPublicPosterUrl(uploaded.url, ctx.origin)) {
+      throw new HttpError(502, {
+        error: 'Poster storage did not return a valid public Blob URL',
+      });
+    }
+    return uploaded;
+  }
+  if (ctx.env.STATE) {
+    await ctx.env.STATE.put(`media:${pathname}`, bytes.slice().buffer, {
+      metadata: { contentType },
+    });
+    return { url: `${ctx.origin}/media/${pathname}` };
+  }
+  throw new HttpError(503, { error: 'Poster upload storage is not configured' });
+}
+
+function contentTypeFromMediaExt(relPath: string): string {
+  if (relPath.endsWith('.png')) return 'image/png';
+  if (relPath.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
+async function handleGetMedia(
+  request: Request,
+  env: Env,
+  path: string,
+): Promise<Response> {
+  const relPath = path.slice('/media/'.length);
+  if (!MEDIA_PATH_RE.test(relPath)) {
+    return json({ error: 'Not found' }, 404);
+  }
+  const edgeCache =
+    typeof caches !== 'undefined' && 'default' in caches
+      ? (caches as unknown as { default: Cache }).default
+      : null;
+  if (edgeCache) {
+    try {
+      const cached = await edgeCache.match(request);
+      if (cached) return cached;
+    } catch {
+      // Fall back to KV read when cache lookup is unavailable.
+    }
+  }
+  const { value, metadata } = await env.STATE.getWithMetadata<{ contentType?: string }>(
+    `media:${relPath}`,
+    'arrayBuffer',
+  );
+  if (!value) {
+    return json({ error: 'Not found' }, 404);
+  }
+  const contentType =
+    metadata?.contentType && metadata.contentType.startsWith('image/')
+      ? metadata.contentType
+      : contentTypeFromMediaExt(relPath);
+  const response = new Response(value, {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+  if (edgeCache) {
+    edgeCache.put(request, response.clone()).catch(() => {});
+  }
+  return response;
 }
 
 async function defaultUploadPosterBlob(
@@ -646,9 +943,11 @@ async function resolveAuthAndContext(
     env,
     projectId,
     token: accessToken,
+    origin: new URL(request.url).origin,
     firestoreBaseUrl,
     documentsRoot,
     docsPrefix,
+    verifyIumsToken: deps?.verifyIumsToken ?? defaultVerifyIumsToken,
     sendFcm: deps?.sendFcm ?? sendFcmTopicMessage,
     uploadPosterBlob: deps?.uploadPosterBlob ?? defaultUploadPosterBlob,
     now: (deps?.now ?? (() => new Date()))(),
@@ -760,7 +1059,7 @@ function buildFcmBody(content: ParsedPostContent): string {
   if (content.place) parts.push(content.place);
   if (content.details) parts.push(content.details);
   const joined = parts.join(' · ').replace(/\s+/g, ' ').trim();
-  if (!joined) return 'Open Amraust to view this update.';
+  if (!joined) return 'Open amraust to view this update.';
   return joined.length > 160 ? `${joined.slice(0, 157)}...` : joined;
 }
 
@@ -776,6 +1075,26 @@ async function handleVerifyOrJoinCode(
   const normalizedCode = normalizeCode(body.code);
   if (!normalizedCode) {
     throw new HttpError(400, { error: 'Enter a 6-character club code', code: 'invalid_format' });
+  }
+
+  const rawDisplayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+  const incomingDisplayName = rawDisplayName.slice(0, 80);
+  const rawStudentId = typeof body.studentId === 'string' ? body.studentId.trim() : '';
+  const incomingStudentId = rawStudentId.slice(0, 32);
+  const rawDepartment = typeof body.department === 'string' ? body.department.trim() : '';
+  const incomingDepartment = rawDepartment.slice(0, 48);
+
+  let verifiedStudentId = '';
+  let verifiedStudentHash = '';
+  if (join) {
+    const iumsToken = extractIumsToken(request, body);
+    if (iumsToken) {
+      const check = await ctx.verifyIumsToken(iumsToken);
+      if (check.status === 'ok') {
+        verifiedStudentId = check.studentId;
+        verifiedStudentHash = await hashCoordinatorStudent(secret, verifiedStudentId);
+      }
+    }
   }
 
   const ipHash = await hashClientIp(secret, extractClientIp(request));
@@ -868,13 +1187,60 @@ async function handleVerifyOrJoinCode(
     const joinedAt = alreadyJoined
       ? (getTimestamp(existingCoord, 'joinedAt') ?? ctx.now)
       : ctx.now;
-    return {
-      writes: [
-        writeSet(ctx, coordPath, {
+    const displayName = incomingDisplayName || getString(existingCoord, 'displayName');
+    const studentId =
+      verifiedStudentId || incomingStudentId || getString(existingCoord, 'studentId');
+    const department = incomingDepartment || getString(existingCoord, 'department');
+    const studentHash = verifiedStudentHash || getString(existingCoord, 'studentHash');
+
+    const writes: Array<Record<string, unknown>> = [
+      writeSet(ctx, coordPath, {
+        active: true,
+        joinedAt,
+        displayName,
+        studentId,
+        department,
+        ...(studentHash ? { studentHash } : {}),
+      }),
+    ];
+
+    if (studentHash) {
+      const linkPath = `clubCoordinatorLinks/${club.id}_${studentHash}`;
+      const existingLink = await fsGetDoc(ctx, linkPath, tx);
+      const oldUid = getString(existingLink, 'currentUid');
+      if (oldUid && oldUid !== verified.uid) {
+        const oldCoordPath = `clubs/${club.id}/coordinators/${oldUid}`;
+        const oldCoord = await fsGetDoc(ctx, oldCoordPath, tx);
+        if (oldCoord && getBool(oldCoord, 'active')) {
+          writes.push(
+            writeSet(ctx, oldCoordPath, {
+              active: false,
+              joinedAt: getTimestamp(oldCoord, 'joinedAt') ?? joinedAt,
+              displayName: getString(oldCoord, 'displayName'),
+              studentId: getString(oldCoord, 'studentId'),
+              department: getString(oldCoord, 'department'),
+              studentHash,
+            }),
+          );
+        }
+      }
+      writes.push(
+        writeSet(ctx, linkPath, {
+          clubId: club.id,
+          studentHash,
           active: true,
+          currentUid: verified.uid,
           joinedAt,
+          displayName,
+          studentId,
+          department,
+          updatedAt: ctx.now,
         }),
-      ],
+      );
+    }
+
+    return {
+      writes,
       value: { ok: true, alreadyJoined, club },
     };
   });
@@ -883,6 +1249,275 @@ async function handleVerifyOrJoinCode(
     return json(outcome.body, outcome.status);
   }
   return json(outcome);
+}
+
+async function readOptionalJsonBody(request: Request): Promise<Record<string, unknown>> {
+  const bytes = await readBodyWithLimit(request, MAX_JSON_BYTES);
+  if (bytes.byteLength === 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+async function handleRecoverCoordinatorAccess(
+  request: Request,
+  env: Env,
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, false);
+  const secret = requireClubCodeSecret(env);
+  const body = await readOptionalJsonBody(request);
+  const incomingDisplayName =
+    typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 80) : '';
+  const incomingDepartment =
+    typeof body.department === 'string' ? body.department.trim().slice(0, 48) : '';
+
+  const iumsToken = extractIumsToken(request, body);
+  if (!iumsToken) {
+    throw new HttpError(400, {
+      error: 'IUMS session token is required',
+      code: 'missing_iums_token',
+    });
+  }
+
+  const iumsCheck = await ctx.verifyIumsToken(iumsToken);
+  if (iumsCheck.status === 'invalid') {
+    throw new HttpError(401, {
+      error: 'IUMS session expired. Sign in again to restore your clubs.',
+      code: 'iums_token_invalid',
+    });
+  }
+  if (iumsCheck.status === 'unavailable') {
+    throw new HttpError(503, {
+      error: 'Could not verify AUST IUMS session right now',
+      code: 'iums_unavailable',
+    });
+  }
+
+  const verifiedStudentId = iumsCheck.studentId;
+  const studentHash = await hashCoordinatorStudent(secret, verifiedStudentId);
+
+  const clubDocs = await fsRunQuery(ctx, '', {
+    from: [{ collectionId: 'clubs' }],
+    where: {
+      fieldFilter: {
+        field: { fieldPath: 'active' },
+        op: 'EQUAL',
+        value: { booleanValue: true },
+      },
+    },
+  });
+
+  if (clubDocs.length === 0) {
+    return json({ ok: true, recoveredClubIds: [], activeClubIds: [] });
+  }
+
+  const clubIds = clubDocs.map((d) => docIdFromName(d.name).toLowerCase());
+  const readPaths: string[] = [];
+  for (const clubId of clubIds) {
+    readPaths.push(`clubCoordinatorLinks/${clubId}_${studentHash}`);
+    readPaths.push(`clubs/${clubId}/coordinators/${verified.uid}`);
+  }
+  const initialDocs = await fsBatchGet(ctx, readPaths);
+
+  const recoveredClubIds: string[] = [];
+  const activeClubIds: string[] = [];
+
+  for (const clubId of clubIds) {
+    const linkPath = `clubCoordinatorLinks/${clubId}_${studentHash}`;
+    const myCoordPath = `clubs/${clubId}/coordinators/${verified.uid}`;
+    const linkDoc = initialDocs.get(linkPath) ?? null;
+    const myCoordDoc = initialDocs.get(myCoordPath) ?? null;
+
+    if (linkDoc && !getBool(linkDoc, 'active')) {
+      // Explicitly left or revoked by admin — never auto-restore.
+      continue;
+    }
+
+    if (linkDoc && getBool(linkDoc, 'active')) {
+      if (
+        getString(linkDoc, 'currentUid') === verified.uid &&
+        myCoordDoc &&
+        getBool(myCoordDoc, 'active')
+      ) {
+        activeClubIds.push(clubId);
+        continue;
+      }
+
+      const restored = await runTransaction<boolean>(ctx, async (tx) => {
+        const freshLink = await fsGetDoc(ctx, linkPath, tx);
+        if (!freshLink || !getBool(freshLink, 'active')) {
+          return { writes: [], value: false };
+        }
+        const oldUid = getString(freshLink, 'currentUid');
+        const paths = [myCoordPath];
+        if (oldUid && oldUid !== verified.uid) {
+          paths.push(`clubs/${clubId}/coordinators/${oldUid}`);
+        }
+        const txDocs = await fsBatchGet(ctx, paths, tx);
+        const joinedAt = getTimestamp(freshLink, 'joinedAt') ?? ctx.now;
+        const displayName = getString(freshLink, 'displayName') || incomingDisplayName;
+        const department = getString(freshLink, 'department') || incomingDepartment;
+
+        const writes: Array<Record<string, unknown>> = [
+          writeSet(ctx, myCoordPath, {
+            active: true,
+            joinedAt,
+            displayName,
+            studentId: verifiedStudentId,
+            department,
+            studentHash,
+          }),
+          writeSet(ctx, linkPath, {
+            clubId,
+            studentHash,
+            active: true,
+            currentUid: verified.uid,
+            joinedAt,
+            displayName,
+            studentId: verifiedStudentId,
+            department,
+            updatedAt: ctx.now,
+          }),
+        ];
+        if (oldUid && oldUid !== verified.uid) {
+          const oldCoordPath = `clubs/${clubId}/coordinators/${oldUid}`;
+          const oldCoord = txDocs.get(oldCoordPath) ?? null;
+          if (oldCoord && getBool(oldCoord, 'active')) {
+            writes.push(
+              writeSet(ctx, oldCoordPath, {
+                active: false,
+                joinedAt: getTimestamp(oldCoord, 'joinedAt') ?? joinedAt,
+                displayName: getString(oldCoord, 'displayName'),
+                studentId: getString(oldCoord, 'studentId'),
+                department: getString(oldCoord, 'department'),
+                studentHash,
+              }),
+            );
+          }
+        }
+        return { writes, value: true };
+      });
+
+      if (restored) {
+        recoveredClubIds.push(clubId);
+        activeClubIds.push(clubId);
+      }
+      continue;
+    }
+
+    // Case C: Legacy migration for coordinators joined before clubCoordinatorLinks existed.
+    const activeCoords = await fsRunQuery(ctx, `clubs/${clubId}`, {
+      from: [{ collectionId: 'coordinators' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'active' },
+          op: 'EQUAL',
+          value: { booleanValue: true },
+        },
+      },
+    });
+    const matched = activeCoords.filter((doc) => {
+      const docStudentId = getString(doc, 'studentId').trim().toLowerCase();
+      if (docStudentId === verifiedStudentId.toLowerCase()) return true;
+      return docIdFromName(doc.name) === verified.uid && docStudentId === '';
+    });
+    if (matched.length === 0) continue;
+
+    const matchedPaths = matched.map((d) => `clubs/${clubId}/coordinators/${docIdFromName(d.name)}`);
+    const migrated = await runTransaction<{ migrated: boolean; wasAlreadyMine: boolean }>(
+      ctx,
+      async (tx) => {
+        const txPaths = [linkPath, myCoordPath, ...matchedPaths];
+        const uniquePaths = [...new Set(txPaths)];
+        const txDocs = await fsBatchGet(ctx, uniquePaths, tx);
+        if (txDocs.get(linkPath) !== null) {
+          return { writes: [], value: { migrated: false, wasAlreadyMine: false } };
+        }
+        const stillActive = matchedPaths
+          .map((p) => txDocs.get(p) ?? null)
+          .filter((d): d is FirestoreDoc => d !== null && getBool(d, 'active'));
+        if (stillActive.length === 0) {
+          return { writes: [], value: { migrated: false, wasAlreadyMine: false } };
+        }
+
+        const existingMyDoc = txDocs.get(myCoordPath) ?? null;
+        const wasAlreadyMine = existingMyDoc !== null && getBool(existingMyDoc, 'active');
+
+        let earliestJoinedAt: Date = ctx.now;
+        let hasJoinedAt = false;
+        let displayName = '';
+        let department = '';
+        for (const doc of stillActive) {
+          const ts = getTimestamp(doc, 'joinedAt');
+          if (ts && (!hasJoinedAt || ts.getTime() < earliestJoinedAt.getTime())) {
+            earliestJoinedAt = ts;
+            hasJoinedAt = true;
+          }
+          if (!displayName) {
+            displayName = getString(doc, 'displayName').trim();
+          }
+          if (!department) {
+            department = getString(doc, 'department').trim();
+          }
+        }
+        displayName = displayName || incomingDisplayName;
+        department = department || incomingDepartment;
+
+        const writes: Array<Record<string, unknown>> = [
+          writeSet(ctx, myCoordPath, {
+            active: true,
+            joinedAt: earliestJoinedAt,
+            displayName,
+            studentId: verifiedStudentId,
+            department,
+            studentHash,
+          }),
+          writeSet(ctx, linkPath, {
+            clubId,
+            studentHash,
+            active: true,
+            currentUid: verified.uid,
+            joinedAt: earliestJoinedAt,
+            displayName,
+            studentId: verifiedStudentId,
+            department,
+            updatedAt: ctx.now,
+          }),
+        ];
+
+        for (const doc of stillActive) {
+          const docUid = docIdFromName(doc.name);
+          if (docUid === verified.uid) continue;
+          writes.push(
+            writeSet(ctx, `clubs/${clubId}/coordinators/${docUid}`, {
+              active: false,
+              joinedAt: getTimestamp(doc, 'joinedAt') ?? earliestJoinedAt,
+              displayName: getString(doc, 'displayName'),
+              studentId: getString(doc, 'studentId'),
+              department: getString(doc, 'department'),
+              studentHash,
+            }),
+          );
+        }
+
+        return { writes, value: { migrated: true, wasAlreadyMine } };
+      },
+    );
+
+    if (migrated.migrated) {
+      if (!migrated.wasAlreadyMine) {
+        recoveredClubIds.push(clubId);
+      }
+      activeClubIds.push(clubId);
+    }
+  }
+
+  return json({ ok: true, recoveredClubIds, activeClubIds });
 }
 
 async function handleLeaveClub(
@@ -901,10 +1536,36 @@ async function handleLeaveClub(
       return { writes: [], value: null };
     }
     const joinedAt = getTimestamp(existing, 'joinedAt') ?? ctx.now;
-    return {
-      writes: [writeSet(ctx, coordPath, { active: false, joinedAt })],
-      value: null,
-    };
+    const displayName = getString(existing, 'displayName');
+    const studentId = getString(existing, 'studentId');
+    const department = getString(existing, 'department');
+    const studentHash = await resolveCoordStudentHash(env, existing);
+    const writes: Array<Record<string, unknown>> = [
+      writeSet(ctx, coordPath, {
+        active: false,
+        joinedAt,
+        displayName,
+        studentId,
+        department,
+        ...(studentHash ? { studentHash } : {}),
+      }),
+    ];
+    if (studentHash) {
+      writes.push(
+        writeSet(ctx, `clubCoordinatorLinks/${clubId}_${studentHash}`, {
+          clubId,
+          studentHash,
+          active: false,
+          currentUid: verified.uid,
+          joinedAt,
+          displayName,
+          studentId,
+          department,
+          updatedAt: ctx.now,
+        }),
+      );
+    }
+    return { writes, value: null };
   });
 
   return json({ ok: true });
@@ -957,10 +1618,13 @@ async function handleGetMyClubs(
 
     const authorPaths = postDocs.map((p) => `clubPostAuthors/${docIdFromName(p.name)}`);
     const authorDocs = await fsBatchGet(ctx, authorPaths);
+    const coordHash = getString(coord, 'studentHash');
     const posts = postDocs.map((p) => {
       const postId = docIdFromName(p.name);
       const authorDoc = authorDocs.get(`clubPostAuthors/${postId}`) ?? null;
-      const mine = getString(authorDoc, 'uid') === verified.uid;
+      const mine =
+        getString(authorDoc, 'uid') === verified.uid ||
+        (coordHash !== '' && getString(authorDoc, 'studentHash') === coordHash);
       return postFromDoc(p, mine);
     });
 
@@ -980,10 +1644,6 @@ async function handlePosterUpload(
   deps?: ClubHandlerDeps,
 ): Promise<Response> {
   const { verified, ctx } = await resolveAuthAndContext(request, env, deps, false);
-  const blobToken = (env.VERCEL_CLUB_POSTERS_BLOB_TOKEN ?? '').trim();
-  if (!blobToken) {
-    throw new HttpError(503, { error: 'Poster upload storage is not configured' });
-  }
 
   const contentTypeHeader = (request.headers.get('Content-Type') ?? '').toLowerCase();
   const url = new URL(request.url);
@@ -1059,12 +1719,7 @@ async function handlePosterUpload(
 
   const posterId = crypto.randomUUID().replace(/-/g, '');
   const pathname = `club-posters/${clubId}/${posterId}.${fmt.ext}`;
-  const uploaded = await ctx.uploadPosterBlob(blobToken, pathname, bytes, fmt.mime);
-  if (!isValidPublicPosterUrl(uploaded.url)) {
-    throw new HttpError(502, {
-      error: 'Poster storage did not return a valid public Blob URL',
-    });
-  }
+  const uploaded = await storeClubMedia(ctx, pathname, bytes, fmt.mime);
 
   await runTransaction(ctx, async () => ({
     writes: [
@@ -1109,6 +1764,12 @@ async function handleCreatePost(
     const rawPosterId = typeof body.posterId === 'string' ? body.posterId.trim() : '';
     if (!POST_ID_RE.test(rawPosterId)) {
       throw new HttpError(400, { error: 'Valid posterId is required for poster posts' });
+    }
+    posterId = rawPosterId;
+  } else if (body.posterId !== undefined && body.posterId !== null && body.posterId !== '') {
+    const rawPosterId = typeof body.posterId === 'string' ? body.posterId.trim() : '';
+    if (!POST_ID_RE.test(rawPosterId)) {
+      throw new HttpError(400, { error: 'Invalid posterId' });
     }
     posterId = rawPosterId;
   }
@@ -1160,7 +1821,7 @@ async function handleCreatePost(
     }
 
     let posterUrl: string | null = null;
-    if (kind === 'poster' && uploadPath) {
+    if (uploadPath) {
       const uploadDoc = docs.get(uploadPath) ?? null;
       if (!uploadDoc) {
         throw new HttpError(400, { error: 'Poster upload not found' });
@@ -1169,7 +1830,7 @@ async function handleCreatePost(
         throw new HttpError(400, { error: 'Poster was not uploaded for this club' });
       }
       const candidateUrl = getString(uploadDoc, 'url');
-      if (!isValidPublicPosterUrl(candidateUrl)) {
+      if (!isValidPublicPosterUrl(candidateUrl, ctx.origin)) {
         throw new HttpError(400, { error: 'Stored poster URL is invalid' });
       }
       posterUrl = candidateUrl;
@@ -1207,12 +1868,14 @@ async function handleCreatePost(
       mine: true,
     };
 
+    const coordStudentHash = getString(coordDoc, 'studentHash');
     return {
       writes: [
         writeSet(ctx, postPath, postData),
         writeSet(ctx, `clubPostAuthors/${postId}`, {
           uid: verified.uid,
           clubId,
+          ...(coordStudentHash ? { studentHash: coordStudentHash } : {}),
           createdAt: ctx.now,
         }),
         writeSet(ctx, requestPath, {
@@ -1321,11 +1984,9 @@ async function handleUpdatePost(
     }
 
     const kind = getString(postDoc, 'kind') === 'poster' ? 'poster' : 'announcement';
+    const removePoster = body.removePoster === true;
     let posterUrl = getNullableString(postDoc, 'posterUrl');
     if (uploadPath) {
-      if (kind !== 'poster') {
-        throw new HttpError(400, { error: 'Announcements cannot have a poster image' });
-      }
       const uploadDoc = docs.get(uploadPath) ?? null;
       if (!uploadDoc) {
         throw new HttpError(400, { error: 'Poster upload not found' });
@@ -1334,10 +1995,15 @@ async function handleUpdatePost(
         throw new HttpError(400, { error: 'Poster was not uploaded for this club' });
       }
       const candidateUrl = getString(uploadDoc, 'url');
-      if (!isValidPublicPosterUrl(candidateUrl)) {
+      if (!isValidPublicPosterUrl(candidateUrl, ctx.origin)) {
         throw new HttpError(400, { error: 'Stored poster URL is invalid' });
       }
       posterUrl = candidateUrl;
+    } else if (removePoster) {
+      if (kind === 'poster') {
+        throw new HttpError(400, { error: 'Poster posts must keep a poster image' });
+      }
+      posterUrl = null;
     }
 
     const createdAt = getTimestamp(postDoc, 'createdAt') ?? ctx.now;
@@ -1444,6 +2110,7 @@ async function handleAdminGenerateCode(
 
   const newCode = generateClubCode();
   const newHash = await hashClubCode(secret, newCode);
+  const codeEncrypted = await encryptClubCode(secret, newCode);
 
   await runTransaction(ctx, async (tx) => {
     const clubDoc = await fsGetDoc(ctx, `clubs/${clubId}`, tx);
@@ -1496,6 +2163,7 @@ async function handleAdminGenerateCode(
       writeSet(ctx, `clubCodes/${newHash}`, {
         clubId,
         active: true,
+        codeEncrypted,
         createdAt: ctx.now,
       }),
     );
@@ -1508,6 +2176,836 @@ async function handleAdminGenerateCode(
     clubId,
     code: newCode,
     createdAt: ctx.now.toISOString(),
+  });
+}
+
+async function handleAdminGetActiveCode(
+  request: Request,
+  env: Env,
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const url = new URL(request.url);
+  const clubId = validateClubId(url.searchParams.get('clubId'));
+
+  const clubDoc = await fsGetDoc(ctx, `clubs/${clubId}`);
+  if (!clubDoc || !getBool(clubDoc, 'active')) {
+    throw new HttpError(404, { error: 'Club not found' });
+  }
+
+  const activeCodes = await fsRunQuery(ctx, '', {
+    from: [{ collectionId: 'clubCodes' }],
+    where: {
+      compositeFilter: {
+        op: 'AND',
+        filters: [
+          {
+            fieldFilter: {
+              field: { fieldPath: 'clubId' },
+              op: 'EQUAL',
+              value: { stringValue: clubId },
+            },
+          },
+          {
+            fieldFilter: {
+              field: { fieldPath: 'active' },
+              op: 'EQUAL',
+              value: { booleanValue: true },
+            },
+          },
+        ],
+      },
+    },
+  });
+
+  if (activeCodes.length === 0) {
+    return json({
+      ok: true,
+      clubId,
+      code: null,
+      hasLegacyCode: false,
+      createdAt: null,
+    });
+  }
+
+  activeCodes.sort((a, b) => {
+    const ta = getTimestamp(a, 'createdAt')?.getTime() ?? 0;
+    const tb = getTimestamp(b, 'createdAt')?.getTime() ?? 0;
+    return tb - ta;
+  });
+  const newest = activeCodes[0];
+  const createdAtIso = getNullableTimestampIso(newest, 'createdAt');
+  const encrypted = getString(newest, 'codeEncrypted');
+  if (encrypted) {
+    const secret = requireClubCodeSecret(env);
+    const decrypted = await decryptClubCode(secret, encrypted);
+    if (decrypted) {
+      return json({
+        ok: true,
+        clubId,
+        code: decrypted,
+        hasLegacyCode: false,
+        createdAt: createdAtIso,
+      });
+    }
+  }
+
+  return json({
+    ok: true,
+    clubId,
+    code: null,
+    hasLegacyCode: true,
+    createdAt: createdAtIso,
+  });
+}
+
+async function handleAdminUploadClubLogo(
+  request: Request,
+  env: Env,
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const contentTypeHeader = (request.headers.get('Content-Type') ?? '').toLowerCase();
+  const url = new URL(request.url);
+  let rawClubId: unknown = request.headers.get('X-Club-Id') ?? url.searchParams.get('clubId');
+  let bytes: Uint8Array;
+
+  if (contentTypeHeader.includes('multipart/form-data')) {
+    const rawMultipart = await readBodyWithLimit(request, MAX_LOGO_MULTIPART_BYTES);
+    const parsedReq = new Request(request.url, {
+      method: 'POST',
+      headers: { 'Content-Type': request.headers.get('Content-Type') ?? '' },
+      body: rawMultipart,
+    });
+    let formData: FormData;
+    try {
+      formData = await parsedReq.formData();
+    } catch {
+      throw new HttpError(400, { error: 'Invalid multipart form data' });
+    }
+    const formClubId = formData.get('clubId');
+    if (typeof formClubId === 'string' && formClubId.trim()) {
+      rawClubId = formClubId;
+    }
+    const file: unknown = formData.get('file');
+    if (
+      !file ||
+      typeof file !== 'object' ||
+      !('size' in file) ||
+      !('arrayBuffer' in file) ||
+      typeof file.size !== 'number' ||
+      typeof file.arrayBuffer !== 'function'
+    ) {
+      throw new HttpError(400, { error: 'Missing logo file field' });
+    }
+    if (file.size === 0) {
+      throw new HttpError(400, { error: 'Logo file is empty' });
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      throw new HttpError(413, { error: 'Club logo must be 512 KB or smaller' });
+    }
+    bytes = new Uint8Array(await (file.arrayBuffer() as Promise<ArrayBuffer>));
+  } else {
+    bytes = await readBodyWithLimit(request, MAX_LOGO_BYTES);
+  }
+
+  if (bytes.byteLength === 0) {
+    throw new HttpError(400, { error: 'Logo file is empty' });
+  }
+  if (bytes.byteLength > MAX_LOGO_BYTES) {
+    throw new HttpError(413, { error: 'Club logo must be 512 KB or smaller' });
+  }
+
+  const fmt = detectImageFormat(bytes);
+  if (!fmt) {
+    throw new HttpError(400, {
+      error: 'Club logo must be a valid JPEG, PNG, or WebP image',
+    });
+  }
+
+  const cleanClubId = typeof rawClubId === 'string' ? rawClubId.trim().toLowerCase() : '';
+  const slug = cleanClubId && CLUB_ID_RE.test(cleanClubId) ? cleanClubId : 'new';
+  const logoId = crypto.randomUUID().replace(/-/g, '');
+  const pathname = `club-logos/${slug}/${logoId}.${fmt.ext}`;
+  const uploaded = await storeClubMedia(ctx, pathname, bytes, fmt.mime);
+
+  await runTransaction(ctx, async () => ({
+    writes: [
+      writeSet(ctx, `clubLogoUploads/${logoId}`, {
+        uid: verified.uid,
+        url: uploaded.url,
+        contentType: fmt.mime,
+        sizeBytes: bytes.byteLength,
+        createdAt: ctx.now,
+      }),
+    ],
+    value: null,
+  }));
+
+  return json({
+    ok: true,
+    logoId,
+    logoUrl: uploaded.url,
+    sizeBytes: bytes.byteLength,
+  });
+}
+
+const DEFAULT_CLUBS: ReadonlyArray<Omit<ClubSummary, 'followerCount' | 'logoUrl' | 'defaultDepartments'>> = [
+  {
+    id: 'austpic',
+    name: 'AUSTPIC',
+    fullName: 'AUST Programming and Informatics Club',
+    color: '#2456E6',
+    icon: 'austpic-code',
+  },
+  {
+    id: 'austidc',
+    name: 'AUSTIDC',
+    fullName: 'AUST Innovation and Design Club',
+    color: '#6B2149',
+    icon: 'austidc-bulb',
+  },
+  {
+    id: 'austrc',
+    name: 'AUSTRC',
+    fullName: 'AUST Robotics Club',
+    color: '#0B6B74',
+    icon: 'austrc-robot',
+  },
+];
+
+function slugifyClubId(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 24);
+}
+
+function validateClubFields(body: Record<string, unknown>, { requireIcon }: { requireIcon: boolean }) {
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  if (name.length < 2 || name.length > 40) {
+    throw new HttpError(400, { error: 'Club name must be 2 to 40 characters' });
+  }
+  const rawDesc =
+    typeof body.description === 'string'
+      ? body.description
+      : typeof body.fullName === 'string'
+        ? body.fullName
+        : '';
+  const description = rawDesc.trim();
+  if (description.length > 160) {
+    throw new HttpError(400, { error: 'Description must be 160 characters or fewer' });
+  }
+  const rawIcon = typeof body.icon === 'string' ? body.icon.trim() : '';
+  const icon = rawIcon || (requireIcon ? '' : 'flag');
+  if (!ALLOWED_CLUB_ICONS.has(icon)) {
+    throw new HttpError(400, { error: 'Selected club icon is invalid' });
+  }
+  const rawColor = typeof body.color === 'string' ? body.color.trim() : '';
+  const color = rawColor || '#0F7039';
+  if (!HEX_COLOR_RE.test(color)) {
+    throw new HttpError(400, { error: 'Color must be a #RRGGBB hex value' });
+  }
+  return { name, description, icon, color: color.toUpperCase() };
+}
+
+function parseOptionalDepartments(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new HttpError(400, { error: 'defaultDepartments must be an array' });
+  }
+  const set = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      throw new HttpError(400, { error: 'defaultDepartments entries must be strings' });
+    }
+    const clean = item.trim().toLowerCase();
+    if (!ALLOWED_DEPARTMENT_SET.has(clean)) {
+      throw new HttpError(400, { error: `Unknown department: ${clean}` });
+    }
+    set.add(clean);
+  }
+  return ALLOWED_DEPARTMENTS.filter((d) => set.has(d));
+}
+
+function buildClubDocFields(
+  doc: FirestoreDoc,
+  overrides: Record<string, unknown>,
+  now: Date,
+): Record<string, unknown> {
+  const createdAt = getTimestamp(doc, 'createdAt');
+  const existingDepts = getNullableStringArray(doc, 'defaultDepartments');
+  const fields: Record<string, unknown> = {
+    name: getString(doc, 'name'),
+    fullName: getString(doc, 'fullName'),
+    color: getString(doc, 'color') || '#0F7039',
+    icon: getString(doc, 'icon') || 'flag',
+    logoUrl: getNullableString(doc, 'logoUrl'),
+    active: getBool(doc, 'active'),
+    followerCount: Math.max(0, getInt(doc, 'followerCount')),
+    ...(existingDepts !== null ? { defaultDepartments: existingDepts } : {}),
+    updatedAt: now,
+    ...overrides,
+  };
+  if (createdAt) {
+    fields.createdAt = createdAt;
+  }
+  return fields;
+}
+
+async function handleFollowSync(
+  request: Request,
+  env: Env,
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, false);
+  const body = await readJsonBody(request);
+  if (!Array.isArray(body.followedClubIds)) {
+    throw new HttpError(400, { error: 'followedClubIds must be an array' });
+  }
+  const nextSet = new Set<string>();
+  for (const raw of body.followedClubIds.slice(0, MAX_FOLLOWED_CLUBS_SYNC)) {
+    if (typeof raw !== 'string') continue;
+    const clean = raw.trim().toLowerCase();
+    if (CLUB_ID_RE.test(clean)) nextSet.add(clean);
+  }
+
+  const followPath = `clubFollowers/${verified.uid}`;
+  const changed = await runTransaction<boolean>(ctx, async (tx) => {
+    const followDoc = await fsGetDoc(ctx, followPath, tx);
+    const prevCsv = getString(followDoc, 'clubIdsCsv');
+    const prevSet = new Set<string>(
+      prevCsv
+        ? prevCsv
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter((s) => CLUB_ID_RE.test(s))
+        : [],
+    );
+
+    const added: string[] = [];
+    const removed: string[] = [];
+    for (const id of nextSet) {
+      if (!prevSet.has(id)) added.push(id);
+    }
+    for (const id of prevSet) {
+      if (!nextSet.has(id)) removed.push(id);
+    }
+    if (added.length === 0 && removed.length === 0) {
+      return { writes: [], value: false };
+    }
+
+    const clubPaths = [...added, ...removed].map((id) => `clubs/${id}`);
+    const clubDocs = await fsBatchGet(ctx, clubPaths, tx);
+    const writes: Array<Record<string, unknown>> = [];
+
+    for (const id of added) {
+      const doc = clubDocs.get(`clubs/${id}`) ?? null;
+      if (!doc || !getBool(doc, 'active')) continue;
+      const nextCount = Math.max(0, getInt(doc, 'followerCount')) + 1;
+      writes.push(
+        writeSet(ctx, `clubs/${id}`, buildClubDocFields(doc, { followerCount: nextCount }, ctx.now)),
+      );
+    }
+    for (const id of removed) {
+      const doc = clubDocs.get(`clubs/${id}`) ?? null;
+      if (!doc) continue;
+      const nextCount = Math.max(0, getInt(doc, 'followerCount') - 1);
+      writes.push(
+        writeSet(ctx, `clubs/${id}`, buildClubDocFields(doc, { followerCount: nextCount }, ctx.now)),
+      );
+    }
+
+    writes.push(
+      writeSet(ctx, followPath, {
+        clubIdsCsv: [...nextSet].sort().join(','),
+        updatedAt: ctx.now,
+      }),
+    );
+
+    return { writes, value: true };
+  });
+
+  return json({ ok: true, changed });
+}
+
+async function handleAdminCreateClub(
+  request: Request,
+  env: Env,
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const body = await readJsonBody(request);
+  if ('logoUrl' in body && body.logoUrl !== null && body.logoUrl !== undefined && String(body.logoUrl).trim().length > 0) {
+    throw new HttpError(400, {
+      error: 'Direct logoUrl is not accepted. Upload logo via /admin/club/logo/upload first.',
+    });
+  }
+  const { name, description, icon, color } = validateClubFields(body, { requireIcon: false });
+  const parsedDepts = parseOptionalDepartments(body.defaultDepartments) ?? [];
+  const rawClubId =
+    typeof body.clubId === 'string' && body.clubId.trim()
+      ? body.clubId.trim().toLowerCase()
+      : slugifyClubId(name);
+  if (!CLUB_ID_RE.test(rawClubId)) {
+    throw new HttpError(400, { error: 'Club name must contain at least 2 letters or digits' });
+  }
+  let logoId: string | null = null;
+  if (body.logoId !== undefined && body.logoId !== null && body.logoId !== '') {
+    const rawLogoId = typeof body.logoId === 'string' ? body.logoId.trim() : '';
+    if (!POST_ID_RE.test(rawLogoId)) {
+      throw new HttpError(400, { error: 'Invalid logoId' });
+    }
+    logoId = rawLogoId;
+  }
+  const generateCode = body.generateCode === true;
+  let newCode: string | null = null;
+  let newHash: string | null = null;
+  let codeEncrypted: string | null = null;
+  if (generateCode) {
+    const secret = requireClubCodeSecret(env);
+    newCode = generateClubCode();
+    newHash = await hashClubCode(secret, newCode);
+    codeEncrypted = await encryptClubCode(secret, newCode);
+  }
+
+  const club = await runTransaction<ClubSummary>(ctx, async (tx) => {
+    const paths = [`clubs/${rawClubId}`];
+    if (logoId) paths.push(`clubLogoUploads/${logoId}`);
+    const docs = await fsBatchGet(ctx, paths, tx);
+    const existing = docs.get(`clubs/${rawClubId}`) ?? null;
+    if (existing && getBool(existing, 'active')) {
+      throw new HttpError(409, { error: 'A club with this ID already exists' });
+    }
+    let logoUrl: string | null = null;
+    if (logoId) {
+      const uploadDoc = docs.get(`clubLogoUploads/${logoId}`) ?? null;
+      if (!uploadDoc) {
+        throw new HttpError(400, { error: 'Logo upload not found' });
+      }
+      const candidateUrl = getString(uploadDoc, 'url');
+      if (!isValidPublicPosterUrl(candidateUrl, ctx.origin)) {
+        throw new HttpError(400, { error: 'Stored logo URL is invalid' });
+      }
+      logoUrl = candidateUrl;
+    }
+    const writes: Array<Record<string, unknown>> = [
+      writeSet(ctx, `clubs/${rawClubId}`, {
+        name,
+        fullName: description,
+        color,
+        icon,
+        logoUrl,
+        defaultDepartments: parsedDepts,
+        active: true,
+        followerCount: 0,
+        createdAt: ctx.now,
+        updatedAt: ctx.now,
+      }),
+    ];
+    if (newHash && codeEncrypted) {
+      writes.push(
+        writeSet(ctx, `clubCodes/${newHash}`, {
+          clubId: rawClubId,
+          active: true,
+          codeEncrypted,
+          createdAt: ctx.now,
+        }),
+      );
+    }
+    return {
+      writes,
+      value: {
+        id: rawClubId,
+        name,
+        fullName: description,
+        color,
+        icon,
+        logoUrl,
+        followerCount: 0,
+        defaultDepartments: parsedDepts,
+      },
+    };
+  });
+
+  return json({
+    ok: true,
+    club,
+    ...(newCode ? { code: newCode, codeCreatedAt: ctx.now.toISOString() } : {}),
+  });
+}
+
+async function handleAdminUpdateClub(
+  request: Request,
+  env: Env,
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const body = await readJsonBody(request);
+  if ('logoUrl' in body && body.logoUrl !== null && body.logoUrl !== undefined && String(body.logoUrl).trim().length > 0) {
+    throw new HttpError(400, {
+      error: 'Direct logoUrl is not accepted. Upload logo via /admin/club/logo/upload first.',
+    });
+  }
+  const clubId = validateClubId(body.clubId);
+  const { name, description, icon, color } = validateClubFields(body, { requireIcon: true });
+  const parsedDepts = parseOptionalDepartments(body.defaultDepartments);
+  const clearLogo = body.clearLogo === true;
+  let logoId: string | null = null;
+  if (body.logoId !== undefined && body.logoId !== null && body.logoId !== '') {
+    const rawLogoId = typeof body.logoId === 'string' ? body.logoId.trim() : '';
+    if (!POST_ID_RE.test(rawLogoId)) {
+      throw new HttpError(400, { error: 'Invalid logoId' });
+    }
+    logoId = rawLogoId;
+  }
+
+  const club = await runTransaction<ClubSummary>(ctx, async (tx) => {
+    const paths = [`clubs/${clubId}`];
+    if (logoId) paths.push(`clubLogoUploads/${logoId}`);
+    const docs = await fsBatchGet(ctx, paths, tx);
+    const existing = docs.get(`clubs/${clubId}`) ?? null;
+    if (!existing || !getBool(existing, 'active')) {
+      throw new HttpError(404, { error: 'Club not found' });
+    }
+    let logoUrl = getNullableString(existing, 'logoUrl');
+    if (logoId) {
+      const uploadDoc = docs.get(`clubLogoUploads/${logoId}`) ?? null;
+      if (!uploadDoc) {
+        throw new HttpError(400, { error: 'Logo upload not found' });
+      }
+      const candidateUrl = getString(uploadDoc, 'url');
+      if (!isValidPublicPosterUrl(candidateUrl, ctx.origin)) {
+        throw new HttpError(400, { error: 'Stored logo URL is invalid' });
+      }
+      logoUrl = candidateUrl;
+    } else if (clearLogo) {
+      logoUrl = null;
+    }
+    const followerCount = Math.max(0, getInt(existing, 'followerCount'));
+    const nextDepts =
+      parsedDepts !== undefined
+        ? parsedDepts
+        : getNullableStringArray(existing, 'defaultDepartments');
+    return {
+      writes: [
+        writeSet(
+          ctx,
+          `clubs/${clubId}`,
+          buildClubDocFields(
+            existing,
+            {
+              name,
+              fullName: description,
+              icon,
+              color,
+              logoUrl,
+              active: true,
+              followerCount,
+              ...(nextDepts !== null ? { defaultDepartments: nextDepts } : {}),
+            },
+            ctx.now,
+          ),
+        ),
+      ],
+      value: {
+        id: clubId,
+        name,
+        fullName: description,
+        color,
+        icon,
+        logoUrl,
+        followerCount,
+        defaultDepartments: nextDepts,
+      },
+    };
+  });
+
+  return json({ ok: true, club });
+}
+
+async function handleAdminDeleteClub(
+  request: Request,
+  env: Env,
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const body = await readJsonBody(request);
+  const clubId = validateClubId(body.clubId);
+  const confirmName = typeof body.confirmName === 'string' ? body.confirmName.trim() : '';
+
+  const counts = await runTransaction<{
+    removedCoordinators: number;
+    removedPosts: number;
+    revokedCodes: number;
+  }>(ctx, async (tx) => {
+    const clubDoc = await fsGetDoc(ctx, `clubs/${clubId}`, tx);
+    if (!clubDoc || !getBool(clubDoc, 'active')) {
+      throw new HttpError(404, { error: 'Club not found' });
+    }
+    const actualName = getString(clubDoc, 'name').trim();
+    if (!confirmName || confirmName.toLowerCase() !== actualName.toLowerCase()) {
+      throw new HttpError(400, { error: 'Club name confirmation does not match' });
+    }
+
+    const activeCodes = await fsRunQuery(
+      ctx,
+      '',
+      {
+        from: [{ collectionId: 'clubCodes' }],
+        where: {
+          compositeFilter: {
+            op: 'AND',
+            filters: [
+              {
+                fieldFilter: {
+                  field: { fieldPath: 'clubId' },
+                  op: 'EQUAL',
+                  value: { stringValue: clubId },
+                },
+              },
+              {
+                fieldFilter: {
+                  field: { fieldPath: 'active' },
+                  op: 'EQUAL',
+                  value: { booleanValue: true },
+                },
+              },
+            ],
+          },
+        },
+      },
+      tx,
+    );
+
+    const activeCoords = await fsRunQuery(
+      ctx,
+      `clubs/${clubId}`,
+      {
+        from: [{ collectionId: 'coordinators' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'active' },
+            op: 'EQUAL',
+            value: { booleanValue: true },
+          },
+        },
+      },
+      tx,
+    );
+
+    const activePosts = await fsRunQuery(
+      ctx,
+      `clubs/${clubId}`,
+      {
+        from: [{ collectionId: 'posts' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'status' },
+            op: 'EQUAL',
+            value: { stringValue: 'active' },
+          },
+        },
+      },
+      tx,
+    );
+
+    const writes: Array<Record<string, unknown>> = [
+      writeSet(
+        ctx,
+        `clubs/${clubId}`,
+        buildClubDocFields(
+          clubDoc,
+          { active: false, deletedAt: ctx.now },
+          ctx.now,
+        ),
+      ),
+    ];
+
+    for (const oldCode of activeCodes) {
+      const codeHash = docIdFromName(oldCode.name);
+      writes.push(
+        writeSet(ctx, `clubCodes/${codeHash}`, {
+          clubId,
+          active: false,
+          createdAt: getTimestamp(oldCode, 'createdAt') ?? ctx.now,
+        }),
+      );
+    }
+
+    for (const coordDoc of activeCoords) {
+      const uid = docIdFromName(coordDoc.name);
+      const joinedAt = getTimestamp(coordDoc, 'joinedAt') ?? ctx.now;
+      const displayName = getString(coordDoc, 'displayName');
+      const studentId = getString(coordDoc, 'studentId');
+      const department = getString(coordDoc, 'department');
+      const studentHash = await resolveCoordStudentHash(env, coordDoc);
+      writes.push(
+        writeSet(ctx, `clubs/${clubId}/coordinators/${uid}`, {
+          active: false,
+          joinedAt,
+          displayName,
+          studentId,
+          department,
+          ...(studentHash ? { studentHash } : {}),
+        }),
+      );
+      if (studentHash) {
+        writes.push(
+          writeSet(ctx, `clubCoordinatorLinks/${clubId}_${studentHash}`, {
+            clubId,
+            studentHash,
+            active: false,
+            currentUid: uid,
+            joinedAt,
+            displayName,
+            studentId,
+            department,
+            updatedAt: ctx.now,
+          }),
+        );
+      }
+    }
+
+    for (const postDoc of activePosts) {
+      const postId = docIdFromName(postDoc.name);
+      writes.push(
+        writeSet(ctx, `clubs/${clubId}/posts/${postId}`, {
+          clubId: getString(postDoc, 'clubId') || clubId,
+          kind: getString(postDoc, 'kind') === 'poster' ? 'poster' : 'announcement',
+          title: getString(postDoc, 'title'),
+          details: getString(postDoc, 'details'),
+          eventAt: getTimestamp(postDoc, 'eventAt'),
+          hasTime: getBool(postDoc, 'hasTime'),
+          place: getString(postDoc, 'place'),
+          posterUrl: getNullableString(postDoc, 'posterUrl'),
+          createdAt: getTimestamp(postDoc, 'createdAt') ?? ctx.now,
+          updatedAt: ctx.now,
+          status: 'removed',
+        }),
+      );
+    }
+
+    return {
+      writes,
+      value: {
+        removedCoordinators: activeCoords.length,
+        removedPosts: activePosts.length,
+        revokedCodes: activeCodes.length,
+      },
+    };
+  });
+
+  return json({ ok: true, clubId, ...counts });
+}
+
+async function handleAdminSetDepartmentDefaults(
+  request: Request,
+  env: Env,
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const body = await readJsonBody(request);
+  const department =
+    typeof body.department === 'string' ? body.department.trim().toLowerCase() : '';
+  if (!ALLOWED_DEPARTMENT_SET.has(department)) {
+    throw new HttpError(400, { error: 'Invalid department' });
+  }
+  if (!Array.isArray(body.clubIds)) {
+    throw new HttpError(400, { error: 'clubIds must be an array' });
+  }
+  const selectedSet = new Set<string>();
+  for (const raw of body.clubIds) {
+    if (typeof raw !== 'string') continue;
+    const clean = raw.trim().toLowerCase();
+    if (CLUB_ID_RE.test(clean)) selectedSet.add(clean);
+  }
+
+  const appliedClubIds = await runTransaction<string[]>(ctx, async (tx) => {
+    const activeClubs = await fsRunQuery(
+      ctx,
+      '',
+      {
+        from: [{ collectionId: 'clubs' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'active' },
+            op: 'EQUAL',
+            value: { booleanValue: true },
+          },
+        },
+      },
+      tx,
+    );
+
+    const writes: Array<Record<string, unknown>> = [];
+    const applied: string[] = [];
+    for (const doc of activeClubs) {
+      const clubId = docIdFromName(doc.name).toLowerCase();
+      const storedDepts = getNullableStringArray(doc, 'defaultDepartments');
+      const currentDepts =
+        storedDepts !== null
+          ? storedDepts
+          : DEFAULT_FOLLOWED_CLUB_IDS.has(clubId)
+            ? [...ALLOWED_DEPARTMENTS]
+            : [];
+      const nextSet = new Set<string>(currentDepts);
+      if (selectedSet.has(clubId)) {
+        nextSet.add(department);
+        applied.push(clubId);
+      } else {
+        nextSet.delete(department);
+      }
+      const nextDepts = ALLOWED_DEPARTMENTS.filter((d) => nextSet.has(d));
+      writes.push(
+        writeSet(
+          ctx,
+          `clubs/${clubId}`,
+          buildClubDocFields(doc, { defaultDepartments: nextDepts }, ctx.now),
+        ),
+      );
+    }
+
+    return { writes, value: applied };
+  });
+
+  return json({ ok: true, department, clubIds: appliedClubIds });
+}
+
+async function handleAdminSeedClubs(
+  request: Request,
+  env: Env,
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { ctx } = await resolveAuthAndContext(request, env, deps, true);
+  await runTransaction(ctx, async (tx) => {
+    const existingDocs = await fsBatchGet(
+      ctx,
+      DEFAULT_CLUBS.map((club) => `clubs/${club.id}`),
+      tx,
+    );
+    const writes = DEFAULT_CLUBS.map((club) => {
+      const existing = existingDocs.get(`clubs/${club.id}`) ?? null;
+      const existingDepts = getNullableStringArray(existing, 'defaultDepartments');
+      const fields: Record<string, unknown> = {
+        name: club.name,
+        fullName: club.fullName,
+        color: club.color,
+        icon: club.icon,
+        logoUrl: existing ? getNullableString(existing, 'logoUrl') : null,
+        defaultDepartments: existingDepts !== null ? existingDepts : [...ALLOWED_DEPARTMENTS],
+        active: true,
+        followerCount: existing ? Math.max(0, getInt(existing, 'followerCount')) : 0,
+        createdAt: getTimestamp(existing, 'createdAt') ?? ctx.now,
+        updatedAt: ctx.now,
+      };
+      return writeSet(ctx, `clubs/${club.id}`, fields);
+    });
+    return { writes, value: null };
+  });
+  return json({
+    ok: true,
+    seeded: DEFAULT_CLUBS.map((club) => club.id),
   });
 }
 
@@ -1543,13 +3041,40 @@ async function handleAdminRemoveCoordinators(
         },
         tx,
       );
-      const writes = activeDocs.map((doc) => {
+      const writes: Array<Record<string, unknown>> = [];
+      for (const doc of activeDocs) {
         const uid = docIdFromName(doc.name);
-        return writeSet(ctx, `clubs/${clubId}/coordinators/${uid}`, {
-          active: false,
-          joinedAt: getTimestamp(doc, 'joinedAt') ?? ctx.now,
-        });
-      });
+        const joinedAt = getTimestamp(doc, 'joinedAt') ?? ctx.now;
+        const displayName = getString(doc, 'displayName');
+        const studentId = getString(doc, 'studentId');
+        const department = getString(doc, 'department');
+        const studentHash = await resolveCoordStudentHash(env, doc);
+        writes.push(
+          writeSet(ctx, `clubs/${clubId}/coordinators/${uid}`, {
+            active: false,
+            joinedAt,
+            displayName,
+            studentId,
+            department,
+            ...(studentHash ? { studentHash } : {}),
+          }),
+        );
+        if (studentHash) {
+          writes.push(
+            writeSet(ctx, `clubCoordinatorLinks/${clubId}_${studentHash}`, {
+              clubId,
+              studentHash,
+              active: false,
+              currentUid: uid,
+              joinedAt,
+              displayName,
+              studentId,
+              department,
+              updatedAt: ctx.now,
+            }),
+          );
+        }
+      }
       return { writes, value: activeDocs.length };
     });
 
@@ -1562,15 +3087,37 @@ async function handleAdminRemoveCoordinators(
     if (!existing || !getBool(existing, 'active')) {
       return { writes: [], value: 0 };
     }
-    return {
-      writes: [
-        writeSet(ctx, coordPath, {
+    const joinedAt = getTimestamp(existing, 'joinedAt') ?? ctx.now;
+    const displayName = getString(existing, 'displayName');
+    const studentId = getString(existing, 'studentId');
+    const department = getString(existing, 'department');
+    const studentHash = await resolveCoordStudentHash(env, existing);
+    const writes: Array<Record<string, unknown>> = [
+      writeSet(ctx, coordPath, {
+        active: false,
+        joinedAt,
+        displayName,
+        studentId,
+        department,
+        ...(studentHash ? { studentHash } : {}),
+      }),
+    ];
+    if (studentHash) {
+      writes.push(
+        writeSet(ctx, `clubCoordinatorLinks/${clubId}_${studentHash}`, {
+          clubId,
+          studentHash,
           active: false,
-          joinedAt: getTimestamp(existing, 'joinedAt') ?? ctx.now,
+          currentUid: targetUid,
+          joinedAt,
+          displayName,
+          studentId,
+          department,
+          updatedAt: ctx.now,
         }),
-      ],
-      value: 1,
-    };
+      );
+    }
+    return { writes, value: 1 };
   });
 
   return json({ ok: true, clubId, uid: targetUid, removedCount });
@@ -1587,6 +3134,9 @@ export async function handleClubRoute(
   deps?: ClubHandlerDeps,
 ): Promise<Response | null> {
   try {
+    if (request.method === 'GET' && path.startsWith('/media/')) {
+      return await handleGetMedia(request, env, path);
+    }
     if (request.method === 'POST' && path === '/club/check-code') {
       return await handleVerifyOrJoinCode(request, env, false, deps);
     }
@@ -1595,6 +3145,9 @@ export async function handleClubRoute(
     }
     if (request.method === 'POST' && path === '/club/leave') {
       return await handleLeaveClub(request, env, deps);
+    }
+    if (request.method === 'POST' && path === '/club/recover') {
+      return await handleRecoverCoordinatorAccess(request, env, deps);
     }
     if (request.method === 'GET' && path === '/club/mine') {
       return await handleGetMyClubs(request, env, deps);
@@ -1611,8 +3164,32 @@ export async function handleClubRoute(
     if (request.method === 'POST' && path === '/club/posts/remove') {
       return await handleRemovePost(request, env, deps);
     }
+    if (request.method === 'POST' && path === '/club/follow-sync') {
+      return await handleFollowSync(request, env, deps);
+    }
+    if (request.method === 'GET' && path === '/admin/club/code') {
+      return await handleAdminGetActiveCode(request, env, deps);
+    }
     if (request.method === 'POST' && path === '/admin/club/code') {
       return await handleAdminGenerateCode(request, env, deps);
+    }
+    if (request.method === 'POST' && path === '/admin/club/logo/upload') {
+      return await handleAdminUploadClubLogo(request, env, deps);
+    }
+    if (request.method === 'POST' && path === '/admin/club/seed') {
+      return await handleAdminSeedClubs(request, env, deps);
+    }
+    if (request.method === 'POST' && path === '/admin/club/create') {
+      return await handleAdminCreateClub(request, env, deps);
+    }
+    if (request.method === 'POST' && path === '/admin/club/update') {
+      return await handleAdminUpdateClub(request, env, deps);
+    }
+    if (request.method === 'POST' && path === '/admin/club/delete') {
+      return await handleAdminDeleteClub(request, env, deps);
+    }
+    if (request.method === 'POST' && path === '/admin/club/department-defaults') {
+      return await handleAdminSetDepartmentDefaults(request, env, deps);
     }
     if (request.method === 'POST' && path === '/admin/club/coordinators/remove') {
       return await handleAdminRemoveCoordinators(request, env, deps);

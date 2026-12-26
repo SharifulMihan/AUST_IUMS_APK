@@ -85,12 +85,6 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
             _HeaderPrimaryPill(
               label: '+ Post',
               onTap: () => context.push('/clubs/post/new'),
-            )
-          else
-            ClubFollowPill(
-              following: true,
-              labelOverride: 'Following',
-              onTap: () => context.push('/clubs/follow'),
             ),
         ],
       ),
@@ -124,14 +118,6 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
               onTap: () => setState(() => _selectedClubId = club.id),
             ),
           ],
-          if (isCoordinator) ...[
-            const SizedBox(width: 8),
-            AmraustChip(
-              label: 'Follow',
-              selected: false,
-              onTap: () => context.push('/clubs/follow'),
-            ),
-          ],
         ],
       ),
     );
@@ -143,6 +129,10 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
         : null;
 
     return Scaffold(
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+      floatingActionButton: _FollowClubsFab(
+        onTap: () => context.push('/clubs/follow'),
+      ),
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -169,7 +159,7 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
                     AmraustSpacing.pageSide,
                     12,
                     AmraustSpacing.pageSide,
-                    28,
+                    108,
                   ),
                   children: [
                     ErrorStateView(
@@ -217,7 +207,7 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
                         AmraustSpacing.pageSide,
                         12,
                         AmraustSpacing.pageSide,
-                        28,
+                        108,
                       ),
                       children: [
                         emptyWidget,
@@ -298,7 +288,7 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
                         AmraustSpacing.pageSide,
                         6,
                         AmraustSpacing.pageSide,
-                        28,
+                        108,
                       ),
                       children: rows,
                     );
@@ -309,7 +299,7 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
                       AmraustSpacing.pageSide,
                       6,
                       AmraustSpacing.pageSide,
-                      28,
+                      108,
                     ),
                     itemCount: filtered.length + (joinCard != null ? 1 : 0),
                     separatorBuilder: (_, _) => const SizedBox(height: 24),
@@ -331,6 +321,53 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FollowClubsFab extends StatelessWidget {
+  const _FollowClubsFab({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    return Semantics(
+      button: true,
+      label: 'Follow clubs',
+      child: Material(
+        key: const Key('clubs_follow_fab'),
+        color: semantic.highlight,
+        elevation: 3,
+        shadowColor: Colors.black26,
+        borderRadius: BorderRadius.circular(AmraustRadii.pill),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AmraustRadii.pill),
+          child: Container(
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const AmraustIcon(
+                  'flag',
+                  size: 18,
+                  color: AmraustPalette.onHighlight,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Follow clubs',
+                  maxLines: 1,
+                  style: AmraustText.chip(color: AmraustPalette.onHighlight),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -388,9 +425,11 @@ class _CoordinatorBannerCard extends StatelessWidget {
         ? 'You coordinate ${clubs.first.club.name}'
         : 'You coordinate $count clubs';
     final names = clubs.map((c) => c.club.name).toList(growable: false);
-    final subtitle = names.length <= 2
-        ? names.join(' and ')
-        : '${names.take(names.length - 1).join(', ')} and ${names.last}';
+    final subtitle = count == 1
+        ? '${clubs.first.club.followerCount} ${clubs.first.club.followerCount == 1 ? 'follower' : 'followers'}'
+        : (names.length <= 2
+            ? names.join(' and ')
+            : '${names.take(names.length - 1).join(', ')} and ${names.last}');
 
     return AmraustCard(
       color: semantic.card,
@@ -459,45 +498,62 @@ class _JoinCoordinatorCard extends StatelessWidget {
     final semantic = context.semantic;
     final isDark = context.isDarkMode;
     return AmraustCard(
+      key: const Key('clubs_join_coordinator_card'),
       color: semantic.card,
       radius: AmraustRadii.card,
       margin: EdgeInsets.zero,
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      onTap: onTap,
+      child: Row(
         children: [
-          Row(
-            children: [
-              AmraustIconTile(
-                iconName: 'announcement',
-                backgroundColor:
-                    isDark ? semantic.raisedTile : semantic.surface,
-                iconColor: semantic.ink,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Do you run a club?',
-                      style: AmraustText.rowTitle(color: semantic.ink),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Post its news and posters here.',
-                      style: AmraustText.rowSubtitle(color: semantic.inkMuted),
-                    ),
-                  ],
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: isDark ? semantic.raisedTile : semantic.surface,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: AmraustIcon(
+              'announcement',
+              size: 18,
+              color: semantic.ink,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Join as club coordinator',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AmraustText.style(
+                    size: 14.5,
+                    weight: FontWeight.w700,
+                    height: 1.2,
+                    color: semantic.ink,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 1),
+                Text(
+                  'Post updates and posters for your club',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AmraustText.style(
+                    size: 12.5,
+                    weight: FontWeight.w400,
+                    height: 1.25,
+                    color: semantic.inkMuted,
+                  ),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 16),
-          AmraustButton(
-            label: 'Join as club coordinator',
-            onPressed: onTap,
-          ),
+          const SizedBox(width: 8),
+          AmraustIcon('chevron-right', size: 18, color: semantic.inkMuted),
         ],
       ),
     );

@@ -45,6 +45,8 @@ class HomeScreen extends ConsumerWidget {
     }
     ref.read(userSectionCoordinatorProvider).clearServerConfirmation();
     ref.invalidate(sectionSharedQuizzesProvider);
+    ref.invalidate(clubPostsProvider);
+    ref.invalidate(clubsListProvider);
     ref.invalidate(profileProvider);
     ref.invalidate(profilePhotoProvider);
     ref.invalidate(resultsProvider);
@@ -165,7 +167,7 @@ class HomeScreen extends ConsumerWidget {
     final routineAsync = ref.watch(routineProvider);
     final holidaysAsync = ref.watch(holidaysProvider);
     final unreadCount = ref.watch(totalUnreadNotificationsProvider);
-    final latestPoster = ref.watch(latestFollowedPosterProvider);
+    final followedPosters = ref.watch(followedPosterPostsProvider);
     final clubsMap = ref.watch(clubsMapProvider);
     final scheduledQuizzes = ref.watch(homeQuizzesProvider);
     final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
@@ -239,42 +241,42 @@ class HomeScreen extends ConsumerWidget {
                         payments: payments,
                         now: now,
                         onTap: () => context.push('/payments'),
-                        reserveDotSpace: latestPoster != null,
+                        reserveDotSpace: followedPosters.isNotEmpty,
                       ),
                     )
                   : null;
 
-              final posterSlide = latestPoster != null
-                  ? () {
-                      final posterClub = clubsMap[latestPoster.clubId] ??
-                          ClubInfo.fallbackForId(latestPoster.clubId);
-                      return HomeBannerSlide(
-                        id: 'club_poster_${latestPoster.id}',
-                        semanticLabel:
-                            '${posterClub.name}: ${latestPoster.title}',
-                        lightDots: true,
+              final posterSlides = <HomeBannerSlide>[
+                for (final poster in followedPosters)
+                  () {
+                    final posterClub = clubsMap[poster.clubId] ??
+                        ClubInfo.fallbackForId(poster.clubId);
+                    return HomeBannerSlide(
+                      id: 'club_poster_${poster.id}',
+                      semanticLabel: '${posterClub.name}: ${poster.title}',
+                      lightDots: true,
+                      onTap: () => context.push(
+                        '/clubs/${poster.clubId}/posts/${poster.id}',
+                        extra: poster,
+                      ),
+                      builder: (_) => HomeClubPosterBannerContent(
+                        post: poster,
+                        club: posterClub,
                         onTap: () => context.push(
-                          '/clubs/${latestPoster.clubId}/posts/${latestPoster.id}',
-                          extra: latestPoster,
+                          '/clubs/${poster.clubId}/posts/${poster.id}',
+                          extra: poster,
                         ),
-                        builder: (_) => HomeClubPosterBannerContent(
-                          post: latestPoster,
-                          club: posterClub,
-                          onTap: () => context.push(
-                            '/clubs/${latestPoster.clubId}/posts/${latestPoster.id}',
-                            extra: latestPoster,
-                          ),
-                        ),
-                      );
-                    }()
-                  : null;
+                      ),
+                    );
+                  }(),
+              ];
 
               final bannerSlides = <HomeBannerSlide>[
                 if (hasUrgentPayment) ...[
                   ?paymentSlide,
-                  ?posterSlide,
+                  ...posterSlides,
                 ] else ...[
-                  ?posterSlide,
+                  ...posterSlides,
                   ?paymentSlide,
                 ],
               ];
@@ -473,6 +475,7 @@ class HomeScreen extends ConsumerWidget {
               final countdownRow = _CountdownPairRow(
                 now: now,
                 nextQuiz: nextQuiz.firstOrNull,
+                totalUpcomingQuizzes: nextQuiz.length,
                 nextExam: nextMajorExam,
                 onTap: () => context.push('/exams'),
               );
@@ -1222,10 +1225,12 @@ class _CountdownPairRow extends StatelessWidget {
     required this.nextQuiz,
     required this.nextExam,
     required this.onTap,
+    this.totalUpcomingQuizzes = 0,
   });
 
   final DateTime now;
   final ScheduledQuiz? nextQuiz;
+  final int totalUpcomingQuizzes;
   final AcademicExamEvent? nextExam;
   final VoidCallback onTap;
 
@@ -1239,6 +1244,7 @@ class _CountdownPairRow extends StatelessWidget {
             child: _QuizCountdownTile(
               now: now,
               quiz: nextQuiz,
+              totalQuizzes: totalUpcomingQuizzes,
               onTap: onTap,
             ),
           ),
@@ -1274,10 +1280,12 @@ class _QuizCountdownTile extends StatelessWidget {
     required this.now,
     required this.quiz,
     required this.onTap,
+    this.totalQuizzes = 0,
   });
 
   final DateTime now;
   final ScheduledQuiz? quiz;
+  final int totalQuizzes;
   final VoidCallback onTap;
 
   @override
@@ -1407,6 +1415,46 @@ class _QuizCountdownTile extends StatelessWidget {
               color: semantic.inkMuted,
             ),
           ),
+          if (totalQuizzes > 1) ...[
+            const Spacer(),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.bottomRight,
+              child: Semantics(
+                label: '$totalQuizzes upcoming quizzes total',
+                child: Container(
+                  key: const Key('home_quiz_total_badge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: context.isDarkMode
+                        ? semantic.raisedTile
+                        : semantic.tint,
+                    borderRadius: BorderRadius.circular(AmraustRadii.pill),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '$totalQuizzes quizzes',
+                      maxLines: 1,
+                      style: AmraustText.style(
+                        size: 12.5,
+                        weight: FontWeight.w700,
+                        height: 1.2,
+                        color: semantic.action,
+                      ).copyWith(
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

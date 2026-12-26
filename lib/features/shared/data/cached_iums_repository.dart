@@ -40,6 +40,8 @@ class CachedIumsRepository implements IumsRepository {
     this._onSynced,
     this._onSessionExpired,
     this._onBackgroundRefreshed,
+    this._readCachedNotices,
+    this._writeCachedNotices,
     DateTime Function()? clock,
     this._backgroundRefreshCooldown = const Duration(seconds: 60),
   })  : _routineCatalog = routineCatalog ?? RoutineCatalogService(),
@@ -50,6 +52,7 @@ class CachedIumsRepository implements IumsRepository {
   static const String scopePayments = 'payments';
   static const String scopeRoutine = 'routine';
   static const String scopeProfilePhoto = 'profile_photo';
+  static const String scopeNotices = 'notices';
 
   final IumsRepository _remote;
   final SnapshotCache _cache;
@@ -62,6 +65,8 @@ class CachedIumsRepository implements IumsRepository {
   final void Function(DateTime syncedAt)? _onSynced;
   final void Function()? _onSessionExpired;
   final void Function(String scope)? _onBackgroundRefreshed;
+  final List<NoticeItem> Function()? _readCachedNotices;
+  final Future<void> Function(List<NoticeItem> notices)? _writeCachedNotices;
   final DateTime Function() _clock;
   final Duration _backgroundRefreshCooldown;
 
@@ -97,6 +102,7 @@ class CachedIumsRepository implements IumsRepository {
         scopePayments,
         scopeRoutine,
         scopeProfilePhoto,
+        scopeNotices,
       ]);
     } else {
       _forceRefreshScopes.addAll(scopes);
@@ -427,5 +433,40 @@ class CachedIumsRepository implements IumsRepository {
   }
 
   @override
-  Future<List<NoticeItem>> fetchNotices() => _remote.fetchNotices();
+  Future<List<NoticeItem>> fetchNotices() async {
+    final force = _consumeForceRefresh(scopeNotices);
+    final cached = _readCachedNotices?.call() ?? const <NoticeItem>[];
+    if (cached.isNotEmpty && !force) {
+      if (_inFlight.add(scopeNotices)) {
+        final startRevision = _readSessionRevision?.call();
+        unawaited(() async {
+          try {
+            final fresh = await _remote.fetchNotices();
+            if (fresh.isNotEmpty &&
+                (_readSessionRevision == null ||
+                    _readSessionRevision() == startRevision)) {
+              await _writeCachedNotices?.call(fresh);
+              _onBackgroundRefreshed?.call(scopeNotices);
+            }
+          } catch (_) {
+            // Keep cached notices on offline/network failure.
+          } finally {
+            _inFlight.remove(scopeNotices);
+          }
+        }());
+      }
+      return cached;
+    }
+
+    try {
+      final fresh = await _remote.fetchNotices();
+      if (fresh.isNotEmpty) {
+        await _writeCachedNotices?.call(fresh);
+      }
+      return fresh;
+    } catch (_) {
+      if (cached.isNotEmpty) return cached;
+      rethrow;
+    }
+  }
 }

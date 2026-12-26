@@ -34,6 +34,7 @@ class _FakeSharedQuizRepository implements SharedQuizRepository {
     required String subjectName,
     required String topic,
     required DateTime dateTime,
+    String? studentId,
   }) async {
     createdSubjects.add(subjectName);
     return 'q_created_${createdSubjects.length}';
@@ -52,6 +53,7 @@ class _FakeSharedQuizRepository implements SharedQuizRepository {
   Future<void> withdrawQuiz({
     required String sectionKey,
     required String quizId,
+    String? studentId,
   }) async {}
 
   @override
@@ -223,6 +225,74 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(fakeRepo.createdSubjects, contains('CSE 2105'));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Add quiz sheet shows distinct Date & Time picker buttons and quick presets', (tester) async {
+      final prefs = await _makePrefs();
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appPreferencesProvider.overrideWithValue(prefs),
+            iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ExamsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add a quiz'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('quiz_date_picker_button')), findsOneWidget);
+      expect(find.byKey(const Key('quiz_time_picker_button')), findsOneWidget);
+      expect(find.text('Date'), findsOneWidget);
+      expect(find.text('Time'), findsOneWidget);
+      expect(find.text('Tomorrow'), findsOneWidget);
+      expect(find.text('In 3 days'), findsOneWidget);
+      expect(find.text('Next week'), findsOneWidget);
+
+      await tester.tap(find.text('In 3 days'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Add quiz sheet keeps Subject field editable after selecting a course chip', (tester) async {
+      final prefs = await _makePrefs();
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appPreferencesProvider.overrideWithValue(prefs),
+            iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ExamsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add a quiz'));
+      await tester.pumpAndSettle();
+
+      final subjectField = find.byKey(const Key('quiz_subject_field'));
+      expect(subjectField, findsOneWidget);
+      await tester.enterText(subjectField, 'Circuits Quiz 1');
+      await tester.pumpAndSettle();
+      expect(find.text('Circuits Quiz 1'), findsOneWidget);
+      expect(find.text('You can edit this name to anything you prefer'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -473,7 +543,7 @@ void main() {
       expect(find.text('Settings'), findsOneWidget);
       expect(find.text('Send feedback'), findsOneWidget);
       expect(find.text('Check for updates'), findsOneWidget);
-      expect(find.text('About Amraust'), findsOneWidget);
+      expect(find.text('About amraust'), findsOneWidget);
 
       // On campus sits left of Your account on large tablet
       expect(

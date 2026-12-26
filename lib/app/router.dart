@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/about/presentation/about_screen.dart';
+import '../features/auth/presentation/cgpa_pin_setup_screen.dart';
 import '../features/auth/presentation/login_screen.dart';
 import '../features/clubs/domain/club_models.dart';
 import '../features/clubs/presentation/club_post_detail_screen.dart';
@@ -42,14 +43,24 @@ class _SessionRefreshListenable extends ChangeNotifier {
         }
       },
     );
+    _pinSub = ref.listen<bool>(
+      needsCgpaPinSetupProvider,
+      (prev, next) {
+        if (prev != next) {
+          notifyListeners();
+        }
+      },
+    );
   }
 
   final Ref ref;
   late final ProviderSubscription<AppSessionState> _sub;
+  late final ProviderSubscription<bool> _pinSub;
 
   @override
   void dispose() {
     _sub.close();
+    _pinSub.close();
     super.dispose();
   }
 }
@@ -65,6 +76,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refreshListenable,
     redirect: (context, state) {
       final isAuthenticated = ref.read(appSessionProvider).isAuthenticated;
+      final needsPinSetup = ref.read(needsCgpaPinSetupProvider);
       final location = state.matchedLocation;
 
       if (location == '/splash') return null;
@@ -74,7 +86,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (!isAuthenticated && !isPublicRoute) {
         return '/login';
       }
-      if (isAuthenticated && isPublicRoute) {
+      if (isAuthenticated && needsPinSetup) {
+        return location == '/setup-pin' ? null : '/setup-pin';
+      }
+      if (isAuthenticated &&
+          !needsPinSetup &&
+          (isPublicRoute || location == '/setup-pin')) {
         return '/home';
       }
       return null;
@@ -92,6 +109,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           transitionsBuilder: (context, animation, _, child) =>
               FadeTransition(opacity: animation, child: child),
         ),
+      ),
+      GoRoute(
+        path: '/setup-pin',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const CgpaPinSetupScreen(),
       ),
       GoRoute(
         path: '/signin',

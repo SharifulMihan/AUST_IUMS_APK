@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/push/push_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/design/components/amraust_components.dart';
+import 'package:aust_iums/design/theme/app_semantic_colors.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
+import 'package:aust_iums/design/tokens/app_tokens.dart';
 import 'package:aust_iums/features/clubs/data/clubs_repository.dart';
 import 'package:aust_iums/features/clubs/domain/club_models.dart';
 import 'package:aust_iums/features/clubs/presentation/club_post_detail_screen.dart';
@@ -177,9 +181,19 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(prefs.followedClubIds, <String>{'austpic', 'austidc', 'austrc'});
+        expect(find.byKey(const Key('clubs_follow_fab')), findsOneWidget);
+        final fabMaterial = tester.widget<Material>(
+          find.byKey(const Key('clubs_follow_fab')),
+        );
+        expect(fabMaterial.color, AppSemanticColors.light.highlight);
+        final fabText = tester.widget<Text>(find.text('Follow clubs'));
+        expect(fabText.style?.color, AmraustPalette.onHighlight);
         expect(find.text('Software Engineering in the AI Era'), findsWidgets);
         expect(find.text('MindSparks 2027'), findsWidgets);
         expect(find.text('Join as club coordinator'), findsOneWidget);
+        final joinCardSize =
+            tester.getSize(find.byKey(const Key('clubs_join_coordinator_card')));
+        expect(joinCardSize.height, lessThan(90));
 
         await tester.tap(find.widgetWithText(AmraustChip, 'AUSTIDC'));
         await tester.pumpAndSettle();
@@ -221,6 +235,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        expect(find.text('Follow your favourite club'), findsOneWidget);
         expect(find.text('Following'), findsNWidgets(3));
         await tester.tap(find.text('Following').first);
         await tester.pumpAndSettle();
@@ -468,6 +483,80 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
+
+    testWidgets(
+      'HomeScreen shows all running followed club posters, rotates every 2s, and removes deleted poster live',
+      (tester) async {
+        final prefs = await _makePrefs(
+          initial: <String, Object>{'is_signed_in': true, 'is_demo_mode': true},
+        );
+        final postsController = StreamController<List<ClubPost>>.broadcast();
+        addTearDown(postsController.close);
+
+        final secondPoster = ClubPost(
+          id: 'post_idc_2',
+          clubId: 'austidc',
+          kind: ClubPostKind.poster,
+          title: 'Design Expo 2027',
+          posterUrl:
+              'https://example.public.blob.vercel-storage.com/club-posters/austidc/p2.jpg',
+          createdAt: DateTime(2026, 12, 27, 10, 0),
+          updatedAt: DateTime(2026, 12, 27, 10, 0),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appPreferencesProvider.overrideWithValue(prefs),
+              cgpaPinStoreProvider.overrideWithValue(
+                CgpaPinStore(useMemoryFallbackForTest: true),
+              ),
+              iumsRepositoryProvider
+                  .overrideWithValue(const DemoIumsRepository()),
+              clubPostsProvider.overrideWith((_) => postsController.stream),
+              routineClockProvider.overrideWithValue(() => _now),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light,
+              home: const HomeScreen(),
+            ),
+          ),
+        );
+        postsController.add(<ClubPost>[_posterPost, secondPoster]);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final carousel = tester.widget<HomeBannerCarousel>(
+          find.byType(HomeBannerCarousel),
+        );
+        final initialPosterIds = carousel.slides
+            .map((s) => s.id)
+            .where((id) => id.startsWith('club_poster_'))
+            .toList();
+        expect(
+          initialPosterIds,
+          <String>['club_poster_post_pic_1', 'club_poster_post_idc_2'],
+        );
+        expect(carousel.autoAdvanceInterval, const Duration(seconds: 2));
+
+        // Remove the first poster -> Home carousel drops it immediately.
+        postsController.add(<ClubPost>[secondPoster]);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final updatedCarousel = tester.widget<HomeBannerCarousel>(
+          find.byType(HomeBannerCarousel),
+        );
+        final updatedPosterIds = updatedCarousel.slides
+            .map((s) => s.id)
+            .where((id) => id.startsWith('club_poster_'))
+            .toList();
+        expect(updatedPosterIds, <String>['club_poster_post_idc_2']);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
 
     testWidgets('Cold-start notification tap routes Splash -> Home -> ClubPostDetailScreen', (tester) async {
       final prefs = await _makePrefs(

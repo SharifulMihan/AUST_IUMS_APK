@@ -53,8 +53,8 @@ class FollowClubsScreen extends ConsumerWidget {
           const SizedBox(width: 4),
           Expanded(
             child: Text(
-              'Follow clubs',
-              maxLines: 1,
+              'Follow your favourite club',
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: AmraustText.pageTitle(
                 isTablet: isLargeTablet,

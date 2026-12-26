@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/storage/cgpa_pin_store.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
@@ -39,12 +40,30 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     );
     _controller.forward();
 
-    _navTimer = Timer(const Duration(milliseconds: 700), () {
+    _navTimer = Timer(const Duration(milliseconds: 700), () async {
       if (!mounted) return;
       final session = ref.read(appSessionProvider);
       if (!session.isAuthenticated) {
         context.go('/login');
         return;
+      }
+      if (!session.isDemo) {
+        final prefs = ref.read(appPreferencesProvider);
+        final studentId = normalizeStudentAccountId(session.studentId) ??
+            normalizeStudentAccountId(session.identity?.studentId) ??
+            normalizeStudentAccountId(prefs?.lastStudentId) ??
+            CgpaPinStore.defaultAccountKey;
+        var hasPin = false;
+        try {
+          hasPin = await ref.read(cgpaPinStoreProvider).hasPin(studentId);
+        } catch (_) {}
+        if (!mounted) return;
+        if (!hasPin) {
+          ref.read(needsCgpaPinSetupProvider.notifier).state = true;
+          context.go('/setup-pin');
+          return;
+        }
+        ref.read(needsCgpaPinSetupProvider.notifier).state = false;
       }
       final pendingRoute = ref.read(pendingDeepLinkRouteProvider);
       context.go('/home');
@@ -97,7 +116,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                         logoAsset,
                         width: 290,
                         fit: BoxFit.contain,
-                        semanticLabel: 'Amraust',
+                        semanticLabel: 'amraust',
                       ),
                     ),
                   ),

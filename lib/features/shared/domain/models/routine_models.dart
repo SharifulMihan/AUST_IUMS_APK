@@ -58,9 +58,24 @@ class RoutineClass {
     return '$startTimeLabel to $endTimeLabel';
   }
 
+  String get compactTimeRange =>
+      '${_formatMinutesShort(startMinutes)}–${_formatMinutesShort(endMinutes)}';
+
   bool get isLab {
     final lower = classType.toLowerCase();
     return lower.contains('lab') || lower.contains('sessional');
+  }
+
+  static String _formatMinutesShort(int totalMinutes) {
+    final hour24 = (totalMinutes ~/ 60) % 24;
+    final minute = totalMinutes % 60;
+    final hour12 = hour24 == 0
+        ? 12
+        : hour24 > 12
+            ? hour24 - 12
+            : hour24;
+    final minStr = minute.toString().padLeft(2, '0');
+    return '$hour12:$minStr';
   }
 
   static String _formatMinutes(int totalMinutes) {

@@ -1,11 +1,113 @@
+import 'dart:typed_data';
+
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/cache/media_disk_cache.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 import '../domain/club_models.dart';
+
+const Set<String> kValidClubIconNames = <String>{
+  'austpic-code',
+  'austidc-bulb',
+  'austrc-robot',
+  'flag',
+  'globe',
+  'picture',
+  'users',
+  'announcement',
+  'results-cap',
+  'calculator',
+  'gift',
+  'settings',
+};
+
+/// Renders a club poster or logo using [MediaDiskCache] (instant memory hit ->
+/// disk cache -> network) with graceful fallback to [fallback].
+class CachedMediaImage extends StatefulWidget {
+  const CachedMediaImage({
+    required this.url,
+    required this.fallback,
+    super.key,
+    this.width,
+    this.height,
+    this.fit = BoxFit.cover,
+  });
+
+  final String url;
+  final Widget fallback;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+
+  @override
+  State<CachedMediaImage> createState() => _CachedMediaImageState();
+}
+
+class _CachedMediaImageState extends State<CachedMediaImage> {
+  Uint8List? _bytes;
+  bool _resolved = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant CachedMediaImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _bytes = null;
+      _resolved = false;
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    final mem = MediaDiskCache.instance.getFromMemory(widget.url);
+    if (mem != null) {
+      _bytes = mem;
+      _resolved = true;
+      return;
+    }
+    MediaDiskCache.instance.getOrFetch(widget.url).then((fetched) {
+      if (!mounted) return;
+      setState(() {
+        _bytes = fetched;
+        _resolved = true;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = _bytes;
+    if (bytes != null && bytes.isNotEmpty) {
+      return Image.memory(
+        bytes,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => widget.fallback,
+      );
+    }
+    if (!_resolved) {
+      return widget.fallback;
+    }
+    return Image.network(
+      widget.url,
+      width: widget.width,
+      height: widget.height,
+      fit: widget.fit,
+      errorBuilder: (_, _, _) => widget.fallback,
+    );
+  }
+}
 
 /// Square rounded-14 icon tile filled with the club's official brand colour.
 class ClubBrandIconTile extends StatelessWidget {
@@ -20,7 +122,10 @@ class ClubBrandIconTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final safeIcon = kValidClubIconNames.contains(club.iconName.trim())
+        ? club.iconName.trim()
+        : 'flag';
+    final fallbackTile = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -29,9 +134,20 @@ class ClubBrandIconTile extends StatelessWidget {
       ),
       alignment: Alignment.center,
       child: AmraustIcon(
-        club.iconName,
+        safeIcon,
         size: size * 0.52,
         color: Colors.white,
+      ),
+    );
+    if (!club.hasLogo) return fallbackTile;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AmraustRadii.tile),
+      child: CachedMediaImage(
+        url: club.logoUrl!.trim(),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        fallback: fallbackTile,
       ),
     );
   }
@@ -117,10 +233,10 @@ class ClubPostArtwork extends StatelessWidget {
       child: AspectRatio(
         aspectRatio: 2 / 1,
         child: post.hasPosterImage
-            ? Image.network(
-                post.posterUrl!,
+            ? CachedMediaImage(
+                url: post.posterUrl!,
                 fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _AnnouncementArtwork(
+                fallback: _AnnouncementArtwork(
                   post: post,
                   club: club,
                 ),
@@ -171,11 +287,31 @@ class _AnnouncementArtwork extends StatelessWidget {
                   ),
                 ),
               ),
-              AmraustIcon(
-                club.iconName,
-                size: 22,
-                color: Colors.white.withValues(alpha: 0.85),
-              ),
+              if (club.hasLogo)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(7),
+                  child: CachedMediaImage(
+                    url: club.logoUrl!.trim(),
+                    width: 26,
+                    height: 26,
+                    fit: BoxFit.cover,
+                    fallback: AmraustIcon(
+                      kValidClubIconNames.contains(club.iconName.trim())
+                          ? club.iconName.trim()
+                          : 'flag',
+                      size: 22,
+                      color: Colors.white.withValues(alpha: 0.85),
+                    ),
+                  ),
+                )
+              else
+                AmraustIcon(
+                  kValidClubIconNames.contains(club.iconName.trim())
+                      ? club.iconName.trim()
+                      : 'flag',
+                  size: 22,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
             ],
           ),
           const SizedBox(height: 6),

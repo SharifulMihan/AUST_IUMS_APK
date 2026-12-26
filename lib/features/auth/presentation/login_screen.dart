@@ -97,7 +97,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           );
       if (!mounted) return;
       setState(() => _submitting = false);
-      context.go('/home');
+      context.go(
+        ref.read(needsCgpaPinSetupProvider) ? '/setup-pin' : '/home',
+      );
       return;
     }
 
@@ -162,7 +164,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       logoAsset,
                       height: 40,
                       fit: BoxFit.contain,
-                      semanticLabel: 'Amraust',
+                      semanticLabel: 'amraust',
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -309,7 +311,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Amraust is not an official AUST app. Your password is sent only to iums.aust.edu.',
+                          'amraust is not an official AUST app. Your password is sent only to iums.aust.edu.',
                           style: AmraustText.rowSubtitle(
                             color: semantic.inkMuted,
                           ),

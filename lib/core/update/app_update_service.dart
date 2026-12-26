@@ -273,7 +273,7 @@ class AppUpdateService {
       tagName: rawTag.isNotEmpty ? rawTag : remoteVersion.displayLabel,
       version: remoteVersion,
       currentVersion: currentVersion,
-      title: rawName.isNotEmpty ? rawName : 'Amraust ${remoteVersion.displayLabel}',
+      title: rawName.isNotEmpty ? rawName : 'amraust ${remoteVersion.displayLabel}',
       releaseNotes: body.isNotEmpty
           ? body
           : 'Bug fixes and performance improvements.',

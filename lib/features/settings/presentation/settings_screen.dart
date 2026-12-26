@@ -87,7 +87,7 @@ class SettingsScreen extends ConsumerWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Reminders late? Allow background activity for Amraust in Android battery settings.',
+              'Reminders late? Allow background activity for amraust in Android battery settings.',
               style: AmraustText.rowSubtitle(color: semantic.inkMuted),
             ),
           ),
@@ -309,7 +309,7 @@ class _SyncSectionState extends ConsumerState<_SyncSection> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Amraust signs in to IUMS for you once a day, so your CGPA and dues are always current.',
+                'amraust signs in to IUMS for you once a day, so your CGPA and dues are always current.',
                 style: AmraustText.body(color: semantic.inkMuted),
               ),
               const SizedBox(height: 18),

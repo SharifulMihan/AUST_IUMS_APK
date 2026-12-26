@@ -18,6 +18,9 @@ class CourseGrade {
   bool get hasPublishedGrade =>
       CgpaCalculator.isPublishedGrade(gradeLetter) && credits > 0;
 
+  double get effectiveGradePoint =>
+      gradePoint > 0 ? gradePoint : CgpaCalculator.gradePointForLetter(gradeLetter);
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'courseCode': courseCode,
         'courseTitle': courseTitle,
@@ -41,6 +44,13 @@ class CourseGrade {
         ? clearance['gradePoint']
         : (json['gradePoint'] ?? json['gp']);
 
+    final parsedGp = JsonParse.asDouble(rawGp, fallback: 0.0);
+    final resolvedGp = parsedGp > 0
+        ? parsedGp
+        : (CgpaCalculator.isPublishedGrade(rawLetter)
+            ? CgpaCalculator.gradePointForLetter(rawLetter)
+            : 0.0);
+
     return CourseGrade(
       courseCode: JsonParse.asString(
         json['no'] ?? json['courseCode'] ?? json['courseNo'],
@@ -55,10 +65,7 @@ class CourseGrade {
         fallback: 0.0,
       ),
       gradeLetter: rawLetter,
-      gradePoint: JsonParse.asDouble(
-        rawGp,
-        fallback: CgpaCalculator.gradePointForLetter(rawLetter),
-      ),
+      gradePoint: resolvedGp,
     );
   }
 }
@@ -506,5 +513,52 @@ abstract final class CgpaCalculator {
     final totalCredits = safeCompleted + addedCredits;
     if (totalCredits <= 0) return 0.0;
     return (currentPoints + addedPoints) / totalCredits;
+  }
+
+  /// Recalculates CGPA when editing one or more grades from the immediate
+  /// previous semester instead of appending duplicate credits on top.
+  static double recalculateCgpaReplacingSemester({
+    required double currentCgpa,
+    required double completedCredits,
+    required List<PlannedCourse> originalSemesterCourses,
+    required List<PlannedCourse> editedSemesterCourses,
+  }) {
+    final safeCompleted = completedCredits < 0 ? 0.0 : completedCredits;
+    final currentPoints = currentCgpa.clamp(0.0, 4.0) * safeCompleted;
+
+    var origEarnedCredits = 0.0;
+    var origQualityPoints = 0.0;
+    for (final c in originalSemesterCourses) {
+      if (c.credits <= 0 || c.targetGradePoint <= 0) continue;
+      origEarnedCredits += c.credits;
+      origQualityPoints += c.credits * c.targetGradePoint.clamp(0.0, 4.0);
+    }
+
+    final priorCredits = (safeCompleted - origEarnedCredits).clamp(0.0, double.infinity);
+    final priorPoints = (currentPoints - origQualityPoints).clamp(0.0, double.infinity);
+
+    var editedCredits = 0.0;
+    var editedPoints = 0.0;
+    for (var i = 0; i < editedSemesterCourses.length; i++) {
+      final edited = editedSemesterCourses[i];
+      if (edited.credits <= 0) continue;
+      final gp = edited.targetGradePoint.clamp(0.0, 4.0);
+      if (gp > 0) {
+        editedCredits += edited.credits;
+        editedPoints += edited.credits * gp;
+      } else {
+        final orig = i < originalSemesterCourses.length
+            ? originalSemesterCourses[i]
+            : null;
+        final wasPassingOrNew = orig == null || orig.targetGradePoint > 0;
+        if (wasPassingOrNew) {
+          editedCredits += edited.credits;
+        }
+      }
+    }
+
+    final totalCredits = priorCredits + editedCredits;
+    if (totalCredits <= 0) return 0.0;
+    return ((priorPoints + editedPoints) / totalCredits).clamp(0.0, 4.0);
   }
 }

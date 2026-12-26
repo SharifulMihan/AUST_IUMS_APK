@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/design/components/amraust_components.dart';
-import 'package:aust_iums/design/components/class_timeline_tile.dart';
+import 'package:aust_iums/design/theme/app_semantic_colors.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/routine/presentation/all_routines_screen.dart';
@@ -312,12 +312,118 @@ void main() {
       expect(find.text('Theory'), findsOneWidget);
       expect(find.text('Lab'), findsOneWidget);
       expect(find.text('Quiz'), findsOneWidget);
+      // Specific class and lab time ranges appear inside week blocks right after room code.
+      expect(find.text('10:30–1:00'), findsOneWidget);
+      expect(find.text('1:00–1:50'), findsOneWidget);
+      expect(find.text('8:30–11:00'), findsOneWidget);
+      expect(find.text('12:30–1:20'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('1:00–1:50')).dy,
+        greaterThan(tester.getTopLeft(find.text('7A04').first).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('1:00–1:50')).dy,
+        lessThan(tester.getTopLeft(find.text('EEE 2141')).dy),
+      );
 
       // Tap Monday's CSE 2100 block -> switches back to Day view on Monday
       await tester.tap(find.text('CSE 2100'));
       await tester.pumpAndSettle();
       expect(find.text('Monday'), findsOneWidget);
       expect(find.text('Software Development II'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Week view highlights quizzes by short name, course number, time overlap, UTC day, and renders standalone quiz block', (tester) async {
+      final thuClass = <RoutineClass>[
+        const RoutineClass(
+          dayIndex: 5, // Thursday
+          startMinutes: 630, // 10:30 AM
+          endMinutes: 680, // 11:20 AM
+          courseCode: 'CSE 2103',
+          courseTitle: 'Data Structures',
+          room: 'Room 7A04',
+          instructor: 'Faculty A',
+          classType: 'Theory',
+          colorIndex: 0,
+        ),
+        const RoutineClass(
+          dayIndex: 5, // Thursday
+          startMinutes: 680, // 11:20 AM
+          endMinutes: 730, // 12:10 PM
+          courseCode: 'MATH 2101',
+          courseTitle: 'Mathematics III',
+          room: 'Room 7A04',
+          instructor: 'Faculty B',
+          classType: 'Theory',
+          colorIndex: 1,
+        ),
+        const RoutineClass(
+          dayIndex: 5, // Thursday
+          startMinutes: 730, // 12:10 PM
+          endMinutes: 780, // 1:00 PM
+          courseCode: 'CSE 2105',
+          courseTitle: 'Digital Logic Design',
+          room: 'Room 7A04',
+          instructor: 'Faculty C',
+          classType: 'Theory',
+          colorIndex: 2,
+        ),
+      ];
+
+      Color blockColorOf(String codeText) {
+        final materialFinder = find.ancestor(
+          of: find.text(codeText),
+          matching: find.byType(Material),
+        );
+        return tester.widget<Material>(materialFinder.first).color!;
+      }
+
+      // 1) Short/custom subject "Math" + UTC quiz for "2105" + time-only "Class Test 1"
+      final utcQuizForCse2105 = DateTime(2026, 12, 31, 12, 20).toUtc();
+      await _pumpRoutine(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2026, 12, 27, 9, 0), // Sunday 27 Dec (Thu is 31 Dec)
+        routine: thuClass,
+        quizzes: [
+          ScheduledQuiz(
+            id: 'q_math',
+            subjectName: 'Math',
+            dateTime: DateTime(2026, 12, 31, 9, 0),
+          ),
+          ScheduledQuiz(
+            id: 'q_time',
+            subjectName: 'Class Test 1',
+            dateTime: DateTime(2026, 12, 31, 10, 40),
+          ),
+          ScheduledQuiz(
+            id: 'q_utc',
+            subjectName: '2105',
+            dateTime: utcQuizForCse2105,
+          ),
+          ScheduledQuiz(
+            id: 'q_outside',
+            subjectName: 'EEE 2141',
+            dateTime: DateTime(2026, 12, 31, 15, 0),
+          ),
+        ],
+      );
+
+      await tester.tap(find.text('Week'));
+      await tester.pumpAndSettle();
+
+      expect(blockColorOf('MATH 2101'), AppSemanticColors.light.highlight);
+      expect(blockColorOf('CSE 2103'), AppSemanticColors.light.highlight);
+      expect(blockColorOf('CSE 2105'), AppSemanticColors.light.highlight);
+
+      final standaloneFinder = find.byKey(const Key('week_quiz_block_q_outside'));
+      expect(standaloneFinder, findsOneWidget);
+      expect(tester.widget<Material>(standaloneFinder).color,
+          AppSemanticColors.light.highlight);
+      expect(find.text('QUIZ'), findsOneWidget);
+      expect(find.text('3:00 PM'), findsOneWidget);
+      expect(find.text('EEE 2141'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -362,51 +468,66 @@ void main() {
     });
   });
 
-  group('AllRoutinesScreen', () {
-    testWidgets('switches department chips, opens section picker sheet, shows free days', (tester) async {
+  group('AllRoutinesScreen (Weekly View)', () {
+    testWidgets('switches department chips, opens section picker sheet, shows weekly grid and slot detail sheet', (tester) async {
       await _pumpAllRoutines(tester, size: const Size(390, 844));
 
       expect(find.text('All routines'), findsOneWidget);
       expect(find.text('Spring 2026'), findsOneWidget);
       expect(find.text('CSE'), findsOneWidget);
       expect(find.text('EEE'), findsOneWidget);
-      expect(find.text('Data Structures'), findsOneWidget); // Sec A default
+      expect(find.text('CSE 2.1 · Section A'), findsOneWidget);
+      expect(find.text('8 AM'), findsOneWidget);
+      expect(find.text('8:30–9:20'), findsOneWidget);
+      expect(find.text('Theory'), findsOneWidget);
+      expect(find.text('Lab'), findsOneWidget);
 
-      // Open Section picker sheet and choose Section B
+      // Tap weekly slot block -> opens detail sheet with full course details
+      await tester.tap(find.text('CSE 2103'));
+      await tester.pumpAndSettle();
+      expect(find.text('Data Structures'), findsOneWidget);
+      expect(find.text('Teacher A'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      // Open Section picker sheet and choose Section B (Lab block with exact time)
       await tester.tap(find.text('Section'));
       await tester.pumpAndSettle();
       expect(find.text('Section B'), findsOneWidget);
       await tester.tap(find.text('Section B'));
       await tester.pumpAndSettle();
-      expect(find.text('Data Structures Lab'), findsOneWidget);
-      expect(find.text('Lab, group B1'), findsOneWidget);
+      expect(find.text('CSE 2.1 · Section B'), findsOneWidget);
+      expect(find.text('10:30–1:00'), findsOneWidget);
+      expect(find.text('7B06'), findsOneWidget);
 
-      // Switch to Saturday (none)
-      await tester.tap(find.text('Sat'));
-      await tester.pumpAndSettle();
-      expect(find.text('No classes on this day'), findsOneWidget);
-
-      // Switch to EEE and Monday
+      // Switch to EEE -> shows EEE weekly routine
       await tester.tap(find.text('EEE'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Mon'));
-      await tester.pumpAndSettle();
-      expect(find.text('Electrical Circuits I'), findsOneWidget);
+      expect(find.text('EEE 1.1 · Section A'), findsOneWidget);
+      expect(find.text('9:00–9:50'), findsOneWidget);
       expect(find.text('4B02'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('renders cleanly on large tablet (1024x768) light & dark at 1.3x scale', (tester) async {
-      for (final theme in <ThemeData>[AppTheme.light, AppTheme.dark]) {
-        await _pumpAllRoutines(
-          tester,
-          size: const Size(1024, 768),
-          theme: theme,
-          textScale: 1.3,
-        );
-        expect(find.text('All routines'), findsOneWidget);
-        expect(find.byType(ClassTimelineTile), findsOneWidget);
-        expect(tester.takeException(), isNull);
+    testWidgets('renders weekly grid cleanly on 360/390/800/1024 light & dark at 1.3x scale', (tester) async {
+      for (final size in <Size>[
+        const Size(360, 800),
+        const Size(390, 844),
+        const Size(800, 1024),
+        const Size(1024, 768),
+      ]) {
+        for (final theme in <ThemeData>[AppTheme.light, AppTheme.dark]) {
+          await _pumpAllRoutines(
+            tester,
+            size: size,
+            theme: theme,
+            textScale: 1.3,
+          );
+          expect(find.text('All routines'), findsOneWidget);
+          expect(find.text('8:30–9:20'), findsOneWidget);
+          expect(tester.takeException(), isNull,
+              reason: 'AllRoutines overflow at $size ${theme.brightness}');
+        }
       }
     });
   });

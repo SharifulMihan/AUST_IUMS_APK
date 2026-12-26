@@ -160,6 +160,8 @@ class SemesterDetailScreen extends StatelessWidget {
         for (final course in semester.courses)
           () {
             final grade = course.gradeLetter.trim().toUpperCase();
+            final hasGrade = CgpaCalculator.isPublishedGrade(grade);
+            final gp = course.effectiveGradePoint;
             final isFail = grade == 'F';
             return AmraustRow(
               title: course.courseTitle,
@@ -170,15 +172,36 @@ class SemesterDetailScreen extends StatelessWidget {
                 backgroundColor: isFail ? semantic.dangerTint : null,
                 foregroundColor: isFail ? semantic.danger : null,
               ),
-              trailing: Text(
-                course.gradePoint.toStringAsFixed(2),
-                style: AmraustText.style(
-                  size: 18,
-                  weight: FontWeight.w700,
-                  width: 88,
-                  height: 1.2,
-                  color: isFail ? semantic.danger : semantic.inkMuted,
-                ),
+              trailing: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    hasGrade ? gp.toStringAsFixed(2) : '—',
+                    style: AmraustText.style(
+                      size: 18.5,
+                      weight: FontWeight.w800,
+                      width: 88,
+                      height: 1.15,
+                      color: isFail
+                          ? semantic.danger
+                          : (hasGrade ? semantic.action : semantic.inkMuted),
+                    ).copyWith(
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    'GPA',
+                    style: AmraustText.style(
+                      size: 11.5,
+                      weight: FontWeight.w600,
+                      height: 1.1,
+                      color: semantic.inkMuted,
+                    ),
+                  ),
+                ],
               ),
             );
           }(),

@@ -515,7 +515,7 @@ class _PaymentsDueHero extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            'Amraust only shows your payments. You pay on iums.aust.edu.',
+            'amraust only shows your payments. You pay on iums.aust.edu.',
             style: AmraustText.rowSubtitle(color: semantic.ink),
           ),
         ],

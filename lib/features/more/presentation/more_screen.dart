@@ -347,7 +347,7 @@ class MoreScreen extends ConsumerWidget {
         const _CheckForUpdatesTile(),
         AmraustRow(
           leading: const AmraustIconTile(iconName: 'info'),
-          title: 'About Amraust',
+          title: 'About amraust',
           trailing: _RowTrailing(
             showDot: isUnvisited(MoreExplorationSections.about),
             dotSectionId: MoreExplorationSections.about,

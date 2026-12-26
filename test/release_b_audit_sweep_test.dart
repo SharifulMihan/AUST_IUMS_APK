@@ -119,10 +119,25 @@ class _FakeCoordinatorApi implements ClubCoordinatorApi {
   }
 
   @override
-  Future<({ClubInfo club, bool alreadyJoined})> joinClub(String code) async {
+  Future<({ClubInfo club, bool alreadyJoined})> joinClub(
+    String code, {
+    String? displayName,
+    String? studentId,
+    String? department,
+  }) async {
     if (nextCodeError != null) throw nextCodeError!;
     return (club: ClubInfo.defaults.first, alreadyJoined: false);
   }
+
+  @override
+  Future<List<String>> recoverCoordinatorAccess({
+    String? displayName,
+    String? department,
+  }) async =>
+      const <String>[];
+
+  @override
+  Future<void> syncFollowedClubs(Set<String> clubIds) async {}
 
   @override
   Future<void> leaveClub(String clubId) async {}
@@ -168,6 +183,7 @@ class _FakeCoordinatorApi implements ClubCoordinatorApi {
     required String place,
     DateTime? eventAt,
     String? posterId,
+    bool removePoster = false,
   }) async =>
       _posterPost;
 

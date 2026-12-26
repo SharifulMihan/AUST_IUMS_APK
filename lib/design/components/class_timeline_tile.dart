@@ -119,7 +119,7 @@ class ClassTimelineTile extends StatelessWidget {
     final secondaryColor = isLive ? semantic.onFillMuted : semantic.inkMuted;
     final labColor = isLive
         ? semantic.onFillMuted
-        : (isDone ? semantic.inkMuted : semantic.action);
+        : (isDone ? semantic.inkMuted : semantic.labAccent);
 
     final leadTile = isLive
         ? AmraustLeadTile(
@@ -127,16 +127,29 @@ class ClassTimelineTile extends StatelessWidget {
             backgroundColor: Colors.white,
             foregroundColor: AmraustPalette.actionLight,
           )
-        : AmraustLeadTile(
-            primaryText: compactRoom,
-            muted: isDone,
-          );
+        : isLab
+            ? AmraustLeadTile(
+                primaryText: compactRoom,
+                backgroundColor:
+                    semantic.labTile.withValues(alpha: isDone ? 0.55 : 1.0),
+                foregroundColor: isDone ? semantic.inkMuted : semantic.labAccent,
+              )
+            : AmraustLeadTile(
+                primaryText: compactRoom,
+                muted: isDone,
+              );
 
     final hasDistinctCode =
         cleanCode.isNotEmpty &&
         cleanCode.toUpperCase() != courseTitle.trim().toUpperCase();
 
     final radius = BorderRadius.circular(AmraustRadii.rowHighlight);
+    final rowBgColor = isLive
+        ? semantic.fill
+        : (isLab
+            ? semantic.lab.withValues(alpha: isDone ? 0.55 : 1.0)
+            : Colors.transparent);
+
     final rowContent = Padding(
       padding: const EdgeInsets.all(12),
       child: Row(
@@ -149,45 +162,49 @@ class ClassTimelineTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  courseTitle.trim().isNotEmpty ? courseTitle : cleanCode,
-                  maxLines: compact ? 1 : null,
-                  overflow: compact ? TextOverflow.ellipsis : null,
-                  style: AmraustText.style(
-                    size: 18,
-                    weight: FontWeight.w600,
-                    height: 1.22,
-                    color: titleColor,
-                  ),
-                ),
-                const SizedBox(height: 3),
                 Text.rich(
                   TextSpan(
                     children: [
                       TextSpan(
                         text: displayRange,
                         style: AmraustText.style(
-                          size: 15.5,
+                          size: 15,
                           weight: FontWeight.w600,
-                          height: 1.35,
+                          height: 1.25,
                           color: timeColor,
+                        ).copyWith(
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
                       if (hasDistinctCode)
                         TextSpan(
                           text: '  $cleanCode',
                           style: AmraustText.style(
-                            size: 14.5,
+                            size: 14,
                             weight: FontWeight.w400,
-                            height: 1.35,
+                            height: 1.25,
                             color: secondaryColor,
                           ),
                         ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 2),
+                Text(
+                  courseTitle.trim().isNotEmpty ? courseTitle : cleanCode,
+                  maxLines: compact ? 1 : null,
+                  overflow: compact ? TextOverflow.ellipsis : null,
+                  style: AmraustText.style(
+                    size: 17.5,
+                    weight: FontWeight.w600,
+                    height: 1.22,
+                    color: titleColor,
+                  ),
+                ),
                 if (instructor.trim().isNotEmpty) ...[
-                  const SizedBox(height: 1),
+                  const SizedBox(height: 2),
                   Text(
                     instructor.trim(),
                     maxLines: compact ? 1 : null,
@@ -195,19 +212,19 @@ class ClassTimelineTile extends StatelessWidget {
                     style: AmraustText.style(
                       size: 14.5,
                       weight: FontWeight.w400,
-                      height: 1.35,
+                      height: 1.32,
                       color: secondaryColor,
                     ),
                   ),
                 ],
                 if (isLab) ...[
-                  const SizedBox(height: 1),
+                  const SizedBox(height: 2),
                   Text(
                     labLabel,
                     style: AmraustText.style(
-                      size: 14.5,
+                      size: 13.5,
                       weight: FontWeight.w600,
-                      height: 1.35,
+                      height: 1.3,
                       color: labColor,
                     ),
                   ),
@@ -246,7 +263,7 @@ class ClassTimelineTile extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 8),
       child: Material(
-        color: isLive ? semantic.fill : Colors.transparent,
+        color: rowBgColor,
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
         child: onTap != null

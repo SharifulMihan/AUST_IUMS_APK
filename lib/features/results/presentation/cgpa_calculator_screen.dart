@@ -52,29 +52,33 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
     if (_sourceSemester != null) {
       _initialCourses = _sourceSemester!.courses
           .map(
-            (c) => _EditableCourse(
-              code: c.courseCode,
-              name: c.courseTitle,
-              credits: c.credits > 0 ? c.credits : 3.0,
-              grade: CgpaCalculator.isPublishedGrade(c.gradeLetter)
+            (c) {
+              final resolvedGrade = CgpaCalculator.isPublishedGrade(c.gradeLetter)
                   ? c.gradeLetter.trim().toUpperCase()
                   : (c.gradePoint > 0
                       ? CgpaCalculator.nearestLetterForGradePoint(c.gradePoint)
-                      : 'A'),
-            ),
+                      : 'A');
+              return _EditableCourse(
+                code: c.courseCode,
+                name: c.courseTitle,
+                credits: c.credits > 0 ? c.credits : 3.0,
+                grade: resolvedGrade,
+                originalGrade: resolvedGrade,
+              );
+            },
           )
           .toList(growable: false);
     } else {
       _initialCourses = <_EditableCourse>[
-        _EditableCourse(code: '', name: 'Theory Course 1', credits: 3.0, grade: 'A'),
-        _EditableCourse(code: '', name: 'Theory Course 2', credits: 3.0, grade: 'A'),
-        _EditableCourse(code: '', name: 'Theory Course 3', credits: 3.0, grade: 'A'),
-        _EditableCourse(code: '', name: 'Theory Course 4', credits: 3.0, grade: 'A'),
-        _EditableCourse(code: '', name: 'Theory Course 5', credits: 3.0, grade: 'A'),
-        _EditableCourse(code: '', name: 'Lab Course 1', credits: 1.5, grade: 'A'),
-        _EditableCourse(code: '', name: 'Lab Course 2', credits: 1.5, grade: 'A'),
-        _EditableCourse(code: '', name: 'Lab Course 3', credits: 1.5, grade: 'A'),
-        _EditableCourse(code: '', name: 'Lab Course 4', credits: 1.5, grade: 'A'),
+        _EditableCourse(code: '', name: 'Theory Course 1', credits: 3.0, grade: 'A', originalGrade: 'A'),
+        _EditableCourse(code: '', name: 'Theory Course 2', credits: 3.0, grade: 'A', originalGrade: 'A'),
+        _EditableCourse(code: '', name: 'Theory Course 3', credits: 3.0, grade: 'A', originalGrade: 'A'),
+        _EditableCourse(code: '', name: 'Theory Course 4', credits: 3.0, grade: 'A', originalGrade: 'A'),
+        _EditableCourse(code: '', name: 'Theory Course 5', credits: 3.0, grade: 'A', originalGrade: 'A'),
+        _EditableCourse(code: '', name: 'Lab Course 1', credits: 1.5, grade: 'A', originalGrade: 'A'),
+        _EditableCourse(code: '', name: 'Lab Course 2', credits: 1.5, grade: 'A', originalGrade: 'A'),
+        _EditableCourse(code: '', name: 'Lab Course 3', credits: 1.5, grade: 'A', originalGrade: 'A'),
+        _EditableCourse(code: '', name: 'Lab Course 4', credits: 1.5, grade: 'A', originalGrade: 'A'),
       ];
     }
     _courses = _initialCourses.map((c) => c.copy()).toList(growable: true);
@@ -193,7 +197,16 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final planned = _courses
+    final originalPlanned = _initialCourses
+        .map(
+          (e) => PlannedCourse(
+            title: e.name,
+            credits: e.credits,
+            targetGradePoint: CgpaCalculator.gradePointForLetter(e.grade),
+          ),
+        )
+        .toList(growable: false);
+    final editedPlanned = _courses
         .map(
           (e) => PlannedCourse(
             title: e.name,
@@ -203,12 +216,20 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
         )
         .toList(growable: false);
 
-    final projected = CgpaCalculator.projectCgpa(
-      currentCgpa: widget.results.cgpa,
-      completedCredits: widget.results.completedCredits,
-      plannedCourses: planned,
-    );
-    final semGpa = CgpaCalculator.semesterGpa(planned);
+    final projected = _sourceSemester != null
+        ? CgpaCalculator.recalculateCgpaReplacingSemester(
+            currentCgpa: widget.results.cgpa,
+            completedCredits: widget.results.completedCredits,
+            originalSemesterCourses: originalPlanned,
+            editedSemesterCourses: editedPlanned,
+          )
+        : CgpaCalculator.projectCgpa(
+            currentCgpa: widget.results.cgpa,
+            completedCredits: widget.results.completedCredits,
+            plannedCourses: editedPlanned,
+          );
+    final originalSemGpa = CgpaCalculator.semesterGpa(originalPlanned);
+    final semGpa = CgpaCalculator.semesterGpa(editedPlanned);
     final diff = projected - widget.results.cgpa;
 
     final semantic = context.semantic;
@@ -333,10 +354,12 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  'Semester GPA ${semGpa.toStringAsFixed(2)}',
+                  _isModified && _sourceSemester != null
+                      ? 'Semester GPA ${semGpa.toStringAsFixed(2)} (was ${originalSemGpa.toStringAsFixed(2)})'
+                      : 'Semester GPA ${semGpa.toStringAsFixed(2)}',
                   textAlign: TextAlign.end,
                   style: AmraustText.style(
-                    size: 15.5,
+                    size: 15,
                     weight: FontWeight.w500,
                     height: 1.3,
                     color: Colors.white,
@@ -368,6 +391,7 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
                 name: 'Course ${_courses.length + 1}',
                 credits: 3.0,
                 grade: 'A',
+                originalGrade: null,
               ),
             );
           });
@@ -382,29 +406,41 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
         AmraustSpacing.pageSide,
         AmraustSpacing.sectionBottom,
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Text(
-              _sourceSemester != null
-                  ? 'Semester ${_dottedShortLabel(_sourceSemester!.shortLabel)}'
-                  : 'Courses',
-              style: AmraustText.sectionTitle(color: semantic.ink),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(
+                child: Text(
+                  _sourceSemester != null
+                      ? 'Semester ${_dottedShortLabel(_sourceSemester!.shortLabel)}'
+                      : 'Courses',
+                  style: AmraustText.sectionTitle(color: semantic.ink),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${_courses.length} ${_courses.length == 1 ? 'course' : 'courses'}',
+                style: AmraustText.style(
+                  size: 15,
+                  weight: FontWeight.w400,
+                  height: 1.3,
+                  color: semantic.inkMuted,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          Text(
-            '${_courses.length} ${_courses.length == 1 ? 'course' : 'courses'}',
-            style: AmraustText.style(
-              size: 15,
-              weight: FontWeight.w400,
-              height: 1.3,
-              color: semantic.inkMuted,
+          if (_sourceSemester != null) ...[
+            const SizedBox(height: 3),
+            Text(
+              'Edit grades from your last semester to see the impact on your GPA & CGPA',
+              style: AmraustText.rowSubtitle(color: semantic.inkMuted),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -519,6 +555,9 @@ class _CalculatorCourseRow extends StatelessWidget {
     final pos = gradeOrder.indexOf(course.grade);
     final canRaise = pos > 0;
     final canLower = pos >= 0 && pos < gradeOrder.length - 1;
+    final gp = CgpaCalculator.gradePointForLetter(course.grade);
+    final isEdited =
+        course.originalGrade != null && course.grade != course.originalGrade;
     final courseLabel =
         course.code.trim().isNotEmpty ? course.code.trim() : course.name;
     final metaLine = course.code.trim().isNotEmpty
@@ -535,11 +574,17 @@ class _CalculatorCourseRow extends StatelessWidget {
         children: [
           Semantics(
             button: true,
-            label: 'Change grade for $courseLabel, currently ${course.grade}',
+            label:
+                'Change grade for $courseLabel, currently ${course.grade} (${gp.toStringAsFixed(2)})',
             child: InkWell(
               onTap: onTapGrade,
               borderRadius: BorderRadius.circular(AmraustRadii.tile),
-              child: AmraustLeadTile(primaryText: course.grade),
+              child: AmraustLeadTile(
+                primaryText: course.grade,
+                secondaryText: gp.toStringAsFixed(2),
+                backgroundColor: isEdited ? semantic.fill : null,
+                foregroundColor: isEdited ? Colors.white : null,
+              ),
             ),
           ),
           const SizedBox(width: AmraustSpacing.rowGap),
@@ -563,9 +608,27 @@ class _CalculatorCourseRow extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 1),
-                    Text(
-                      metaLine,
-                      style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: metaLine,
+                            style: AmraustText.rowSubtitle(
+                              color: semantic.inkMuted,
+                            ),
+                          ),
+                          if (isEdited)
+                            TextSpan(
+                              text: ' · Was ${course.originalGrade}',
+                              style: AmraustText.style(
+                                size: 13.5,
+                                weight: FontWeight.w700,
+                                height: 1.3,
+                                color: semantic.action,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -642,10 +705,12 @@ class _EditableCourse {
     required this.name,
     required this.credits,
     required this.grade,
+    required this.originalGrade,
   });
 
   final String code;
   final String name;
+  final String? originalGrade;
   double credits;
   String grade;
 
@@ -654,5 +719,6 @@ class _EditableCourse {
         name: name,
         credits: credits,
         grade: grade,
+        originalGrade: originalGrade,
       );
 }

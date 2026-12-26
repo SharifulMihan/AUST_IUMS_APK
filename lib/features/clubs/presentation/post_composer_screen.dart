@@ -45,14 +45,36 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
   bool _notify = true;
 
   Uint8List? _croppedPosterBytes;
+  Uint8List? _pendingUploadBytes;
+  int? _originalPosterBytes;
+  int? _compressedPosterBytes;
   String? _uploadedPosterId;
   String? _existingPosterUrl;
+  bool _removeExistingPoster = false;
   bool _uploading = false;
   double _uploadProgress = 0.0;
   bool _submitting = false;
   String? _errorText;
 
   bool get _isEditing => widget.editingPost != null;
+
+  bool get _hasAttachedPoster =>
+      _croppedPosterBytes != null ||
+      (_existingPosterUrl != null &&
+          _existingPosterUrl!.trim().isNotEmpty &&
+          !_removeExistingPoster);
+
+  String? _compressionCaption() {
+    final comp = _compressedPosterBytes;
+    if (comp == null) return null;
+    final kb = comp < 1024 ? '$comp B' : '${(comp / 1024).round()} KB';
+    final orig = _originalPosterBytes ?? 0;
+    if (orig > comp && orig > 0) {
+      final saved = (((orig - comp) / orig) * 100).round().clamp(0, 99);
+      return 'Compressed to $kb (saved $saved%)';
+    }
+    return 'Compressed to $kb';
+  }
 
   @override
   void initState() {
@@ -115,7 +137,7 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
     });
 
     try {
-      final processed = await PosterImageProcessor.processInBackground(
+      final result = await PosterImageProcessor.processWithStatsInBackground(
         rawBytes,
         alignX: cropParams.alignX,
         alignY: cropParams.alignY,
@@ -123,12 +145,34 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _croppedPosterBytes = processed;
+        _croppedPosterBytes = result.bytes;
+        _pendingUploadBytes = result.bytes;
+        _originalPosterBytes = result.originalBytes;
+        _compressedPosterBytes = result.compressedBytes;
+        _uploadedPosterId = null;
+        _removeExistingPoster = false;
         _uploadProgress = 0.2;
       });
+      await _uploadProcessedBytes(clubId, result.bytes);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorText = e.toString();
+        _uploading = false;
+      });
+    }
+  }
+
+  Future<void> _uploadProcessedBytes(String clubId, Uint8List bytes) async {
+    setState(() {
+      _uploading = true;
+      _uploadProgress = 0.2;
+      _errorText = null;
+    });
+    try {
       final uploaded = await ref.read(clubCoordinatorApiProvider).uploadPoster(
             clubId: clubId,
-            bytes: processed,
+            bytes: bytes,
             onProgress: (p) {
               if (!mounted) return;
               setState(() => _uploadProgress = (0.2 + p * 0.8).clamp(0.0, 1.0));
@@ -279,12 +323,15 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
     if (_detailsController.text.trim().length > 1000) {
       return 'Details must be 1000 characters or fewer.';
     }
+    if (_uploading) return 'Wait for the poster upload to finish.';
+    if (_pendingUploadBytes != null && _uploadedPosterId == null) {
+      return 'Tap Retry upload to finish uploading your poster.';
+    }
     if (_kind == ClubPostKind.poster &&
         !_isEditing &&
         (_uploadedPosterId == null || _uploadedPosterId!.isEmpty)) {
       return 'Upload a 2:1 poster picture first.';
     }
-    if (_uploading) return 'Wait for the poster upload to finish.';
     return null;
   }
 
@@ -321,7 +368,7 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
               iconName: 'flag',
               text: 'It shows on the Clubs page right away',
             ),
-            if (_kind == ClubPostKind.poster) ...[
+            if (_kind == ClubPostKind.poster || _hasAttachedPoster) ...[
               const SizedBox(height: 8),
               const _ConfirmBullet(
                 iconName: 'home',
@@ -366,7 +413,7 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
             eventAt: _combinedEventAt(),
             hasTime: _eventDate != null && _eventTime != null,
             place: _placeController.text.trim(),
-            posterId: _kind == ClubPostKind.poster ? _uploadedPosterId : null,
+            posterId: _uploadedPosterId,
             notify: _notify,
             requestId: _requestId,
           );
@@ -402,7 +449,10 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
             eventAt: _combinedEventAt(),
             hasTime: _eventDate != null && _eventTime != null,
             place: _placeController.text.trim(),
-            posterId: _kind == ClubPostKind.poster ? _uploadedPosterId : null,
+            posterId: _uploadedPosterId,
+            removePoster: _kind == ClubPostKind.announcement &&
+                _removeExistingPoster &&
+                _uploadedPosterId == null,
           );
       ref.invalidate(clubPostsProvider);
       await ref.read(myCoordinatedClubsProvider.notifier).refresh();
@@ -431,7 +481,7 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
     final eventAt = _combinedEventAt();
     final now = DateTime.now();
 
-    if (_kind == ClubPostKind.poster && _croppedPosterBytes != null) {
+    if (_croppedPosterBytes != null) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(AmraustRadii.card),
         child: AspectRatio(
@@ -453,7 +503,7 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
       eventAt: eventAt,
       hasTime: eventAt != null && _eventTime != null,
       place: _placeController.text.trim(),
-      posterUrl: _kind == ClubPostKind.poster ? _existingPosterUrl : null,
+      posterUrl: _removeExistingPoster ? null : _existingPosterUrl,
       createdAt: now,
       updatedAt: now,
     );
@@ -551,6 +601,9 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
                       // Uploaded poster IDs are club-scoped on the server.
                       _uploadedPosterId = null;
                       _croppedPosterBytes = null;
+                      _pendingUploadBytes = null;
+                      _originalPosterBytes = null;
+                      _compressedPosterBytes = null;
                     });
                   },
                 ),
@@ -590,53 +643,90 @@ class _PostComposerScreenState extends ConsumerState<PostComposerScreen> {
           const SizedBox(height: 16),
         ],
         _buildLivePreview(activeClub),
-        if (_kind == ClubPostKind.poster) ...[
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            AmraustButton(
+              label: _hasAttachedPoster
+                  ? 'Change poster'
+                  : (_kind == ClubPostKind.poster
+                      ? 'Pick a poster'
+                      : 'Add poster (optional)'),
+              iconName: 'picture',
+              variant: AmraustButtonVariant.secondary,
+              compact: true,
+              onPressed: _uploading
+                  ? null
+                  : () => _pickAndCropPoster(activeClub.id),
+            ),
+            if (!_uploading &&
+                _pendingUploadBytes != null &&
+                _uploadedPosterId == null)
               AmraustButton(
-                label: _croppedPosterBytes != null || _existingPosterUrl != null
-                    ? 'Change poster'
-                    : 'Pick a poster',
-                iconName: 'picture',
+                label: 'Retry upload',
                 variant: AmraustButtonVariant.secondary,
                 compact: true,
-                onPressed: _uploading
-                    ? null
-                    : () => _pickAndCropPoster(activeClub.id),
+                onPressed: () =>
+                    _uploadProcessedBytes(activeClub.id, _pendingUploadBytes!),
               ),
+            if (!_uploading &&
+                _kind == ClubPostKind.announcement &&
+                _hasAttachedPoster)
+              TextButton(
+                onPressed: () => setState(() {
+                  _croppedPosterBytes = null;
+                  _pendingUploadBytes = null;
+                  _uploadedPosterId = null;
+                  _originalPosterBytes = null;
+                  _compressedPosterBytes = null;
+                  _removeExistingPoster = true;
+                  _errorText = null;
+                }),
+                style: TextButton.styleFrom(
+                  foregroundColor: semantic.danger,
+                ),
+                child: const Text('Remove poster'),
+              ),
+            Text(
+              _kind == ClubPostKind.poster
+                  ? 'Wide picture, 2 to 1 · auto-compressed'
+                  : 'Optional 2:1 poster · auto-compressed',
+              style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+            ),
+          ],
+        ),
+        if (_compressionCaption() != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _compressionCaption()!,
+            style: AmraustText.rowSubtitle(color: semantic.action),
+          ),
+        ],
+        if (_uploading) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                    value: _uploadProgress,
+                    minHeight: 6,
+                    backgroundColor: semantic.progressTrack,
+                    valueColor: AlwaysStoppedAnimation<Color>(semantic.fill),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
               Text(
-                'Wide picture, 2 to 1',
-                style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+                '${(_uploadProgress * 100).round()}%',
+                style: AmraustText.rowSubtitle(color: semantic.action),
               ),
             ],
           ),
-          if (_uploading) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: LinearProgressIndicator(
-                      value: _uploadProgress,
-                      minHeight: 6,
-                      backgroundColor: semantic.progressTrack,
-                      valueColor: AlwaysStoppedAnimation<Color>(semantic.fill),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  '${(_uploadProgress * 100).round()}%',
-                  style: AmraustText.rowSubtitle(color: semantic.action),
-                ),
-              ],
-            ),
-          ],
         ],
       ],
     );

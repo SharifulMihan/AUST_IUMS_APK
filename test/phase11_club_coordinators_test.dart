@@ -9,6 +9,7 @@ import 'package:aust_iums/features/clubs/data/clubs_repository.dart';
 import 'package:aust_iums/features/clubs/data/poster_image_processor.dart';
 import 'package:aust_iums/features/clubs/domain/club_models.dart';
 import 'package:aust_iums/features/clubs/domain/coordinator_models.dart';
+import 'package:aust_iums/features/clubs/presentation/club_post_detail_screen.dart';
 import 'package:aust_iums/features/clubs/presentation/clubs_providers.dart';
 import 'package:aust_iums/features/clubs/presentation/clubs_screen.dart';
 import 'package:aust_iums/features/clubs/presentation/coordinator_hub_screen.dart';
@@ -50,8 +51,12 @@ class _FakeClubsRepository implements ClubsRepository {
       Stream<List<ClubPost>>.value(<ClubPost>[_picPost]);
 
   @override
-  Future<ClubPostFetchResult> fetchPost(String clubId, String postId) async =>
-      ClubPostFetchResult(post: _picPost, wasRemoved: false);
+  Future<ClubPostFetchResult> fetchPost(String clubId, String postId) async {
+    if (postId == _rcPost.id) {
+      return ClubPostFetchResult(post: _rcPost, wasRemoved: false);
+    }
+    return ClubPostFetchResult(post: _picPost, wasRemoved: false);
+  }
 }
 
 class _FakeCoordinatorApi implements ClubCoordinatorApi {
@@ -68,6 +73,7 @@ class _FakeCoordinatorApi implements ClubCoordinatorApi {
   final List<String> leftClubIds = <String>[];
   final List<String> removedPostIds = <String>[];
   final List<Map<String, dynamic>> createdPosts = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> updatedPosts = <Map<String, dynamic>>[];
 
   @override
   Future<ClubInfo> checkCode(String code) async {
@@ -77,7 +83,12 @@ class _FakeCoordinatorApi implements ClubCoordinatorApi {
   }
 
   @override
-  Future<({ClubInfo club, bool alreadyJoined})> joinClub(String code) async {
+  Future<({ClubInfo club, bool alreadyJoined})> joinClub(
+    String code, {
+    String? displayName,
+    String? studentId,
+    String? department,
+  }) async {
     joinedCodes.add(code);
     if (nextCodeError != null) throw nextCodeError!;
     final club = ClubInfo.defaults.first;
@@ -86,6 +97,16 @@ class _FakeCoordinatorApi implements ClubCoordinatorApi {
     ];
     return (club: club, alreadyJoined: false);
   }
+
+  @override
+  Future<List<String>> recoverCoordinatorAccess({
+    String? displayName,
+    String? department,
+  }) async =>
+      const <String>[];
+
+  @override
+  Future<void> syncFollowedClubs(Set<String> clubIds) async {}
 
   @override
   Future<void> leaveClub(String clubId) async {
@@ -164,8 +185,33 @@ class _FakeCoordinatorApi implements ClubCoordinatorApi {
     required String place,
     DateTime? eventAt,
     String? posterId,
-  }) async =>
-      _picPost;
+    bool removePoster = false,
+  }) async {
+    updatedPosts.add(<String, dynamic>{
+      'clubId': clubId,
+      'postId': postId,
+      'title': title,
+      'posterId': posterId,
+      'removePoster': removePoster,
+    });
+    return ClubPost(
+      id: postId,
+      clubId: clubId,
+      kind: _picPost.kind,
+      title: title,
+      details: details,
+      eventAt: eventAt,
+      hasTime: hasTime,
+      place: place,
+      posterUrl: removePoster
+          ? null
+          : (posterId != null
+              ? 'https://worker.test/media/club-posters/$clubId/$posterId.jpg'
+              : _picPost.posterUrl),
+      createdAt: _now,
+      updatedAt: _now,
+    );
+  }
 
   @override
   Future<void> removePost({
@@ -202,7 +248,14 @@ final _rcPost = ClubPost(
 
 List<CoordinatedClub> _twoClubs() => <CoordinatedClub>[
       CoordinatedClub(
-        club: ClubInfo.defaults[0],
+        club: ClubInfo(
+          id: ClubInfo.defaults[0].id,
+          name: ClubInfo.defaults[0].name,
+          fullName: ClubInfo.defaults[0].fullName,
+          colorHex: ClubInfo.defaults[0].colorHex,
+          iconName: ClubInfo.defaults[0].iconName,
+          followerCount: 42,
+        ),
         joinedAt: _now,
         posts: <CoordinatorPost>[
           CoordinatorPost(post: _picPost, mine: true),
@@ -230,18 +283,61 @@ Future<AppPreferences> _makePrefs() async {
 
 void main() {
   group('PosterImageProcessor', () {
-    test('crops portrait and square inputs into 1400x700 JPEG under 2 MB', () {
+    test('crops portrait and square inputs into 1200x600 compressed JPEG under target', () {
       for (final (w, h) in const <(int, int)>[(400, 600), (500, 500)]) {
         final raw = _makePng(w, h);
-        final out = PosterImageProcessor.cropAndResizeTo2By1(raw);
-        expect(out[0], 0xFF);
-        expect(out[1], 0xD8);
-        expect(out[2], 0xFF);
-        expect(out.length, lessThan(2 * 1024 * 1024));
-        final decoded = img.decodeJpg(out)!;
-        expect(decoded.width, 1400);
-        expect(decoded.height, 700);
+        final res = PosterImageProcessor.cropAndResizeTo2By1WithStats(raw);
+        expect(res.bytes[0], 0xFF);
+        expect(res.bytes[1], 0xD8);
+        expect(res.bytes[2], 0xFF);
+        expect(res.bytes.length, lessThanOrEqualTo(PosterImageProcessor.targetCompressedBytes));
+        final decoded = img.decodeJpg(res.bytes)!;
+        expect(decoded.width, 1200);
+        expect(decoded.height, 600);
       }
+
+      // High-entropy noisy image must still compress <= 280 KB.
+      final noisy = img.Image(width: 1400, height: 900);
+      for (var y = 0; y < noisy.height; y++) {
+        for (var x = 0; x < noisy.width; x++) {
+          noisy.setPixelRgb(
+            x,
+            y,
+            (x * 73 + y * 37) % 256,
+            (x * 29 + y * 101) % 256,
+            (x * 53 + y * 17) % 256,
+          );
+        }
+      }
+      final noisyRes = PosterImageProcessor.cropAndResizeTo2By1WithStats(
+        Uint8List.fromList(img.encodePng(noisy)),
+      );
+      expect(
+        noisyRes.bytes.length,
+        lessThanOrEqualTo(PosterImageProcessor.targetCompressedBytes),
+      );
+    });
+  });
+
+  group('ClubInfo logoUrl', () {
+    test('parses logoUrl and exposes hasLogo', () {
+      final club = ClubInfo.fromMap('austpic', <String, dynamic>{
+        'name': 'AUSTPIC',
+        'fullName': 'Programming Club',
+        'color': '#2456E6',
+        'icon': 'austpic-code',
+        'logoUrl': 'https://worker.test/media/club-logos/austpic/abc123.png',
+        'active': true,
+      });
+      expect(club.hasLogo, isTrue);
+      expect(club.logoUrl, 'https://worker.test/media/club-logos/austpic/abc123.png');
+
+      final noLogo = ClubInfo.fromMap('austpic', <String, dynamic>{
+        'name': 'AUSTPIC',
+        'active': true,
+      });
+      expect(noLogo.hasLogo, isFalse);
+      expect(noLogo.logoUrl, isNull);
     });
   });
 
@@ -354,6 +450,63 @@ void main() {
         ),
         throwsA(isA<CoordinatorAccessRevokedException>()),
       );
+    });
+
+    test('recoverCoordinatorAccess sends X-IUMS-Token and retries once after silentLogin on 401 iums_token_invalid', () async {
+      final seenIumsTokens = <String>[];
+      var currentToken = 'old_iums_tok';
+      var silentCalls = 0;
+
+      final dio = Dio(BaseOptions(validateStatus: (s) => s != null && s < 600))
+        ..httpClientAdapter = _StubAdapter((options) async {
+          expect(options.path, endsWith('/club/recover'));
+          seenIumsTokens.add(
+            (options.headers['X-IUMS-Token'] ?? '').toString(),
+          );
+          if (seenIumsTokens.length == 1) {
+            return ResponseBody.fromString(
+              jsonEncode(<String, dynamic>{
+                'error': 'IUMS session expired',
+                'code': 'iums_token_invalid',
+              }),
+              401,
+              headers: <String, List<String>>{
+                'content-type': <String>['application/json'],
+              },
+            );
+          }
+          return ResponseBody.fromString(
+            jsonEncode(<String, dynamic>{
+              'ok': true,
+              'recoveredClubIds': <String>['austpic', 'austidc'],
+              'activeClubIds': <String>['austpic', 'austidc'],
+            }),
+            200,
+            headers: <String, List<String>>{
+              'content-type': <String>['application/json'],
+            },
+          );
+        });
+
+      final api = WorkerClubCoordinatorApi(
+        dio: dio,
+        workerBaseUrl: 'https://worker.test',
+        idTokenProvider: () async => 'fb_token_1',
+        iumsTokenReader: () => currentToken,
+        silentLogin: () async {
+          silentCalls++;
+          currentToken = 'fresh_iums_tok';
+          return true;
+        },
+      );
+
+      final recovered = await api.recoverCoordinatorAccess(
+        displayName: 'Rafiq',
+        department: 'CSE 2.1',
+      );
+      expect(silentCalls, 1);
+      expect(seenIumsTokens, <String>['old_iums_tok', 'fresh_iums_tok']);
+      expect(recovered, <String>['austpic', 'austidc']);
     });
   });
 
@@ -483,6 +636,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('You coordinate 2 clubs'), findsOneWidget);
         expect(find.text('+ Post'), findsOneWidget);
+        expect(find.byKey(const Key('clubs_follow_fab')), findsOneWidget);
+        expect(find.text('Follow clubs'), findsOneWidget);
+        expect(find.text('Follow'), findsNothing);
         expect(find.text('Join as club coordinator'), findsNothing);
 
         // CoordinatorHubScreen manage sheet shows "posted by you" only on mine: true.
@@ -504,6 +660,8 @@ void main() {
         await tester.pumpAndSettle();
 
         // Tap mine: true post (AUSTPIC poster)
+        expect(find.text('42 followers · 1 post up'), findsOneWidget);
+        expect(find.text('0 followers · 1 post up'), findsOneWidget);
         await tester.tap(find.text('Software Engineering in the AI Era'));
         await tester.pumpAndSettle();
         expect(find.textContaining('posted by you'), findsOneWidget);
@@ -529,6 +687,53 @@ void main() {
         await tester.tap(find.text('Stop coordinating'));
         await tester.pumpAndSettle();
         expect(api.leftClubIds, <String>['austrc']);
+      },
+    );
+
+    testWidgets(
+      'ClubPostDetailScreen lets any coordinator of that club remove another coordinator post',
+      (tester) async {
+        final prefs = await _makePrefs();
+        final api = _FakeCoordinatorApi(clubs: _twoClubs());
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appPreferencesProvider.overrideWithValue(prefs),
+              clubsRepositoryProvider.overrideWithValue(_FakeClubsRepository()),
+              clubCoordinatorApiProvider.overrideWithValue(api),
+              routineClockProvider.overrideWithValue(() => _now),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light,
+              home: ClubPostDetailScreen(
+                clubId: _rcPost.clubId,
+                postId: _rcPost.id,
+                initialPost: _rcPost,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byTooltip('Manage post'), findsOneWidget);
+        expect(find.text('Edit post'), findsOneWidget);
+        expect(find.text('Remove for everyone'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Manage post'));
+        await tester.pumpAndSettle();
+        expect(find.text('Coordinator options for AUSTRC'), findsOneWidget);
+        await tester.tap(find.text('Remove for everyone').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Remove post?'), findsOneWidget);
+        await tester.tap(find.text('Remove for everyone').last);
+        await tester.pumpAndSettle();
+
+        expect(api.removedPostIds, <String>[_rcPost.id]);
+        expect(find.text('This post was removed'), findsOneWidget);
       },
     );
 
@@ -593,6 +798,117 @@ void main() {
           ),
         );
         expect(titleField.controller!.text, 'Meeting Tomorrow');
+      },
+    );
+
+    testWidgets(
+      'PostComposerScreen allows optional poster on Announcement, Retry upload, and Remove poster on edit',
+      (tester) async {
+        final prefs = await _makePrefs();
+        final api = _FakeCoordinatorApi(clubs: _twoClubs());
+        final samplePng = _makePng(400, 200);
+
+        tester.view.physicalSize = const Size(390, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appPreferencesProvider.overrideWithValue(prefs),
+              clubsRepositoryProvider.overrideWithValue(_FakeClubsRepository()),
+              clubCoordinatorApiProvider.overrideWithValue(api),
+              posterImagePickerProvider.overrideWithValue(() async => samplePng),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light,
+              home: const PostComposerScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Switch to Announcement -> optional poster button visible.
+        await tester.tap(find.text('Announcement'));
+        await tester.pumpAndSettle();
+        expect(find.text('Add poster (optional)'), findsOneWidget);
+
+        // Simulate upload failure first -> Retry upload appears.
+        api.nextUploadError = const ClubApiException(
+          message: 'Temporary failure',
+          statusCode: 500,
+        );
+        await tester.tap(find.text('Add poster (optional)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Use this crop'));
+        await tester.pump();
+        for (var i = 0;
+            i < 60 && find.text('Retry upload').evaluate().isEmpty;
+            i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('Retry upload'), findsOneWidget);
+        expect(find.textContaining('Compressed to '), findsOneWidget);
+
+        // Retry upload succeeds.
+        api.nextUploadError = null;
+        await tester.tap(find.text('Retry upload'));
+        await tester.pumpAndSettle();
+        expect(find.text('Retry upload'), findsNothing);
+        expect(find.text('Remove poster'), findsOneWidget);
+
+        // Publish announcement with posterId attached.
+        await tester.enterText(
+          find.byKey(const Key('composer_title_field')),
+          'Orientation Day',
+        );
+        await tester.pump();
+        await tester.ensureVisible(find.text('Review and post'));
+        await tester.tap(find.text('Review and post'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Post now'));
+        await tester.pumpAndSettle();
+        expect(api.createdPosts.single['kind'], ClubPostKind.announcement);
+        expect(api.createdPosts.single['posterId'], 'poster_abc123');
+
+        // Editing an announcement with poster -> Remove poster passes removePoster: true.
+        final editing = ClubPost(
+          id: 'ann_edit_1',
+          clubId: 'austpic',
+          kind: ClubPostKind.announcement,
+          title: 'Has Poster',
+          posterUrl: 'https://worker.test/media/club-posters/austpic/abc.jpg',
+          createdAt: _now,
+          updatedAt: _now,
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey<String>('edit_ann'),
+            overrides: [
+              appPreferencesProvider.overrideWithValue(prefs),
+              clubsRepositoryProvider.overrideWithValue(_FakeClubsRepository()),
+              clubCoordinatorApiProvider.overrideWithValue(api),
+              posterImagePickerProvider.overrideWithValue(() async => samplePng),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light,
+              home: PostComposerScreen(editingPost: editing),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Remove poster'), findsOneWidget);
+        await tester.tap(find.text('Remove poster'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Save changes'));
+        await tester.tap(find.text('Save changes'));
+        await tester.pumpAndSettle();
+        expect(api.updatedPosts.single['postId'], 'ann_edit_1');
+        expect(api.updatedPosts.single['removePoster'], isTrue);
       },
     );
   });

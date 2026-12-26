@@ -231,7 +231,7 @@ class NotificationsScreen extends ConsumerWidget {
       children: [
         const _SectionHeaderWithAction(
           title: 'App updates',
-          subtitle: 'From the Amraust developers',
+          subtitle: 'From the amraust developers',
         ),
         const SizedBox(height: 10),
         AmraustCard(

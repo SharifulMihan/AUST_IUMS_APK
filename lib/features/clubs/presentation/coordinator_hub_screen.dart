@@ -338,6 +338,7 @@ class CoordinatorHubScreen extends ConsumerWidget {
                           leading: ClubBrandIconTile(club: cc.club),
                           title: cc.club.name,
                           subtitle:
+                              '${cc.club.followerCount} ${cc.club.followerCount == 1 ? 'follower' : 'followers'} · '
                               '${cc.posts.length} ${cc.posts.length == 1 ? 'post' : 'posts'} up',
                           trailing: IconButton(
                             tooltip: 'Options for ${cc.club.name}',
@@ -366,7 +367,7 @@ class CoordinatorHubScreen extends ConsumerWidget {
                         children: [
                           Expanded(
                             child: AmraustSectionTitle(
-                              title: 'Your posts',
+                              title: 'Club posts',
                               topPadding:
                                   isLargeTablet ? 4 : AmraustSpacing.sectionTop,
                               horizontalPadding: 0,

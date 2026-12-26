@@ -8,10 +8,22 @@ import '../domain/club_models.dart';
 import '../domain/coordinator_models.dart';
 
 typedef ClubIdTokenProvider = Future<String?> Function();
+typedef IumsTokenReader = String? Function();
+typedef IumsSilentReloginFn = Future<bool> Function();
 
 abstract interface class ClubCoordinatorApi {
   Future<ClubInfo> checkCode(String code);
-  Future<({ClubInfo club, bool alreadyJoined})> joinClub(String code);
+  Future<({ClubInfo club, bool alreadyJoined})> joinClub(
+    String code, {
+    String? displayName,
+    String? studentId,
+    String? department,
+  });
+  Future<List<String>> recoverCoordinatorAccess({
+    String? displayName,
+    String? department,
+  });
+  Future<void> syncFollowedClubs(Set<String> clubIds);
   Future<void> leaveClub(String clubId);
   Future<List<CoordinatedClub>> fetchMyClubs();
   Future<PosterUploadResult> uploadPoster({
@@ -41,6 +53,7 @@ abstract interface class ClubCoordinatorApi {
     required String place,
     DateTime? eventAt,
     String? posterId,
+    bool removePoster = false,
   });
   Future<void> removePost({
     required String clubId,
@@ -55,6 +68,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     Dio? dio,
     String? workerBaseUrl,
     ClubIdTokenProvider? idTokenProvider,
+    this._iumsTokenReader,
+    this._silentLogin,
     this.isDemo = false,
   })  : _dio = dio ??
             Dio(
@@ -79,6 +94,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
   final Dio _dio;
   final String _workerBaseUrl;
   final ClubIdTokenProvider _idTokenProvider;
+  final IumsTokenReader? _iumsTokenReader;
+  final IumsSilentReloginFn? _silentLogin;
   final bool isDemo;
 
   static Future<String?> _defaultIdTokenProvider() async {
@@ -183,13 +200,33 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
   }
 
   @override
-  Future<({ClubInfo club, bool alreadyJoined})> joinClub(String code) async {
+  Future<({ClubInfo club, bool alreadyJoined})> joinClub(
+    String code, {
+    String? displayName,
+    String? studentId,
+    String? department,
+  }) async {
     final token = await _requireToken();
+    final iumsToken = _iumsTokenReader?.call()?.trim();
     try {
       final res = await _dio.post<dynamic>(
         _endpoint('/club/join'),
-        data: <String, dynamic>{'code': code.trim().toUpperCase()},
-        options: Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
+        data: <String, dynamic>{
+          'code': code.trim().toUpperCase(),
+          if (displayName != null && displayName.trim().isNotEmpty)
+            'displayName': displayName.trim(),
+          if (studentId != null && studentId.trim().isNotEmpty)
+            'studentId': studentId.trim(),
+          if (department != null && department.trim().isNotEmpty)
+            'department': department.trim(),
+        },
+        options: Options(
+          headers: <String, String>{
+            'Authorization': 'Bearer $token',
+            if (iumsToken != null && iumsToken.isNotEmpty)
+              'X-IUMS-Token': iumsToken,
+          },
+        ),
       );
       if ((res.statusCode ?? 0) != 200 || res.data is! Map) {
         throw _parseCodeError(res);
@@ -216,6 +253,99 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
         message: 'Could not reach the server. Check your internet and try again.',
         kind: ClubCodeErrorKind.network,
       );
+    }
+  }
+
+  @override
+  Future<List<String>> recoverCoordinatorAccess({
+    String? displayName,
+    String? department,
+  }) async {
+    if (isDemo) return const <String>[];
+    final token = await _idTokenProvider();
+    if (token == null || token.trim().isEmpty) {
+      return const <String>[];
+    }
+    var iumsToken = _iumsTokenReader?.call()?.trim() ?? '';
+    if (iumsToken.isEmpty) {
+      return const <String>[];
+    }
+
+    final payload = <String, dynamic>{
+      if (displayName != null && displayName.trim().isNotEmpty)
+        'displayName': displayName.trim(),
+      if (department != null && department.trim().isNotEmpty)
+        'department': department.trim(),
+    };
+
+    Future<Response<dynamic>> send(String currentIumsToken) {
+      return _dio.post<dynamic>(
+        _endpoint('/club/recover'),
+        data: payload,
+        options: Options(
+          headers: <String, String>{
+            'Authorization': 'Bearer ${token.trim()}',
+            'X-IUMS-Token': currentIumsToken,
+          },
+        ),
+      );
+    }
+
+    try {
+      var res = await send(iumsToken);
+      final map = res.data is Map ? res.data as Map<dynamic, dynamic> : const {};
+      if ((res.statusCode ?? 0) == 401 &&
+          (map['code'] ?? '').toString().trim() == 'iums_token_invalid' &&
+          _silentLogin != null) {
+        final refreshed = await _silentLogin();
+        if (refreshed) {
+          final nextIumsToken = _iumsTokenReader?.call()?.trim() ?? '';
+          if (nextIumsToken.isNotEmpty) {
+            iumsToken = nextIumsToken;
+            res = await send(iumsToken);
+          }
+        }
+      }
+      if ((res.statusCode ?? 0) != 200 || res.data is! Map) {
+        throw ClubApiException(
+          message: _errorMessage(res, 'Could not restore club access'),
+          statusCode: res.statusCode ?? 0,
+        );
+      }
+      final rawIds = (res.data as Map<dynamic, dynamic>)['recoveredClubIds'];
+      if (rawIds is! List) return const <String>[];
+      return rawIds
+          .map((e) => e.toString().trim().toLowerCase())
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false);
+    } on ClubApiException {
+      rethrow;
+    } on DioException {
+      throw const ClubApiException(
+        message: 'Could not reach the server to restore club access.',
+      );
+    }
+  }
+
+  @override
+  Future<void> syncFollowedClubs(Set<String> clubIds) async {
+    if (isDemo) return;
+    try {
+      final token = await _idTokenProvider();
+      if (token == null || token.trim().isEmpty) return;
+      final cleanIds = clubIds
+          .map((id) => id.trim().toLowerCase())
+          .where((id) => id.isNotEmpty)
+          .toList(growable: false);
+      await _dio.post<dynamic>(
+        _endpoint('/club/follow-sync'),
+        data: <String, dynamic>{'followedClubIds': cleanIds},
+        options: Options(
+          headers: <String, String>{'Authorization': 'Bearer ${token.trim()}'},
+        ),
+      );
+    } catch (_) {
+      // Best-effort follower count sync; never interrupt student UX.
     }
   }
 
@@ -394,6 +524,7 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     required String place,
     DateTime? eventAt,
     String? posterId,
+    bool removePoster = false,
   }) async {
     final token = await _requireToken();
     final cleanClubId = clubId.trim().toLowerCase();
@@ -408,6 +539,7 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
         'hasTime': eventAt != null && hasTime,
         'place': place.trim(),
         if (posterId != null && posterId.isNotEmpty) 'posterId': posterId,
+        if (removePoster) 'removePoster': true,
       },
       options: Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
     );

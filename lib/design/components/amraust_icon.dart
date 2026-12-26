@@ -61,7 +61,7 @@ class AmraustAppIcon extends StatelessWidget {
     super.key,
     this.size = 48,
     this.borderRadius = 12,
-    this.semanticLabel = 'Amraust icon',
+    this.semanticLabel = 'amraust icon',
   });
 
   final double size;

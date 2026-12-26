@@ -14,7 +14,10 @@ class ClubInfo {
     required this.fullName,
     required this.colorHex,
     required this.iconName,
+    this.logoUrl,
+    this.defaultDepartments,
     this.active = true,
+    this.followerCount = 0,
   });
 
   final String id;
@@ -22,7 +25,59 @@ class ClubInfo {
   final String fullName;
   final String colorHex;
   final String iconName;
+  final String? logoUrl;
+  final List<String>? defaultDepartments;
   final bool active;
+  final int followerCount;
+
+  bool get hasLogo => logoUrl != null && logoUrl!.trim().isNotEmpty;
+
+  bool isDefaultForDepartment(String? dept) {
+    final clean = dept?.trim().toLowerCase() ?? '';
+    final depts = defaultDepartments;
+    if (depts == null) {
+      return id == 'austpic' || id == 'austidc' || id == 'austrc';
+    }
+    if (clean.isEmpty) {
+      return depts.isNotEmpty;
+    }
+    return depts.contains(clean);
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'name': name,
+        'fullName': fullName,
+        'color': colorHex,
+        'icon': iconName,
+        if (logoUrl != null && logoUrl!.trim().isNotEmpty) 'logoUrl': logoUrl,
+        if (defaultDepartments != null) 'defaultDepartments': defaultDepartments,
+        'active': active,
+        'followerCount': followerCount,
+      };
+
+  static String encodeList(List<ClubInfo> clubs) =>
+      jsonEncode(clubs.map((c) => c.toJson()).toList(growable: false));
+
+  static List<ClubInfo> decodeList(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const <ClubInfo>[];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <ClubInfo>[];
+      final out = <ClubInfo>[];
+      for (final item in decoded) {
+        if (item is Map) {
+          final map = Map<String, dynamic>.from(item);
+          final id = (map['id'] ?? '').toString().trim();
+          if (id.isEmpty) continue;
+          out.add(ClubInfo.fromMap(id, map));
+        }
+      }
+      return out;
+    } catch (_) {
+      return const <ClubInfo>[];
+    }
+  }
 
   Color get brandColor {
     final hex = colorHex.trim().replaceFirst('#', '');
@@ -86,6 +141,12 @@ class ClubInfo {
   factory ClubInfo.fromMap(String id, Map<String, dynamic> data) {
     final cleanId = id.trim().toLowerCase();
     final fallback = fallbackForId(cleanId);
+    final rawFollowers = data['followerCount'];
+    final followerCount = rawFollowers is int
+        ? (rawFollowers < 0 ? 0 : rawFollowers)
+        : (rawFollowers is num
+            ? (rawFollowers.toInt() < 0 ? 0 : rawFollowers.toInt())
+            : 0);
     return ClubInfo(
       id: cleanId,
       name: (data['name'] ?? '').toString().trim().isNotEmpty
@@ -100,7 +161,17 @@ class ClubInfo {
       iconName: (data['icon'] ?? '').toString().trim().isNotEmpty
           ? (data['icon'] as Object).toString().trim()
           : fallback.iconName,
+      logoUrl: (data['logoUrl'] ?? '').toString().trim().isNotEmpty
+          ? (data['logoUrl'] as Object).toString().trim()
+          : null,
+      defaultDepartments: data['defaultDepartments'] is List
+          ? (data['defaultDepartments'] as List)
+              .map((e) => e.toString().trim().toLowerCase())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+          : null,
       active: data['active'] != false,
+      followerCount: followerCount,
     );
   }
 
@@ -150,9 +221,7 @@ class ClubPost {
   bool get isRemoved => status == ClubPostStatus.removed;
 
   bool get hasPosterImage =>
-      kind == ClubPostKind.poster &&
-      posterUrl != null &&
-      posterUrl!.trim().isNotEmpty;
+      posterUrl != null && posterUrl!.trim().isNotEmpty;
 
   bool canRemindAt(DateTime now) {
     if (isRemoved || !hasTime || eventAt == null) return false;
@@ -214,6 +283,45 @@ class ClubPost {
       parentClub,
       doc.data() ?? const <String, dynamic>{},
     );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'clubId': clubId,
+        'kind': kind == ClubPostKind.poster ? 'poster' : 'announcement',
+        'title': title,
+        'details': details,
+        'eventAt': eventAt?.toUtc().toIso8601String(),
+        'hasTime': hasTime,
+        'place': place,
+        'posterUrl': posterUrl,
+        'createdAt': createdAt.toUtc().toIso8601String(),
+        'updatedAt': updatedAt.toUtc().toIso8601String(),
+        'status': status == ClubPostStatus.removed ? 'removed' : 'active',
+      };
+
+  static String encodeList(List<ClubPost> posts) =>
+      jsonEncode(posts.map((p) => p.toJson()).toList(growable: false));
+
+  static List<ClubPost> decodeList(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const <ClubPost>[];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <ClubPost>[];
+      final out = <ClubPost>[];
+      for (final item in decoded) {
+        if (item is Map) {
+          final map = Map<String, dynamic>.from(item);
+          final id = (map['id'] ?? '').toString().trim();
+          final clubId = (map['clubId'] ?? '').toString().trim();
+          if (id.isEmpty || clubId.isEmpty) continue;
+          out.add(ClubPost.fromMap(id, clubId, map));
+        }
+      }
+      return out;
+    } catch (_) {
+      return const <ClubPost>[];
+    }
   }
 }
 

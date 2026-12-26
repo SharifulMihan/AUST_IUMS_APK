@@ -34,7 +34,7 @@ abstract final class WhatsNewCatalog {
     final clean = version.trim().isEmpty ? '3.2.0' : version.trim();
     return WhatsNewRelease(
       version: clean,
-      headline: 'Your clubs are\nnow in Amraust',
+      headline: 'Your clubs are\nnow in amraust',
       items: const <WhatsNewItem>[
         WhatsNewItem(
           iconName: 'flag',

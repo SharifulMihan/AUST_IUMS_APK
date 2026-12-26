@@ -9,6 +9,7 @@ import '../core/remote_config/data_manifest_service.dart';
 import '../design/theme/app_theme.dart';
 import '../features/clubs/domain/club_models.dart';
 import '../features/clubs/presentation/clubs_providers.dart';
+import '../features/clubs/presentation/coordinator_providers.dart';
 import 'providers.dart';
 import 'router.dart';
 
@@ -22,6 +23,7 @@ class IumsApp extends ConsumerStatefulWidget {
 class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   bool _pushInitialized = false;
   bool _whatsNewChecked = false;
+  String? _lastOwnershipRecoveryKey;
   String? _appVersion;
 
   @override
@@ -81,6 +83,45 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
             force: force,
           ),
     );
+    unawaited(
+      ref
+          .read(clubCoordinatorApiProvider)
+          .syncFollowedClubs(ref.read(followedClubIdsProvider)),
+    );
+    unawaited(_recoverOwnedQuizzesIfNeeded(sectionKey));
+    unawaited(ref.read(myCoordinatedClubsProvider.notifier).recoverIfNeeded());
+    // Warm up common feeds and poster/logo disk caches right after login/open.
+    ref.read(clubsListProvider);
+    ref.read(clubPostsProvider);
+    ref.read(sectionSharedQuizzesProvider);
+    ref.read(noticesProvider);
+  }
+
+  Future<void> _recoverOwnedQuizzesIfNeeded(String sectionKey) async {
+    final session = ref.read(appSessionProvider);
+    if (!session.isAuthenticated || session.isDemo) return;
+    final studentId = ref.read(appIdentityProvider)?.studentId ??
+        session.studentId ??
+        ref.read(appPreferencesProvider)?.lastStudentId;
+    if (studentId == null || studentId.trim().isEmpty) return;
+    final recoveryKey = '$studentId|$sectionKey';
+    if (_lastOwnershipRecoveryKey == recoveryKey) return;
+    final sharedRepo = ref.read(sharedQuizRepositoryProvider);
+    if (sharedRepo == null) return;
+    _lastOwnershipRecoveryKey = recoveryKey;
+    try {
+      final ownedIds = await sharedRepo.fetchMyOwnedQuizIds(
+        sectionKey: sectionKey,
+        studentId: studentId,
+      );
+      if (ownedIds.isNotEmpty && mounted) {
+        await ref
+            .read(localQuizPersonalProvider.notifier)
+            .recordCreatedQuizzes(ownedIds);
+      }
+    } catch (_) {
+      _lastOwnershipRecoveryKey = null;
+    }
   }
 
   Future<void> _initPushService() async {
@@ -162,6 +203,12 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
           ref.read(userSectionCoordinatorProvider).clearServerConfirmation();
           ref.invalidate(sectionSharedQuizzesProvider);
         }
+        if (ref.read(clubsListProvider).hasError) {
+          ref.invalidate(clubsListProvider);
+        }
+        if (ref.read(clubPostsProvider).hasError) {
+          ref.invalidate(clubPostsProvider);
+        }
       }
     }
   }
@@ -197,6 +244,17 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       );
     });
 
+    ref.listen<IumsSessionState>(iumsSessionStateProvider, (prev, next) {
+      if (prev == next || next != IumsSessionState.active) return;
+      final session = ref.read(appSessionProvider);
+      if (!session.isAuthenticated || session.isDemo) return;
+      unawaited(
+        ref
+            .read(myCoordinatedClubsProvider.notifier)
+            .recoverIfNeeded(forceRefresh: true),
+      );
+    });
+
     ref.listen<AsyncValue<List<ClubPost>>>(clubPostsProvider, (_, next) {
       final posts = next.valueOrNull;
       if (posts == null) return;
@@ -207,8 +265,21 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       );
     });
 
+    ref.listen<AsyncValue<List<ClubInfo>>>(clubsListProvider, (_, next) {
+      final clubs = next.valueOrNull;
+      final session = ref.read(appSessionProvider);
+      if (clubs == null || !session.isAuthenticated || session.isDemo) return;
+      final dept = ref.read(appIdentityProvider)?.departmentCode;
+      unawaited(
+        ref.read(followedClubIdsProvider.notifier).applyDepartmentDefaultsIfUnset(
+              clubs: clubs,
+              departmentCode: dept,
+            ),
+      );
+    });
+
     return MaterialApp.router(
-      title: 'Amraust',
+      title: 'amraust',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,

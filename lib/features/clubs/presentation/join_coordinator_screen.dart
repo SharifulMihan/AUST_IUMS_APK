@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/providers.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
@@ -78,7 +79,20 @@ class _JoinCoordinatorScreenState extends ConsumerState<JoinCoordinatorScreen> {
       if (confirmed != true || !mounted) return;
 
       setState(() => _joining = true);
-      await ref.read(clubCoordinatorApiProvider).joinClub(_code);
+      final identity = ref.read(appIdentityProvider);
+      final deptLabel = identity == null
+          ? null
+          : (identity.departmentCode.isNotEmpty &&
+                  identity.year > 0 &&
+                  identity.academicSemester > 0
+              ? '${identity.departmentCode} ${identity.year}.${identity.academicSemester}'
+              : identity.department);
+      await ref.read(clubCoordinatorApiProvider).joinClub(
+            _code,
+            displayName: identity?.name,
+            studentId: identity?.studentId,
+            department: deptLabel,
+          );
       await ref.read(myCoordinatedClubsProvider.notifier).refresh();
       if (!mounted) return;
       context.pushReplacement('/clubs/coordinator');
@@ -149,7 +163,7 @@ class _JoinCoordinatorScreenState extends ConsumerState<JoinCoordinatorScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Students see the club’s name, not yours',
+                    'Students see the club’s name, not yours. Admins see you as a coordinator.',
                     style: AmraustText.body(color: semantic.ink),
                   ),
                 ),

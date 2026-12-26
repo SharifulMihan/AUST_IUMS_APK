@@ -171,6 +171,9 @@ class ExamsScreen extends ConsumerWidget {
           subjectName: result.subjectName,
           topic: result.topic,
           dateTime: result.dateTime!,
+          studentId: identity?.studentId ??
+              ref.read(appSessionProvider).studentId ??
+              ref.read(appPreferencesProvider)?.lastStudentId,
         );
         await ref
             .read(localQuizPersonalProvider.notifier)
@@ -754,24 +757,60 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
         _selectedTime.minute,
       );
 
-  Future<void> _pickDateAndTime() async {
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  _CourseOption? get _selectedCourseOption {
+    final code = _selectedCode;
+    if (code == null) return null;
+    for (final option in widget.courseOptions) {
+      if (option.code == code) return option;
+    }
+    return null;
+  }
+
+  Future<void> _pickDate() async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final initial = _selectedDate.isBefore(today) ? today : _selectedDate;
     final pickedDate = await showDatePicker(
       context: context,
-      initialDate: _selectedDate,
-      firstDate: DateTime(now.year, now.month, now.day),
+      initialDate: initial,
+      firstDate: today,
       lastDate: DateTime(now.year + 2, 12, 31),
     );
     if (pickedDate == null || !mounted) return;
+    setState(() {
+      _selectedDate = DateTime(
+        pickedDate.year,
+        pickedDate.month,
+        pickedDate.day,
+      );
+      _whenHelper = null;
+    });
+  }
+
+  Future<void> _pickTime() async {
     final pickedTime = await showTimePicker(
       context: context,
       initialTime: _selectedTime,
     );
-    if (!mounted) return;
+    if (pickedTime == null || !mounted) return;
     setState(() {
-      _selectedDate = pickedDate;
-      if (pickedTime != null) _selectedTime = pickedTime;
+      _selectedTime = pickedTime;
       _whenHelper = null;
+    });
+  }
+
+  void _applyDatePreset(DateTime targetDate, {TimeOfDay? time, String? helper}) {
+    setState(() {
+      _selectedDate = DateTime(
+        targetDate.year,
+        targetDate.month,
+        targetDate.day,
+      );
+      if (time != null) _selectedTime = time;
+      _whenHelper = helper;
     });
   }
 
@@ -955,9 +994,15 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
   Widget build(BuildContext context) {
     final semantic = context.semantic;
     final isDark = context.isDarkMode;
-    final whenLabel = DateFormat('EEE d MMMM, h:mm a').format(_combinedDateTime);
-    final showSubjectField =
-        _selectedCode == null || widget.courseOptions.isEmpty;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final tomorrow = today.add(const Duration(days: 1));
+    final inThreeDays = today.add(const Duration(days: 3));
+    final nextWeek = today.add(const Duration(days: 7));
+    final selectedCourse = _selectedCourseOption;
+    final nextClassDt = selectedCourse?.nextClassTime;
+    final dateButtonLabel = DateFormat('EEE, d MMM').format(_selectedDate);
+    final timeButtonLabel = DateFormat('h:mm a').format(_combinedDateTime);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -995,22 +1040,22 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
           ),
           const SizedBox(height: 16),
         ],
-        if (showSubjectField) ...[
-          AmraustTextField(
-            label: 'Subject',
-            controller: _subjectController,
-            hintText: 'e.g. Digital Logic Design Quiz 1',
-            errorText: _subjectError,
-            maxLength: 60,
-            textInputAction: TextInputAction.next,
-            onChanged: (_) {
-              if (_subjectError != null) setState(() => _subjectError = null);
-            },
-          ),
-          const SizedBox(height: 14),
-        ],
+        AmraustTextField(
+          key: const Key('quiz_subject_field'),
+          label: 'Subject',
+          controller: _subjectController,
+          hintText: 'e.g. Digital Logic Design or EEE 1241',
+          helperText: 'You can edit this name to anything you prefer',
+          errorText: _subjectError,
+          maxLength: 60,
+          textInputAction: TextInputAction.next,
+          onChanged: (_) {
+            if (_subjectError != null) setState(() => _subjectError = null);
+          },
+        ),
+        const SizedBox(height: 14),
         Text(
-          'When',
+          'Date & time',
           style: AmraustText.style(
             size: 15,
             weight: FontWeight.w600,
@@ -1019,57 +1064,79 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
           ),
         ),
         const SizedBox(height: 8),
-        Material(
-          color: isDark ? semantic.raisedTile : semantic.tint,
-          borderRadius: BorderRadius.circular(18),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: _pickDateAndTime,
-            borderRadius: BorderRadius.circular(18),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  AmraustIcon(
-                    'routine-calendar',
-                    size: 22,
-                    color: semantic.action,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          whenLabel,
-                          style: AmraustText.style(
-                            size: 16.5,
-                            weight: FontWeight.w600,
-                            height: 1.3,
-                            color: semantic.ink,
-                          ),
-                        ),
-                        if (_whenHelper != null)
-                          Text(
-                            _whenHelper!,
-                            style: AmraustText.rowSubtitle(
-                              color: semantic.inkMuted,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Change',
-                    style: AmraustText.chip(color: semantic.action),
-                  ),
-                ],
+        Row(
+          children: [
+            Expanded(
+              child: _QuizPickerButton(
+                key: const Key('quiz_date_picker_button'),
+                iconName: 'routine-calendar',
+                label: 'Date',
+                value: dateButtonLabel,
+                onDarkSurface: isDark,
+                onTap: _pickDate,
               ),
             ),
-          ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _QuizPickerButton(
+                key: const Key('quiz_time_picker_button'),
+                iconName: 'timer',
+                label: 'Time',
+                value: timeButtonLabel,
+                onDarkSurface: isDark,
+                onTap: _pickTime,
+              ),
+            ),
+          ],
         ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            if (nextClassDt != null)
+              _QuickDatePresetChip(
+                label: 'Next class',
+                selected: _isSameDay(_selectedDate, nextClassDt) &&
+                    _selectedTime.hour == nextClassDt.hour &&
+                    _selectedTime.minute == nextClassDt.minute,
+                onDarkSurface: isDark,
+                onTap: () => _applyDatePreset(
+                  nextClassDt,
+                  time: TimeOfDay(
+                    hour: nextClassDt.hour,
+                    minute: nextClassDt.minute,
+                  ),
+                  helper: 'Auto-filled from your next ${selectedCourse!.title} class',
+                ),
+              ),
+            _QuickDatePresetChip(
+              label: 'Tomorrow',
+              selected: _isSameDay(_selectedDate, tomorrow),
+              onDarkSurface: isDark,
+              onTap: () => _applyDatePreset(tomorrow),
+            ),
+            _QuickDatePresetChip(
+              label: 'In 3 days',
+              selected: _isSameDay(_selectedDate, inThreeDays),
+              onDarkSurface: isDark,
+              onTap: () => _applyDatePreset(inThreeDays),
+            ),
+            _QuickDatePresetChip(
+              label: 'Next week',
+              selected: _isSameDay(_selectedDate, nextWeek),
+              onDarkSurface: isDark,
+              onTap: () => _applyDatePreset(nextWeek),
+            ),
+          ],
+        ),
+        if (_whenHelper != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _whenHelper!,
+            style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+          ),
+        ],
         const SizedBox(height: 16),
         AmraustTextField(
           label: 'Syllabus or note',
@@ -1128,6 +1195,160 @@ class _ScheduleQuizSheetState extends State<_ScheduleQuizSheet> {
           onPressed: _submit,
         ),
       ],
+    );
+  }
+}
+
+class _QuizPickerButton extends StatelessWidget {
+  const _QuizPickerButton({
+    required this.iconName,
+    required this.label,
+    required this.value,
+    required this.onDarkSurface,
+    required this.onTap,
+    super.key,
+  });
+
+  final String iconName;
+  final String label;
+  final String value;
+  final bool onDarkSurface;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AmraustRadii.field),
+      side: BorderSide(
+        color: semantic.action.withValues(alpha: onDarkSurface ? 0.28 : 0.25),
+        width: 1.2,
+      ),
+    );
+
+    return Semantics(
+      button: true,
+      label: '$label: $value. Tap to change.',
+      child: Material(
+        color: onDarkSurface ? semantic.raisedTile : semantic.tint,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: shape,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: semantic.fill,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  alignment: Alignment.center,
+                  child: AmraustIcon(
+                    iconName,
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AmraustText.style(
+                          size: 12,
+                          weight: FontWeight.w600,
+                          height: 1.15,
+                          color: semantic.action,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          value,
+                          maxLines: 1,
+                          style: AmraustText.style(
+                            size: 15.5,
+                            weight: FontWeight.w700,
+                            height: 1.2,
+                            color: semantic.ink,
+                          ).copyWith(
+                            fontFeatures: const <FontFeature>[
+                              FontFeature.tabularFigures(),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickDatePresetChip extends StatelessWidget {
+  const _QuickDatePresetChip({
+    required this.label,
+    required this.selected,
+    required this.onDarkSurface,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool onDarkSurface;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final bg = selected
+        ? semantic.fill
+        : (onDarkSurface ? semantic.raisedTile : semantic.tint);
+    final fg = selected ? Colors.white : semantic.action;
+    final radius = BorderRadius.circular(AmraustRadii.pill);
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: bg,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: radius,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Text(
+              label,
+              maxLines: 1,
+              style: AmraustText.style(
+                size: 13,
+                weight: FontWeight.w600,
+                height: 1.2,
+                color: fg,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

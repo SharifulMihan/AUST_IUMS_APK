@@ -106,7 +106,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
               : 'assets/logo/logo-on-light.png',
           width: 210,
           fit: BoxFit.contain,
-          semanticLabel: 'Amraust',
+          semanticLabel: 'amraust',
         ),
         if (_versionLabel != null) ...[
           const SizedBox(height: 10),

@@ -317,6 +317,38 @@ void main() {
         ),
         findsNothing,
       );
+      expect(find.byKey(const Key('home_quiz_total_badge')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('shows total quiz count badge at bottom corner when more than one upcoming quiz', (tester) async {
+      final now = DateTime(2026, 12, 27, 13, 20);
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: now,
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+        quizzes: [
+          ScheduledQuiz(
+            id: 'q1',
+            subjectName: 'Digital Logic Design',
+            dateTime: DateTime(2026, 12, 31, 10, 0),
+          ),
+          ScheduledQuiz(
+            id: 'q2',
+            subjectName: 'Data Structures',
+            dateTime: DateTime(2027, 1, 3, 11, 0),
+          ),
+          ScheduledQuiz(
+            id: 'q3',
+            subjectName: 'Mathematics III',
+            dateTime: DateTime(2027, 1, 6, 9, 0),
+          ),
+        ],
+      );
+
+      expect(find.byKey(const Key('home_quiz_total_badge')), findsOneWidget);
+      expect(find.text('3 quizzes'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -524,7 +556,7 @@ void main() {
       expect(find.bySemanticsLabel('Show slide 1 of 1'), findsNothing);
     });
 
-    testWidgets('auto-advances after 5s, pauses while held, resumes on release', (tester) async {
+    testWidgets('auto-advances after 2s, pauses while held, resumes on release', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light,
@@ -534,17 +566,17 @@ void main() {
 
       expect(find.text('Slide 1'), findsOneWidget);
 
-      // Hold down across the 5s tick -> stays on Slide 1
+      // Hold down across the 2s tick -> stays on Slide 1
       final gesture = await tester.startGesture(
         tester.getCenter(find.text('Slide 1')),
       );
-      await tester.pump(const Duration(seconds: 6));
+      await tester.pump(const Duration(seconds: 3));
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Slide 1'), findsOneWidget);
 
-      // Release -> resumes timer and advances after 5s
+      // Release -> resumes timer and advances after 2s
       await gesture.up();
-      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 2));
       await tester.pump();
       await tester.pumpAndSettle();
       expect(find.text('Slide 2'), findsOneWidget);
