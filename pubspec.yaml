@@ -48,6 +48,7 @@ flutter:
     - assets/images/app_logo.png
     - assets/icons/
     - assets/logo/
+    - assets/logo/elements/
     - assets/app-icon/
     - assets/data/aust_routines.json
     - assets/data/calendar_fallback.json

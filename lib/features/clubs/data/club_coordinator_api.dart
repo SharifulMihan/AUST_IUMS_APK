@@ -116,7 +116,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     final token = await _idTokenProvider();
     if (token == null || token.trim().isEmpty) {
       throw const ClubApiException(
-        message: 'Could not verify your session. Check your connection and try again.',
+        message:
+            'Could not verify your session. Check your connection and try again.',
         statusCode: 401,
       );
     }
@@ -131,7 +132,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     final triesRaw = map['triesLeft'];
     final triesLeft = triesRaw is int ? triesRaw : null;
     final resetRaw = (map['resetAt'] ?? '').toString().trim();
-    final resetAt = resetRaw.isNotEmpty ? DateTime.tryParse(resetRaw)?.toLocal() : null;
+    final resetAt =
+        resetRaw.isNotEmpty ? DateTime.tryParse(resetRaw)?.toLocal() : null;
 
     if (code == 429 || errCode == 'rate_limited') {
       return ClubCodeException(
@@ -145,9 +147,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     }
     if (errCode == 'invalid_format') {
       return ClubCodeException(
-        message: serverMsg.isNotEmpty
-            ? serverMsg
-            : 'Enter a 6-character club code.',
+        message:
+            serverMsg.isNotEmpty ? serverMsg : 'Enter a 6-character club code.',
         kind: ClubCodeErrorKind.invalidFormat,
       );
     }
@@ -166,6 +167,32 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     return '$fallback (HTTP ${res.statusCode ?? 0})';
   }
 
+  Future<Response<dynamic>> _withIumsSession(
+    Future<Response<dynamic>> Function(String token) send,
+  ) async {
+    var token = _iumsTokenReader?.call()?.trim() ?? '';
+    if (token.isEmpty && _silentLogin != null && await _silentLogin()) {
+      token = _iumsTokenReader?.call()?.trim() ?? '';
+    }
+    if (token.isEmpty) {
+      throw const ClubApiException(
+        message: 'Sign in to IUMS to sync your coordinator access.',
+        statusCode: 401,
+      );
+    }
+    final response = await send(token);
+    final data = response.data;
+    if (response.statusCode == 401 &&
+        data is Map &&
+        data['code'] == 'iums_token_invalid' &&
+        _silentLogin != null &&
+        await _silentLogin()) {
+      final refreshed = _iumsTokenReader?.call()?.trim() ?? '';
+      if (refreshed.isNotEmpty && refreshed != token) return send(refreshed);
+    }
+    return response;
+  }
+
   @override
   Future<ClubInfo> checkCode(String code) async {
     final token = await _requireToken();
@@ -173,7 +200,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
       final res = await _dio.post<dynamic>(
         _endpoint('/club/check-code'),
         data: <String, dynamic>{'code': code.trim().toUpperCase()},
-        options: Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
+        options: Options(
+            headers: <String, String>{'Authorization': 'Bearer $token'}),
       );
       if ((res.statusCode ?? 0) != 200 || res.data is! Map) {
         throw _parseCodeError(res);
@@ -193,7 +221,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
       rethrow;
     } on DioException {
       throw const ClubCodeException(
-        message: 'Could not reach the server. Check your internet and try again.',
+        message:
+            'Could not reach the server. Check your internet and try again.',
         kind: ClubCodeErrorKind.network,
       );
     }
@@ -207,28 +236,34 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     String? department,
   }) async {
     final token = await _requireToken();
-    final iumsToken = _iumsTokenReader?.call()?.trim();
     try {
-      final res = await _dio.post<dynamic>(
-        _endpoint('/club/join'),
-        data: <String, dynamic>{
-          'code': code.trim().toUpperCase(),
-          if (displayName != null && displayName.trim().isNotEmpty)
-            'displayName': displayName.trim(),
-          if (studentId != null && studentId.trim().isNotEmpty)
-            'studentId': studentId.trim(),
-          if (department != null && department.trim().isNotEmpty)
-            'department': department.trim(),
-        },
-        options: Options(
-          headers: <String, String>{
-            'Authorization': 'Bearer $token',
-            if (iumsToken != null && iumsToken.isNotEmpty)
-              'X-IUMS-Token': iumsToken,
-          },
-        ),
-      );
+      final res = await _withIumsSession((iumsToken) => _dio.post<dynamic>(
+            _endpoint('/club/join'),
+            data: <String, dynamic>{
+              'code': code.trim().toUpperCase(),
+              if (displayName != null && displayName.trim().isNotEmpty)
+                'displayName': displayName.trim(),
+              if (department != null && department.trim().isNotEmpty)
+                'department': department.trim(),
+            },
+            options: Options(
+              headers: <String, String>{
+                'Authorization': 'Bearer $token',
+                'X-IUMS-Token': iumsToken,
+              },
+            ),
+          ));
       if ((res.statusCode ?? 0) != 200 || res.data is! Map) {
+        final error = res.data;
+        if (res.statusCode == 401 ||
+            res.statusCode == 503 ||
+            (error is Map && error['code'] == 'missing_iums_token')) {
+          throw ClubApiException(
+            message: _errorMessage(
+                res, 'Could not link this club to your IUMS account'),
+            statusCode: res.statusCode ?? 0,
+          );
+        }
         throw _parseCodeError(res);
       }
       final data = res.data as Map<dynamic, dynamic>;
@@ -250,7 +285,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
       rethrow;
     } on DioException {
       throw const ClubCodeException(
-        message: 'Could not reach the server. Check your internet and try again.',
+        message:
+            'Could not reach the server. Check your internet and try again.',
         kind: ClubCodeErrorKind.network,
       );
     }
@@ -266,11 +302,6 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     if (token == null || token.trim().isEmpty) {
       return const <String>[];
     }
-    var iumsToken = _iumsTokenReader?.call()?.trim() ?? '';
-    if (iumsToken.isEmpty) {
-      return const <String>[];
-    }
-
     final payload = <String, dynamic>{
       if (displayName != null && displayName.trim().isNotEmpty)
         'displayName': displayName.trim(),
@@ -292,20 +323,7 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     }
 
     try {
-      var res = await send(iumsToken);
-      final map = res.data is Map ? res.data as Map<dynamic, dynamic> : const {};
-      if ((res.statusCode ?? 0) == 401 &&
-          (map['code'] ?? '').toString().trim() == 'iums_token_invalid' &&
-          _silentLogin != null) {
-        final refreshed = await _silentLogin();
-        if (refreshed) {
-          final nextIumsToken = _iumsTokenReader?.call()?.trim() ?? '';
-          if (nextIumsToken.isNotEmpty) {
-            iumsToken = nextIumsToken;
-            res = await send(iumsToken);
-          }
-        }
-      }
+      final res = await _withIumsSession(send);
       if ((res.statusCode ?? 0) != 200 || res.data is! Map) {
         throw ClubApiException(
           message: _errorMessage(res, 'Could not restore club access'),
@@ -355,7 +373,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     final res = await _dio.post<dynamic>(
       _endpoint('/club/leave'),
       data: <String, dynamic>{'clubId': clubId.trim().toLowerCase()},
-      options: Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
+      options:
+          Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
     );
     if ((res.statusCode ?? 0) != 200) {
       throw ClubApiException(
@@ -392,9 +411,9 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
       final clubMap = Map<String, dynamic>.from(entry);
       final clubId = (clubMap['id'] ?? '').toString().trim().toLowerCase();
       final club = ClubInfo.fromMap(clubId, clubMap);
-      final joinedAt =
-          DateTime.tryParse((clubMap['joinedAt'] ?? '').toString())?.toLocal() ??
-              DateTime.now();
+      final joinedAt = DateTime.tryParse((clubMap['joinedAt'] ?? '').toString())
+              ?.toLocal() ??
+          DateTime.now();
       final rawPosts = clubMap['posts'];
       final posts = <CoordinatorPost>[];
       if (rawPosts is List) {
@@ -457,7 +476,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     final posterId = (data['posterId'] ?? '').toString().trim();
     final posterUrl = (data['posterUrl'] ?? '').toString().trim();
     if (posterId.isEmpty || posterUrl.isEmpty) {
-      throw const ClubApiException(message: 'Poster upload response incomplete.');
+      throw const ClubApiException(
+          message: 'Poster upload response incomplete.');
     }
     return PosterUploadResult(posterId: posterId, posterUrl: posterUrl);
   }
@@ -491,7 +511,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
         'notify': notify,
         'requestId': requestId.trim(),
       },
-      options: Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
+      options:
+          Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
     );
     final code = res.statusCode ?? 0;
     if (code == 403) {
@@ -505,7 +526,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     }
     final postMap = (res.data as Map<dynamic, dynamic>)['post'];
     if (postMap is! Map) {
-      throw const ClubApiException(message: 'Server response missing post data.');
+      throw const ClubApiException(
+          message: 'Server response missing post data.');
     }
     return ClubPost.fromMap(
       (postMap['id'] ?? '').toString(),
@@ -541,7 +563,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
         if (posterId != null && posterId.isNotEmpty) 'posterId': posterId,
         if (removePoster) 'removePoster': true,
       },
-      options: Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
+      options:
+          Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
     );
     final code = res.statusCode ?? 0;
     if (code == 403) {
@@ -555,7 +578,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
     }
     final postMap = (res.data as Map<dynamic, dynamic>)['post'];
     if (postMap is! Map) {
-      throw const ClubApiException(message: 'Server response missing post data.');
+      throw const ClubApiException(
+          message: 'Server response missing post data.');
     }
     return ClubPost.fromMap(
       (postMap['id'] ?? '').toString(),
@@ -577,7 +601,8 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
         'clubId': cleanClubId,
         'postId': postId.trim(),
       },
-      options: Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
+      options:
+          Options(headers: <String, String>{'Authorization': 'Bearer $token'}),
     );
     final code = res.statusCode ?? 0;
     if (code == 403) {

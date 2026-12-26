@@ -59,6 +59,22 @@ npx wrangler secret put VERCEL_CLUB_POSTERS_BLOB_TOKEN
 
 ## Deploy Rules, Indexes, Seed Clubs & Worker (Owner)
 
+The CGPA PIN endpoint needs a separate, stable random secret. Set
+`CGPA_PIN_SECRET` with Wrangler and deploy the Firestore rules and Worker
+before distributing the client. Use an isolated Firebase project and Worker
+URL for the staging reinstall test. Set its URL with the client's
+`AUST_WORKER_URL` Dart define. The Worker protects verifiers with a dedicated
+server secret and PBKDF2. IUMS identity checks and per-account lockouts govern
+PIN verification. Check the deployment's CPU budget before release.
+
+Existing account-scoped local PINs sync automatically on the next online sign-in
+or PIN check. Students should update and let the app sync before uninstalling.
+The server never replaces an existing PIN during migration. A device with a
+local PIN can still unlock when the server is unavailable. Restoring a PIN on a
+fresh installation needs IUMS sign-in and connectivity. Fingerprint consent belongs to the device and the
+current PIN revision. During password-confirmed recovery, the Worker forwards
+the IUMS password to IUMS over HTTPS without persisting it.
+
 ```bash
 # From repo root:
 firebase deploy --only firestore:rules,firestore:indexes --project aust-iums-companion
@@ -72,6 +88,20 @@ cd backend/worker
 npm run typecheck
 npx wrangler deploy
 ```
+
+## Admin management rollout
+
+The Admin APK uses the Worker for quiz moves, quiz deletion, and clearing
+reports. Deploy these routes with the Admin APK and Firestore rules. The updated
+rules require an active admins document for every administrator and keep
+feedback and audit writes on the server. Claim-only accounts need an active
+allowlist document before rollout. Deploy the Firestore indexes before opening
+the updated quiz and report views.
+
+Feedback is saved before its optional ntfy notification. The hourly quiz cleanup
+removes expired quizzes and their ownership documents, and the maintenance
+trigger resumes club deletion batches and sweeps older orphaned ownership
+records. The Worker rate limiters cover feedback and quiz-notification requests.
 
 ## Local Emulator Tests
 

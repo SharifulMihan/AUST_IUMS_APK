@@ -21,31 +21,60 @@ jobs:
           cp "releases/AUST IUMS (arm64-v8a).apk" dist/app-arm64-v8a-release.apk
           cp "releases/AUST IUMS (armeabi-v7a).apk" dist/app-armeabi-v7a-release.apk
           cp "releases/AUST IUMS (x86_64).apk" dist/app-x86_64-release.apk
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)"
+          test -n "$AAPT"
+          for apk in dist/*.apk; do
+            version="$("$AAPT" dump badging "$apk" | sed -n "1s/.*versionName='\([^']*\)'.*/\1/p")"
+            if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+              echo "::error::$apk has version $version; expected $GITHUB_REF_NAME"
+              exit 1
+            fi
+          done
           node -e '
             const crypto = require("crypto");
             const fs = require("fs");
             const tag = process.env.GITHUB_REF_NAME;
-            const m = JSON.parse(fs.readFileSync("releases/latest.json", "utf8"));
-            if (m.tag_name !== tag) {
-              throw new Error(`Manifest tag_name (${m.tag_name}) does not match pushed tag (${tag})`);
-            }
+            const previous = JSON.parse(fs.readFileSync("releases/latest.json", "utf8"));
+            const existing = previous.tag_name === tag ? previous : null;
+            const releaseUrl = "https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases";
+            const m = existing ?? {
+              tag_name: tag,
+              name: "Amraust " + tag,
+              draft: false,
+              prerelease: false,
+              html_url: releaseUrl + "/tag/" + tag,
+              body: "Release " + tag,
+              assets: [],
+            };
             const fileMap = {
               "app-arm64-v8a-release.apk": "dist/app-arm64-v8a-release.apk",
               "app-armeabi-v7a-release.apk": "dist/app-armeabi-v7a-release.apk",
               "app-x86_64-release.apk": "dist/app-x86_64-release.apk",
             };
-            const assets = Array.isArray(m.assets) ? m.assets : [];
-            for (const [assetName, localPath] of Object.entries(fileMap)) {
-              const entry = assets.find((a) => a && a.name === assetName);
-              if (!entry || typeof entry.digest !== "string" || !entry.digest.startsWith("sha256:")) {
-                throw new Error(`Missing sha256 digest in releases/latest.json for ${assetName}`);
+            const assets = [];
+            for (const [name, localPath] of Object.entries(fileMap)) {
+              const bytes = fs.readFileSync(localPath);
+              const digest = "sha256:" + crypto.createHash("sha256").update(bytes).digest("hex");
+              const size = bytes.length;
+              if (existing) {
+                const entry = existing.assets?.find((asset) => asset?.name === name);
+                if (entry?.digest?.toLowerCase() !== digest || entry?.size !== size) {
+                  throw new Error(`Release manifest digest or size mismatch for ${name}`);
+                }
               }
-              const expected = entry.digest.slice("sha256:".length).toLowerCase();
-              const actual = crypto.createHash("sha256").update(fs.readFileSync(localPath)).digest("hex").toLowerCase();
-              if (actual !== expected) {
-                throw new Error(`SHA-256 mismatch for ${assetName}: expected ${expected}, got ${actual}`);
-              }
+              assets.push({
+                name,
+                browser_download_url: releaseUrl + "/download/" + tag + "/" + name,
+                size,
+                digest,
+              });
             }
+            m.assets = assets;
+            if (!existing) {
+              const checksums = assets.map(({ name, digest }) => digest.slice(7) + "  " + name);
+              m.body += "\n\n### SHA-256 Checksums\n\n" + checksums.join("\n");
+            }
+            fs.writeFileSync("dist/latest.json", JSON.stringify(m, null, 2) + "\n");
             fs.writeFileSync("dist/release_title.txt", m.name || ("amraust " + tag));
             fs.writeFileSync("dist/release_notes.md", m.body || ("Release " + tag));
           '
@@ -71,3 +100,23 @@ jobs:
               --title "$TITLE" \
               --notes-file dist/release_notes.md
           fi
+          published_at="$(gh release view "$TAG" --json publishedAt --jq .publishedAt)"
+          jq --arg date "$published_at" '.published_at = $date' dist/latest.json > dist/published.json
+          mv dist/published.json dist/latest.json
+
+      - name: Publish updater manifest on main
+        run: |
+          git fetch origin refs/heads/main:refs/remotes/origin/main
+          git switch --detach origin/main
+          version="$(sed -n 's/^version: \([0-9]*\.[0-9]*\.[0-9]*\).*$/v\1/p' pubspec.yaml)"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Main is on $version. Keeping its updater manifest."
+            exit 0
+          fi
+          cp dist/latest.json releases/latest.json
+          if git diff --quiet releases/latest.json; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add releases/latest.json
+          git commit -m "chore(release): publish $GITHUB_REF_NAME updater manifest"
+          git push origin HEAD:main

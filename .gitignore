@@ -61,3 +61,8 @@ backend/test/node_modules/
 
 # Local UI handoff reference bundle (never commit to public repo)
 amraust-handoff/
+
+# Local Remotion intro dependencies and generated outputs
+remotion-intro/node_modules/
+remotion-intro/debug/
+remotion-intro/out/

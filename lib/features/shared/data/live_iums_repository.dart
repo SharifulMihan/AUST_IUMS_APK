@@ -47,10 +47,12 @@ class LiveIumsRepository implements IumsRepository {
     }
   }
 
-  Future<String?> _resolveStudentId() async {
-    if (_cachedStudentId != null && _cachedStudentId!.isNotEmpty) {
-      return _cachedStudentId;
+  Future<String> _resolveStudentId() async {
+    final cachedStudentId = _cachedStudentId;
+    if (cachedStudentId != null && cachedStudentId.isNotEmpty) {
+      return cachedStudentId;
     }
+    AppFailure? summaryFailure;
     try {
       final res = await _client.getJson(IumsEndpoints.studentSummary);
       final map = JsonParse.asMap(res.data);
@@ -59,29 +61,31 @@ class LiveIumsRepository implements IumsRepository {
         _cachedStudentId = id;
         return id;
       }
-    } catch (_) {}
+    } on SessionExpiredFailure {
+      rethrow;
+    } on AppFailure catch (failure) {
+      summaryFailure = failure;
+    }
 
-    try {
-      final homeRes = await _client.getJson(IumsEndpoints.userHome);
-      final homeMap = JsonParse.asMap(homeRes.data);
-      final userId = JsonParse.asString(homeMap['userId']);
-      if (userId.isNotEmpty) {
-        _cachedStudentId = userId;
-        return userId;
-      }
-      final infoList = JsonParse.asMapList(homeMap['infoList']);
-      for (final item in infoList) {
-        if (JsonParse.asString(item['key']).toLowerCase() == 'studentid') {
-          final val = JsonParse.asString(item['value']);
-          if (val.isNotEmpty) {
-            _cachedStudentId = val;
-            return val;
-          }
+    final homeRes = await _client.getJson(IumsEndpoints.userHome);
+    final homeMap = JsonParse.asMap(homeRes.data);
+    final userId = JsonParse.asString(homeMap['userId']);
+    if (userId.isNotEmpty) {
+      _cachedStudentId = userId;
+      return userId;
+    }
+    final infoList = JsonParse.asMapList(homeMap['infoList']);
+    for (final item in infoList) {
+      if (JsonParse.asString(item['key']).toLowerCase() == 'studentid') {
+        final val = JsonParse.asString(item['value']);
+        if (val.isNotEmpty) {
+          _cachedStudentId = val;
+          return val;
         }
       }
-    } catch (_) {}
+    }
 
-    return null;
+    throw summaryFailure ?? const ParseFailure();
   }
 
   /// Returns true when [bytes] starts with a supported raster image signature
@@ -401,55 +405,45 @@ class LiveIumsRepository implements IumsRepository {
     return null;
   }
 
+  static List<Map<String, dynamic>> _readEntries(
+    dynamic payload, {
+    String? alternateKey,
+  }) {
+    final entries = payload is Map
+        ? payload['entries'] ?? payload[alternateKey]
+        : payload;
+    if (entries is! List || entries.any((entry) => entry is! Map)) {
+      throw const ParseFailure();
+    }
+    return JsonParse.asMapList(entries);
+  }
+
   @override
   Future<AcademicResults> fetchResults() async {
     _ensureSession();
     final studentId = await _resolveStudentId();
-    if (studentId == null || studentId.isEmpty) {
-      return AcademicResults(
-        cgpa: 0.0,
-        completedCredits: 0.0,
-        totalCredits: (_cachedProfile != null && _cachedProfile!.totalCredits > 0)
-            ? _cachedProfile!.totalCredits
-            : 160.0,
-        standing: 'Active Student',
-        semesters: const <SemesterResult>[],
-      );
-    }
-
-    final rawList = <Map<String, dynamic>>[];
+    List<Map<String, dynamic>> rawList;
     try {
       final res = await _client.getJson(
         IumsEndpoints.gradesheetsByStudent(studentId),
       );
-      if (res.data is List) {
-        rawList.addAll(JsonParse.asMapList(res.data));
-      } else {
-        final map = JsonParse.asMap(res.data);
-        rawList.addAll(JsonParse.asMapList(map['entries'] ?? map['semesters']));
-      }
-    } on SessionExpiredFailure {
-      rethrow;
-    } catch (_) {
-      try {
-        final semRes = await _client.getJson(
-          IumsEndpoints.attendedSemesters(studentId),
+      rawList = _readEntries(res.data, alternateKey: 'semesters');
+    } on ServerFailure catch (failure) {
+      if (failure.statusCode != 404 && failure.statusCode != 405) rethrow;
+      final semRes = await _client.getJson(
+        IumsEndpoints.attendedSemesters(studentId),
+      );
+      rawList = [];
+      for (final sem in _readEntries(semRes.data).take(16)) {
+        final semId = JsonParse.asString(sem['semesterId'] ?? sem['id']);
+        if (semId.isEmpty) throw const ParseFailure();
+        final gs = await _client.getJson(
+          IumsEndpoints.gradesheetBySemester(semId),
         );
-        final semItems = semRes.data is List
-            ? JsonParse.asMapList(semRes.data)
-            : JsonParse.asMapList(JsonParse.asMap(semRes.data)['entries']);
-        for (final sem in semItems.take(16)) {
-          final semId = JsonParse.asString(sem['semesterId'] ?? sem['id']);
-          if (semId.isEmpty) continue;
-          try {
-            final gs = await _client.getJson(
-              IumsEndpoints.gradesheetBySemester(semId),
-            );
-            final gsMap = JsonParse.asMap(gs.data);
-            if (gsMap.isNotEmpty) rawList.add(gsMap);
-          } catch (_) {}
-        }
-      } catch (_) {}
+        final gsMap = JsonParse.asMap(gs.data);
+        if (gsMap.isEmpty) throw const ParseFailure();
+        rawList.add(gsMap);
+      }
     }
 
     final parsedSemesters = rawList
@@ -625,53 +619,23 @@ class LiveIumsRepository implements IumsRepository {
     final records = <PaymentRecord>[];
     final seenKeys = <String>{};
 
-    try {
-      final duesRes = await _client.getJson(IumsEndpoints.studentDues);
-      final dueEntries = duesRes.data is List
-          ? JsonParse.asMapList(duesRes.data)
-          : JsonParse.asMapList(JsonParse.asMap(duesRes.data)['entries']);
-      for (final raw in dueEntries) {
-        final rec = PaymentRecord.fromJson(
-          raw,
-          defaultStatus: PaymentStatus.due,
-        );
-        final normReceipt = rec.receiptNo?.trim();
-        final key = (normReceipt != null && normReceipt.isNotEmpty)
-            ? 'receipt:$normReceipt'
-            : '${rec.id}_${rec.title}_${rec.amountBdt}';
-        if (seenKeys.add(key)) {
-          records.add(rec);
-        }
+    void addRecords(List<Map<String, dynamic>> entries, PaymentStatus status) {
+      for (final raw in entries) {
+        final record = PaymentRecord.fromJson(raw, defaultStatus: status);
+        final receipt = record.receiptNo?.trim();
+        final key = (receipt != null && receipt.isNotEmpty)
+            ? 'receipt:$receipt'
+            : '${record.id}_${record.title}_${record.amountBdt}';
+        if (seenKeys.add(key)) records.add(record);
       }
-    } on SessionExpiredFailure {
-      rethrow;
-    } catch (_) {}
-
-    if (studentId != null && studentId.isNotEmpty) {
-      try {
-        final historyRes = await _client.getJson(
-          IumsEndpoints.allPaymentsByStudent(studentId),
-        );
-        final historyEntries = historyRes.data is List
-            ? JsonParse.asMapList(historyRes.data)
-            : JsonParse.asMapList(JsonParse.asMap(historyRes.data)['entries']);
-        for (final raw in historyEntries) {
-          final rec = PaymentRecord.fromJson(
-            raw,
-            defaultStatus: PaymentStatus.paid,
-          );
-          final normReceipt = rec.receiptNo?.trim();
-          final key = (normReceipt != null && normReceipt.isNotEmpty)
-              ? 'receipt:$normReceipt'
-              : '${rec.id}_${rec.title}_${rec.amountBdt}';
-          if (seenKeys.add(key)) {
-            records.add(rec);
-          }
-        }
-      } on SessionExpiredFailure {
-        rethrow;
-      } catch (_) {}
     }
+
+    final duesRes = await _client.getJson(IumsEndpoints.studentDues);
+    addRecords(_readEntries(duesRes.data), PaymentStatus.due);
+    final historyRes = await _client.getJson(
+      IumsEndpoints.allPaymentsByStudent(studentId),
+    );
+    addRecords(_readEntries(historyRes.data), PaymentStatus.paid);
 
     var totalDue = 0.0;
     var totalPaid = 0.0;

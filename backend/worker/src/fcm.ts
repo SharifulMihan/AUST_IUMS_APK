@@ -5,7 +5,6 @@ export interface FcmTopicPayload {
   topic: string;
   title?: string;
   body?: string;
-  channelId?: string;
   data: Record<string, string>;
 }
 
@@ -21,28 +20,15 @@ export async function sendFcmTopicMessage(
     env.FIREBASE_PROJECT_ID,
   )}/messages:send`;
 
-  const message: Record<string, unknown> = {
+  const visible = Boolean(payload.title || payload.body);
+  const message = {
     topic: payload.topic,
-    data: payload.data,
-    android: {
-      priority: payload.title ? 'high' : 'normal',
-      ...(payload.channelId && payload.title
-        ? {
-            notification: {
-              channel_id: payload.channelId,
-              color: '#0F7039',
-            },
-          }
-        : {}),
+    data: {
+      ...payload.data,
+      ...(visible ? { title: payload.title ?? 'Amraust', body: payload.body ?? '' } : {}),
     },
+    android: { priority: visible ? 'high' : 'normal' },
   };
-
-  if (payload.title || payload.body) {
-    message.notification = {
-      title: payload.title ?? 'Amraust',
-      body: payload.body ?? '',
-    };
-  }
 
   const res = await fetch(url, {
     method: 'POST',

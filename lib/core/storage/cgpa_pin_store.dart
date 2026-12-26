@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -5,6 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../network/cgpa_pin_api.dart';
 
 /// Thrown when a CGPA PIN cannot be persisted to durable device storage.
 class CgpaPinPersistenceException implements Exception {
@@ -28,23 +31,98 @@ class CgpaPinPersistenceException implements Exception {
 ///   ever mirrored to [SharedPreferences].
 /// - Read-back verifies persistence on save and throws
 ///   [CgpaPinPersistenceException] instead of faking success in volatile RAM.
-/// - Reads self-heal existing v1.0.0 Keystore-only hashed records into
-///   [SharedPreferences] and transparently migrate legacy `'default'` records
-///   once a real student ID resolves.
-/// - Never synced to any cloud service (`allowBackup=false`,
-///   `fullBackupContent=false`, and `data_extraction_rules.xml`).
+/// - Existing account-scoped records sync without asking for the PIN.
+/// - Local verification remains available when the online service is unreachable.
+/// - Android backup exclusions protect local verifiers and biometric consent.
 class CgpaPinStore {
   CgpaPinStore({
     FlutterSecureStorage? storage,
     this._prefs,
     Future<SharedPreferences> Function()? prefsLoader,
     bool useMemoryFallbackForTest = false,
+    this.onlineRequest,
   })  : _storage = storage ??
             const FlutterSecureStorage(
               aOptions: AndroidOptions(encryptedSharedPreferences: true),
             ),
         _prefsLoader = prefsLoader ?? SharedPreferences.getInstance,
         _useMemoryOnly = useMemoryFallbackForTest;
+
+  final CgpaPinRequest? onlineRequest;
+  final Map<String, String> _verifiedRevisions = {};
+  final Map<String, Future<void>> _pendingMigrations = {};
+  final Set<String> _migrationResolved = {};
+  final Map<String, String> _legacySalts = {};
+
+  bool get usesOnlinePin => onlineRequest != null;
+
+  Future<({int status, Map<String, dynamic> data})> _remote(
+    String studentId,
+    String operation, [
+    Map<String, String> fields = const {},
+  ]) async {
+    if (_sanitize(studentId) == defaultAccountKey) {
+      throw const CgpaPinPersistenceException(
+        'Could not check your saved PIN. Connect to IUMS and try again.',
+      );
+    }
+    try {
+      final result = await onlineRequest!(
+        studentId,
+        operation,
+        fields,
+      ).timeout(const Duration(seconds: 20));
+      if (result.status < 500) return result;
+    } catch (_) {}
+    throw const CgpaPinPersistenceException(
+      'CGPA PIN service is unavailable. Check your connection and try again.',
+    );
+  }
+
+  Future<({bool exists, String? revision})> _status(String studentId) async {
+    final result = await _remote(studentId, 'status');
+    if (result.status != 200 || result.data['exists'] is! bool) {
+      throw const CgpaPinPersistenceException(
+        'Could not check your saved PIN. Connect to IUMS and try again.',
+      );
+    }
+    final revision = result.data['revision'] as String?;
+    _rememberLegacySalt(studentId, result.data);
+    return (exists: result.data['exists'] == true, revision: revision);
+  }
+
+  void _rememberLegacySalt(String studentId, Map<String, dynamic> data) {
+    final salt = data['legacySalt'];
+    if (salt is String && _saltHexPattern.hasMatch(salt)) {
+      _legacySalts[_sanitize(studentId)] = salt;
+    } else {
+      _legacySalts.remove(_sanitize(studentId));
+    }
+  }
+
+  Future<({int status, Map<String, dynamic> data})> _sendPinProof(
+    String studentId,
+    String operation,
+    String pin, {
+    String? nextPin,
+  }) async {
+    Future<({int status, Map<String, dynamic> data})> send() {
+      final salt = _legacySalts[_sanitize(studentId)];
+      return _remote(studentId, operation, {
+        'next': ?nextPin,
+        if (salt == null) 'pin': pin,
+        if (salt != null) ...{
+          'legacySalt': salt,
+          'legacyDigest': _computeHash(salt, pin),
+        },
+      });
+    }
+
+    final result = await send();
+    if (result.status != 409 || result.data['proofChanged'] != true) return result;
+    _rememberLegacySalt(studentId, result.data);
+    return send();
+  }
 
   static const String defaultAccountKey = 'default';
   static const String _keyPrefix = 'cgpa_pin_v1_';
@@ -67,7 +145,8 @@ class CgpaPinStore {
   final Map<String, int> _failedAttempts = <String, int>{};
   final Map<String, DateTime> _lockoutUntil = <String, DateTime>{};
   final Map<String, ({Stopwatch stopwatch, Duration initial})>
-      _monotonicLockouts = <String, ({Stopwatch stopwatch, Duration initial})>{};
+      _monotonicLockouts =
+      <String, ({Stopwatch stopwatch, Duration initial})>{};
   final Set<String> _hydratedLockoutKeys = <String>{};
   final Random _secureRandom = Random.secure();
 
@@ -89,6 +168,9 @@ class CgpaPinStore {
 
   static String _bioKeyFor(String studentId) =>
       '$_bioKeyPrefix${_sanitize(studentId)}';
+
+  static String _revisionKeyFor(String studentId) =>
+      'cgpa_cloud_revision_${_sanitize(studentId)}';
 
   static String _lockoutKeyForSanitized(String sanitizedKey) =>
       '$_lockoutKeyPrefix$sanitizedKey';
@@ -123,8 +205,7 @@ class CgpaPinStore {
   }
 
   String _hashPin(String pin) {
-    final saltBytes =
-        List<int>.generate(16, (_) => _secureRandom.nextInt(256));
+    final saltBytes = List<int>.generate(16, (_) => _secureRandom.nextInt(256));
     final saltHex = _bytesToHex(saltBytes);
     final digestHex = _computeHash(saltHex, pin);
     return '$_hashPrefix$saltHex:$digestHex';
@@ -266,7 +347,7 @@ class CgpaPinStore {
       return stored;
     }
 
-    if (sanitizedId != defaultAccountKey) {
+    if (onlineRequest == null && sanitizedId != defaultAccountKey) {
       final defaultPinKey = _pinKeyFor(defaultAccountKey);
       final fallbackStored = await _readRaw(
         defaultPinKey,
@@ -297,8 +378,10 @@ class CgpaPinStore {
 
         // Remove default fallback only after confirming the migrated record
         // reads back under the real student ID so no PIN is ever lost.
-        final migratedReadBack =
-            await _readRaw(pinKey, mirrorToPrefsIfValidHashOnly: true);
+        final migratedReadBack = await _readRaw(
+          pinKey,
+          mirrorToPrefsIfValidHashOnly: true,
+        );
         if (migratedReadBack == fallbackStored) {
           await _deleteRaw(defaultPinKey);
           await _deleteRaw(defaultBioKey);
@@ -328,8 +411,9 @@ class CgpaPinStore {
         _failedAttempts[sanitizedKey] = attempts;
       }
       if (untilMs > 0) {
-        _lockoutUntil[sanitizedKey] =
-            DateTime.fromMillisecondsSinceEpoch(untilMs);
+        _lockoutUntil[sanitizedKey] = DateTime.fromMillisecondsSinceEpoch(
+          untilMs,
+        );
       }
     } catch (_) {}
   }
@@ -437,20 +521,207 @@ class CgpaPinStore {
   }
 
   Future<bool> hasPin(String studentId) async {
-    await _resolvePrefs();
     final stored = await _readPinRecordWithMigration(studentId);
-    return stored != null && _isValidPinRecord(stored);
+    if (stored != null) {
+      unawaited(syncExistingPin(studentId));
+      return true;
+    }
+    if (!usesOnlinePin) return false;
+    return (await _status(studentId)).exists;
   }
 
-  Future<void> savePin(String studentId, String pin) async {
+  Future<void> syncExistingPin(String studentId) {
+    final id = studentId.trim().toLowerCase();
+    // The exact local account must own the PIN before it can be uploaded.
+    if (!usesOnlinePin ||
+        id == defaultAccountKey ||
+        id != _sanitize(id) ||
+        _migrationResolved.contains(id)) {
+      return Future<void>.value();
+    }
+    return _pendingMigrations.putIfAbsent(
+      id,
+      () => _migrateLocalPin(id).whenComplete(() {
+        _pendingMigrations.remove(id);
+      }),
+    );
+  }
+
+  Future<void> _migrateLocalPin(String studentId) async {
+    if (await _localRevision(studentId) != null) {
+      _migrationResolved.add(studentId);
+      return;
+    }
+    final stored = await _readPinRecordWithMigration(studentId);
+    if (stored == null) return;
+    try {
+      final record = _isValidHashedRecord(stored) ? stored : _hashPin(stored);
+      final parts = record.split(':');
+      final result = await _remote(studentId, 'migrate', {
+        'legacySalt': parts[1],
+        'legacyDigest': parts[2],
+      });
+      final revision = result.data['revision'];
+      if (result.status == 200 && revision is String) {
+        if (await _readPinRecordWithMigration(studentId) != stored) return;
+        if (!_isValidHashedRecord(stored)) {
+          await _writeRaw(_pinKeyFor(studentId), record);
+        }
+        await _rememberLocalRevision(studentId, revision);
+        _rememberLegacySalt(studentId, {'legacySalt': parts[1]});
+        _migrationResolved.add(studentId);
+      } else if (result.status == 409 && revision is String) {
+        // A cloud PIN or an intentional reset already exists.
+        _migrationResolved.add(studentId);
+        _rememberLegacySalt(studentId, result.data);
+        if (result.data['exists'] == false &&
+            await _readPinRecordWithMigration(studentId) == stored) {
+          await clearPin(studentId);
+        }
+      }
+    } on CgpaPinPersistenceException {
+      // Keep the device record usable and retry on the next check.
+    }
+  }
+
+  Future<String?> _localRevision(String studentId) => _readRaw(
+        _revisionKeyFor(studentId),
+        mirrorToPrefsIfValidHashOnly: false,
+      );
+
+  Future<void> _rememberLocalRevision(String studentId, String revision) =>
+      _writeRaw(_revisionKeyFor(studentId), revision, requireDurable: false);
+
+  Future<void> _cacheVerifiedPin(
+      String studentId, String pin, String revision) async {
+    if (await _localRevision(studentId) != revision ||
+        await _readPinRecordWithMigration(studentId) == null) {
+      final verifier = _hashPin(pin);
+      await _writeRaw(_pinKeyFor(studentId), verifier, requireDurable: false);
+      if (await _readPinRecordWithMigration(studentId) == verifier) {
+        await _rememberLocalRevision(studentId, revision);
+      }
+    }
+    await _resetAttempts(studentId);
+  }
+
+  Future<void> savePin(
+    String studentId,
+    String pin, {
+    String? currentPin,
+  }) async {
     if (!isValidPin(pin)) {
       throw ArgumentError('CGPA PIN must be exactly 4 digits.');
+    }
+    if (usesOnlinePin) {
+      if (currentPin != null) await syncExistingPin(studentId);
+      final result = currentPin == null
+          ? await _remote(studentId, 'create', {'pin': pin})
+          : await _sendPinProof(studentId, 'change', currentPin, nextPin: pin);
+      _checkMutation(studentId, result);
+      _legacySalts.remove(_sanitize(studentId));
+      await _cacheVerifiedPin(
+          studentId, pin, result.data['revision'] as String);
+      return;
+    }
+    if (currentPin != null && !await _verifyLocalPin(studentId, currentPin)) {
+      throw const CgpaPinPersistenceException('Current PIN is incorrect.');
     }
     await _writeRaw(_pinKeyFor(studentId), _hashPin(pin));
     await _resetAttempts(studentId);
   }
 
-  Future<bool> verifyPin(
+  Future<bool> verifyPin(String studentId, String pin, {DateTime? now}) async {
+    if (!usesOnlinePin) {
+      return _verifyLocalPin(studentId, pin, now: now);
+    }
+    if (!isValidPin(pin)) return false;
+    await _resolvePrefs();
+    if (remainingLockout(studentId, now: now) > Duration.zero) return false;
+    final local = await _readPinRecordWithMigration(studentId);
+    if (local != null &&
+        !_migrationResolved.contains(_sanitize(studentId)) &&
+        await _localRevision(studentId) == null) {
+      unawaited(syncExistingPin(studentId));
+      return _verifyLocalPin(studentId, pin, now: now);
+    }
+    final request = _sendPinProof(studentId, 'verify', pin);
+    final ({int status, Map<String, dynamic> data}) result;
+    try {
+      result = local == null
+          ? await request
+          : await request.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      return _verifyLocalPin(studentId, pin, now: now);
+    } on CgpaPinPersistenceException {
+      if (local != null) return _verifyLocalPin(studentId, pin, now: now);
+      rethrow;
+    }
+    if (result.status == 401 ||
+        result.status == 403 ||
+        (result.status == 404 && result.data['code'] != 'pin_missing')) {
+      if (local != null) return _verifyLocalPin(studentId, pin, now: now);
+    }
+    if (result.status == 404 && result.data['code'] == 'pin_missing') {
+      if (result.data['revision'] is String) await clearPin(studentId);
+      throw const CgpaPinPersistenceException(
+        'Your cloud PIN was reset. Reopen the CGPA lock to continue.',
+      );
+    }
+    _rememberLockout(studentId, result.data);
+    if (result.status == 422 || result.status == 429) {
+      final revision = await _localRevision(studentId);
+      if (revision != null &&
+          result.data['revision'] is String &&
+          result.data['revision'] != revision) {
+        await clearPin(studentId);
+      }
+      return false;
+    }
+    _checkMutation(studentId, result);
+    await _cacheVerifiedPin(studentId, pin, result.data['revision'] as String);
+    return true;
+  }
+
+  void _rememberLockout(String studentId, Map<String, dynamic> data) {
+    final until = data['lockedUntil'];
+    if (until is int) {
+      _lockoutUntil[_sanitize(studentId)] = DateTime.fromMillisecondsSinceEpoch(
+        until,
+      );
+    }
+  }
+
+  void _checkMutation(
+    String studentId,
+    ({int status, Map<String, dynamic> data}) result,
+  ) {
+    if (result.status == 200 && result.data['revision'] is String) {
+      _verifiedRevisions[_sanitize(studentId)] =
+          result.data['revision'] as String;
+      return;
+    }
+    throw CgpaPinPersistenceException(switch (result.status) {
+      409 => 'A PIN already exists. Reopen the CGPA lock and enter your PIN.',
+      422 => 'Current PIN is incorrect.',
+      429 => 'Too many attempts. Try again later.',
+      _ =>
+        'Could not update your CGPA PIN. Check your IUMS session and try again.',
+    });
+  }
+
+  Future<void> resetOnlinePin(String studentId, String password) async {
+    final result = await _remote(studentId, 'reset', {'password': password});
+    if (result.status == 403) {
+      throw const CgpaPinPersistenceException(
+        'IUMS could not confirm your password. Check your account and try again.',
+      );
+    }
+    _checkMutation(studentId, result);
+    _verifiedRevisions.remove(_sanitize(studentId));
+  }
+
+  Future<bool> _verifyLocalPin(
     String studentId,
     String pin, {
     DateTime? now,
@@ -494,21 +765,54 @@ class CgpaPinStore {
   Future<void> clearPin(String studentId) async {
     await _deleteRaw(_pinKeyFor(studentId));
     await _deleteRaw(_bioKeyFor(studentId));
+    await _deleteRaw(_revisionKeyFor(studentId));
     await _resetAttempts(studentId);
   }
 
   Future<bool> isBiometricEnabled(String studentId) async {
-    return (await _readRaw(
-          _bioKeyFor(studentId),
-          mirrorToPrefsIfValidHashOnly: false,
-        )) ==
-        'true';
+    final consent = await _readRaw(
+      _bioKeyFor(studentId),
+      mirrorToPrefsIfValidHashOnly: false,
+    );
+    if (!usesOnlinePin) return consent == 'true';
+    if (consent == null ||
+        (consent != 'true' && !consent.startsWith('revision:'))) {
+      return false;
+    }
+    final local = await _readPinRecordWithMigration(studentId);
+    final revision = await _localRevision(studentId);
+    final acceptedRevision =
+        consent == 'true' ? revision : consent.substring(9);
+    if (acceptedRevision == null &&
+        !_migrationResolved.contains(_sanitize(studentId))) {
+      return local != null;
+    }
+    final canUseLocally =
+        local != null && (consent == 'true' || acceptedRevision == revision);
+    try {
+      final status =
+          await _status(studentId).timeout(const Duration(seconds: 2));
+      return status.exists && status.revision == acceptedRevision;
+    } on TimeoutException {
+      return canUseLocally;
+    } on CgpaPinPersistenceException {
+      return canUseLocally;
+    }
   }
 
   Future<void> setBiometricEnabled(String studentId, bool enabled) async {
+    final revision = _verifiedRevisions[_sanitize(studentId)];
+    if (usesOnlinePin &&
+        enabled &&
+        revision == null &&
+        await _readPinRecordWithMigration(studentId) == null) {
+      throw const CgpaPinPersistenceException(
+        'Unlock CGPA with your PIN before enabling fingerprint.',
+      );
+    }
     await _writeRaw(
       _bioKeyFor(studentId),
-      enabled ? 'true' : 'false',
+      enabled ? (revision != null ? 'revision:$revision' : 'true') : 'false',
       requireDurable: false,
     );
   }

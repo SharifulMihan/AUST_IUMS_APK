@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -42,6 +43,44 @@ ResponseBody _jsonResponse(Object payload, {int statusCode = 200}) {
 }
 
 void main() {
+  test('concurrent JSON and image 401s share one token recovery', () async {
+    final refreshStarted = Completer<void>();
+    final refreshResult = Completer<ResponseBody>();
+    var refreshes = 0;
+    final adapter = _MockAdapter((options) async {
+      if (options.path == IumsEndpoints.refreshToken) {
+        refreshes++;
+        if (!refreshStarted.isCompleted) refreshStarted.complete();
+        return refreshResult.future;
+      }
+      if (options.headers['Authorization'] == 'Bearer old') {
+        return _jsonResponse({}, statusCode: 401);
+      }
+      return options.responseType == ResponseType.bytes
+          ? ResponseBody.fromBytes(List<int>.filled(40, 42), 200)
+          : _jsonResponse({'id': 'test-student'});
+    });
+    final client = IumsApiClient(
+      initialAccessToken: 'Bearer old',
+      dioOverride: Dio(
+        BaseOptions(
+          baseUrl: IumsEndpoints.serviceBaseUrl,
+          validateStatus: (s) => s != null && s < 500,
+        ),
+      )..httpClientAdapter = adapter,
+    );
+
+    final json = client.getJson(IumsEndpoints.studentProfile);
+    final image = client.getBytes('/profile-image');
+    await refreshStarted.future;
+    await Future<void>.delayed(Duration.zero);
+    expect(refreshes, 1);
+    refreshResult.complete(_jsonResponse({'access_token': 'Bearer new'}));
+    expect((await json).statusCode, 200);
+    expect(await image, hasLength(40));
+    expect(refreshes, 1);
+  });
+
   group('IumsApiClient.silentLogin (Option A)', () {
     test('succeeds on 401 after refresh fails and retries original request once',
         () async {

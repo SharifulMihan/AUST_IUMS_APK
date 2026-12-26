@@ -117,7 +117,8 @@ class MethodChannelAppUpdatePlatform implements AppUpdatePlatform {
       'signature_mismatch' => ApkInstallStatus.signatureMismatch,
       'package_mismatch' => ApkInstallStatus.packageMismatch,
       'downgrade_not_allowed' => ApkInstallStatus.downgradeNotAllowed,
-      'invalid_apk' => ApkInstallStatus.invalidApk,
+      'invalid_apk' ||
+      'signature_verification_failed' => ApkInstallStatus.invalidApk,
       'installer_unavailable' => ApkInstallStatus.installerUnavailable,
       _ => ApkInstallStatus.failed,
     };

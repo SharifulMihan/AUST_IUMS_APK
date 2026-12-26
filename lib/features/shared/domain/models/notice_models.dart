@@ -86,7 +86,7 @@ class NoticeItem {
     if (trimmed.isEmpty) return null;
 
     final iso = DateTime.tryParse(trimmed);
-    if (iso != null) return iso;
+    if (iso != null) return iso.toLocal();
 
     final normalized = trimmed.split(' ').map((token) {
       var clean = token.replaceAll(RegExp(r'\.+$'), '');

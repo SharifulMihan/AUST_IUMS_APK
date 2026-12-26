@@ -22,6 +22,7 @@ import 'package:aust_iums/features/notifications/presentation/whats_new_screen.d
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
 import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
+import 'package:aust_iums/features/splash/presentation/amraust_intro_animation.dart';
 import 'package:aust_iums/features/splash/presentation/splash_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -294,6 +295,11 @@ void main() {
 
         expect(notif.scheduledPostIds, contains(_posterPost.id));
         expect(find.text('Reminder set · Cancel'), findsOneWidget);
+
+        final reminders = container.read(clubRemindersProvider.notifier);
+        await reminders.reconcileWithActivePosts(const <ClubPost>[]);
+        expect(notif.cancelledPostIds, isEmpty);
+        expect(reminders.isReminded(_posterPost.id), isTrue);
 
         // Changing eventAt cancels the old local reminder automatically.
         final shiftedPost = ClubPost(
@@ -597,7 +603,16 @@ void main() {
         ),
       );
 
-      await tester.pump(const Duration(milliseconds: 750));
+      final animFinder = find.byType(AmraustIntroAnimation);
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        if (animFinder.evaluate().isNotEmpty &&
+            tester.widget<AmraustIntroAnimation>(animFinder).progress.value >
+                0.0) {
+          break;
+        }
+      }
+      await tester.pump(SplashScreen.introDuration);
       await tester.pumpAndSettle();
 
       expect(find.text('Announcement'), findsOneWidget);

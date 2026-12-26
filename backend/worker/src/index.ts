@@ -1,9 +1,11 @@
-import { verifyBearerSecret, verifyFirebaseIdToken } from './auth';
-import { handleClubRoute, type ClubHandlerDeps } from './clubs';
+import { getGoogleAccessToken, verifyBearerSecret, verifyFirebaseIdToken } from './auth';
+import { handleCgpaPin } from './cgpa-pin';
+import { cleanupExpiredQuizzes, cleanupOrphanQuizOwners, cleanupPendingClubDeletions, handleClubRoute, type ClubHandlerDeps } from './clubs';
 import { sendFcmTopicMessage } from './fcm';
 import {
   batchReadQuizOwnerHashes,
-  cleanupExpiredQuizzes,
+  createAdminRecord,
+  readFeedbackDevice,
   isAdminUser,
   listActiveSectionQuizIds,
   markQuizWithdrawn,
@@ -164,7 +166,6 @@ async function handleQuizNotify(request: Request, env: Env): Promise<Response> {
       topic: `sec_${sectionKey}`,
       title,
       body: msgBody,
-      channelId: 'quizzes',
       data: {
         type: 'quiz_new',
         sectionKey,
@@ -292,13 +293,15 @@ async function handleQuizWithdraw(request: Request, env: Env): Promise<Response>
   return json({ ok: true });
 }
 
-async function handleAdminQuizNotify(request: Request, env: Env): Promise<Response> {
+async function authorizeAdmin(
+  request: Request, env: Env, deps?: ClubHandlerDeps,
+): Promise<string | Response> {
   const auth = request.headers.get('Authorization') ?? '';
   if (!auth.startsWith('Bearer ')) {
     return json({ error: 'Missing Firebase ID token' }, 401);
   }
 
-  const verified = await verifyFirebaseIdToken(env, auth.slice(7).trim());
+  const verified = await (deps?.verifyToken ?? verifyFirebaseIdToken)(env, auth.slice(7).trim());
   if (!verified) {
     return json({ error: 'Invalid Firebase ID token' }, 401);
   }
@@ -308,11 +311,33 @@ async function handleAdminQuizNotify(request: Request, env: Env): Promise<Respon
   }
 
   // Always check live Firestore admin status so revocations take effect immediately.
-  const authorized = await isAdminUser(env, verified.uid);
+  const authorized = await isAdminUser(
+    env, verified.uid, deps?.firestoreBaseUrl, deps?.getAccessToken,
+  );
   if (!authorized) {
     return json({ error: 'Admin access required' }, 403);
   }
 
+  return verified.uid;
+}
+
+async function auditPush(
+  env: Env, actorUid: string, action: string, target: string, deps?: ClubHandlerDeps,
+): Promise<void> {
+  const root = deps?.firestoreBaseUrl
+    ? `${deps.firestoreBaseUrl}/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`
+    : undefined;
+  await createAdminRecord(env, 'adminAuditLogs', {
+    actorUid: { stringValue: actorUid },
+    action: { stringValue: action },
+    target: { stringValue: target },
+    createdAt: { timestampValue: new Date().toISOString() },
+  }, await deps?.getAccessToken?.(env), root);
+}
+
+async function handleAdminQuizNotify(request: Request, env: Env, deps?: ClubHandlerDeps): Promise<Response> {
+  const actor = await authorizeAdmin(request, env, deps);
+  if (actor instanceof Response) return actor;
   let body: { sectionKey?: string; quizId?: string; force?: boolean };
   try {
     body = (await request.json()) as {
@@ -348,11 +373,11 @@ async function handleAdminQuizNotify(request: Request, env: Env): Promise<Respon
   const title = `New quiz added: ${quiz.subjectName}`;
   const msgBody = `${quiz.subjectName} · ${when}. Added by Admin.`;
 
+  if (force) await auditPush(env, actor, 'quiz.push_requested', sectionKey + '/' + quizId, deps);
   await sendFcmTopicMessage(env, {
     topic: `sec_${sectionKey}`,
     title,
     body: msgBody,
-    channelId: 'quizzes',
     data: {
       type: 'quiz_new',
       sectionKey,
@@ -367,9 +392,11 @@ async function handleAdminQuizNotify(request: Request, env: Env): Promise<Respon
   return json({ ok: true });
 }
 
-async function handleAdminDataUpdated(request: Request, env: Env): Promise<Response> {
+async function handleAdminDataUpdated(request: Request, env: Env, deps?: ClubHandlerDeps): Promise<Response> {
   if (!(await verifyBearerSecret(request.headers.get('Authorization'), env.ADMIN_PUSH_KEY))) {
-    return json({ error: 'Unauthorized' }, 401);
+    const actor = await authorizeAdmin(request, env, deps);
+    if (actor instanceof Response) return actor;
+    await auditPush(env, actor, 'data.push_requested', 'all_users', deps);
   }
 
   await sendFcmTopicMessage(env, {
@@ -382,9 +409,11 @@ async function handleAdminDataUpdated(request: Request, env: Env): Promise<Respo
   return json({ ok: true });
 }
 
-async function handleAdminTestNotice(request: Request, env: Env): Promise<Response> {
+async function handleAdminTestNotice(request: Request, env: Env, deps?: ClubHandlerDeps): Promise<Response> {
   if (!(await verifyBearerSecret(request.headers.get('Authorization'), env.ADMIN_PUSH_KEY))) {
-    return json({ error: 'Unauthorized' }, 401);
+    const actor = await authorizeAdmin(request, env, deps);
+    if (actor instanceof Response) return actor;
+    await auditPush(env, actor, 'notice.push_requested', 'all_users', deps);
   }
 
   let body: { title?: string; body?: string } = {};
@@ -403,7 +432,6 @@ async function handleAdminTestNotice(request: Request, env: Env): Promise<Respon
     topic: 'all_users',
     title,
     body: msgBody,
-    channelId: 'notices',
     data: {
       type: 'notice',
       noticeId: `test_${Date.now()}`,
@@ -424,21 +452,18 @@ function sanitizeAsciiHeader(input: string, maxLen = 100): string {
   return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
 }
 
-async function handleFeedback(request: Request, env: Env): Promise<Response> {
+async function handleFeedback(request: Request, env: Env, deps?: ClubHandlerDeps): Promise<Response> {
   const auth = request.headers.get('Authorization') ?? '';
   if (!auth.startsWith('Bearer ')) {
     return json({ error: 'Missing Firebase ID token' }, 401);
   }
 
-  const verified = await verifyFirebaseIdToken(env, auth.slice(7).trim());
+  const verified = await (deps?.verifyToken ?? verifyFirebaseIdToken)(env, auth.slice(7).trim());
   if (!verified) {
     return json({ error: 'Invalid Firebase ID token' }, 401);
   }
 
   const topic = (env.NTFY_FEEDBACK_TOPIC ?? '').trim();
-  if (!topic) {
-    return json({ error: 'Feedback service not configured' }, 503);
-  }
 
   let body: {
     senderName?: unknown;
@@ -479,36 +504,61 @@ async function handleFeedback(request: Request, env: Env): Promise<Response> {
   }
 
   const cleanMessage = message.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n');
-  const payload = [
-    `Sender: ${senderName}`,
-    `Category: ${category}`,
-    '',
-    cleanMessage,
-  ].join('\n');
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'text/plain; charset=utf-8',
-    Title: sanitizeAsciiHeader(`${category}: ${subject}`),
-    Priority: 'default',
-  };
-  const ntfyToken = (env.NTFY_AUTH_TOKEN ?? '').trim();
-  if (ntfyToken) {
-    headers.Authorization = `Bearer ${ntfyToken}`;
-  }
-
-  const ntfyRes = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
-    method: 'POST',
-    headers,
-    body: payload,
-  });
-
-  if (!ntfyRes.ok) {
-    return json({ error: 'Failed to deliver feedback' }, 502);
-  }
+  const token = await (deps?.getAccessToken ?? getGoogleAccessToken)(env);
+  const root = deps?.firestoreBaseUrl
+    ? `${deps.firestoreBaseUrl}/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`
+    : undefined;
+  const device = await readFeedbackDevice(env, verified.uid, token, root);
+  const appVersion = device.appVersion?.stringValue ?? '';
+  const sectionKey = device.sectionKey?.stringValue ?? '';
+  await createAdminRecord(env, 'feedback', {
+    subject: { stringValue: subject },
+    message: { stringValue: cleanMessage },
+    category: { stringValue: category },
+    status: { stringValue: 'open' },
+    appVersion: { stringValue: /^[0-9A-Za-z.+-]{1,30}$/.test(appVersion) ? appVersion : '' },
+    sectionKey: { stringValue: SECTION_KEY_RE.test(sectionKey) ? sectionKey : '' },
+    createdAt: { timestampValue: new Date().toISOString() },
+  }, token, root);
 
   await env.STATE.put(rateKey, String(currentCount + 1), {
     expirationTtl: 36 * 60 * 60,
   });
+
+  if (topic) {
+    try {
+      const payload = [
+        `Sender: ${senderName}`,
+        `Category: ${category}`,
+        '',
+        cleanMessage,
+      ].join('\n');
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'text/plain; charset=utf-8',
+        Title: sanitizeAsciiHeader(`${category}: ${subject}`),
+        Priority: 'default',
+      };
+      const ntfyToken = (env.NTFY_AUTH_TOKEN ?? '').trim();
+      if (ntfyToken) {
+        headers.Authorization = `Bearer ${ntfyToken}`;
+      }
+
+      const ntfyRes = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+        method: 'POST',
+        headers,
+        body: payload,
+        signal: AbortSignal.timeout(3500),
+      });
+
+      if (!ntfyRes.ok) {
+        console.warn('Feedback notification returned HTTP ' + ntfyRes.status);
+      }
+
+    } catch (error) {
+      console.warn('Feedback notification failed', error);
+    }
+  }
 
   return json({ ok: true });
 }
@@ -521,6 +571,9 @@ export async function handleRequest(
   try {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
+    if (request.method === 'POST' && path === '/cgpa-pin') {
+      return await handleCgpaPin(request, env);
+    }
 
     if (request.method === 'GET' && path === '/health') {
       return json({ ok: true, service: 'aust-iums-worker' });
@@ -532,7 +585,7 @@ export async function handleRequest(
           status: 200,
           headers: {
             'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': 'public, max-age=300',
+            'Cache-Control': 'no-cache',
           },
         });
       } catch (err) {
@@ -540,8 +593,15 @@ export async function handleRequest(
         return json({ error: 'Unable to fetch AUST notices' }, 502);
       }
     }
+    if (request.method === 'POST' && (path === '/feedback' || path === '/quiz/notify')) {
+      const ip = request.headers.get('CF-Connecting-IP');
+      const limiter = path === '/feedback' ? env.FEEDBACK_RATE_LIMIT : env.QUIZ_NOTIFY_RATE_LIMIT;
+      if (ip && limiter && !(await limiter.limit({ key: ip })).success) {
+        return json({ error: 'Too many requests. Please retry in a minute.' }, 429);
+      }
+    }
     if (request.method === 'POST' && path === '/feedback') {
-      return await handleFeedback(request, env);
+      return await handleFeedback(request, env, clubDeps);
     }
     if (request.method === 'POST' && path === '/quiz/notify') {
       return await handleQuizNotify(request, env);
@@ -553,13 +613,19 @@ export async function handleRequest(
       return await handleQuizWithdraw(request, env);
     }
     if (request.method === 'POST' && path === '/admin/quiz/notify') {
-      return await handleAdminQuizNotify(request, env);
+      return await handleAdminQuizNotify(request, env, clubDeps);
     }
     if (request.method === 'POST' && path === '/admin/data-updated') {
-      return await handleAdminDataUpdated(request, env);
+      return await handleAdminDataUpdated(request, env, clubDeps);
     }
     if (request.method === 'POST' && path === '/admin/test-notice') {
-      return await handleAdminTestNotice(request, env);
+      return await handleAdminTestNotice(request, env, clubDeps);
+    }
+
+    if (request.method === 'POST' && path === '/admin/notices/refresh') {
+      const actor = await authorizeAdmin(request, env, clubDeps);
+      if (actor instanceof Response) return actor;
+      return json(await getOfficialNotices(env, { force: true }));
     }
 
     const clubRes = await handleClubRoute(request, env, path, clubDeps);
@@ -572,16 +638,24 @@ export async function handleRequest(
   }
 }
 
+export { cleanupExpiredQuizzes, cleanupOrphanQuizOwners };
+
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
     return handleRequest(request, env);
   },
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
-    if (event.cron === '0 3 * * *') {
-      ctx.waitUntil(cleanupExpiredQuizzes(env));
-      return;
+    switch (event.cron) {
+      case '15 * * * *':
+        ctx.waitUntil(cleanupExpiredQuizzes(env));
+        return;
+      case '30 * * * *':
+        ctx.waitUntil(cleanupPendingClubDeletions(env));
+        ctx.waitUntil(cleanupOrphanQuizOwners(env));
+        return;
+      default:
+        ctx.waitUntil(checkAndPushNewNotices(env));
     }
-    ctx.waitUntil(checkAndPushNewNotices(env));
   },
 };

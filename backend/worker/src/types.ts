@@ -1,4 +1,12 @@
+interface RateLimitBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
 export interface Env {
+  FEEDBACK_RATE_LIMIT?: RateLimitBinding;
+  QUIZ_NOTIFY_RATE_LIMIT?: RateLimitBinding;
+  CGPA_PIN_RESET_LIMIT?: RateLimitBinding;
+  CGPA_PIN_SECRET?: string;
   STATE: KVNamespace;
   FCM_SERVICE_ACCOUNT_JSON: string;
   ADMIN_PUSH_KEY: string;

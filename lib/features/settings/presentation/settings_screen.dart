@@ -125,9 +125,7 @@ class SettingsScreen extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(width: 28),
-                          const Expanded(
-                            child: notificationsSection,
-                          ),
+                          const Expanded(child: notificationsSection),
                         ],
                       ),
                     )
@@ -373,7 +371,7 @@ class _SyncSectionState extends ConsumerState<_SyncSection> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Your password is encrypted on this device and sent only to iums.aust.edu.',
+                      'Saved sign-in credentials are encrypted on this device. PIN recovery asks for your IUMS password separately.',
                       style: AmraustText.rowSubtitle(color: semantic.inkMuted),
                     ),
                   ),
@@ -478,11 +476,7 @@ class _SyncSectionState extends ConsumerState<_SyncSection> {
 class _NotificationsSection extends ConsumerWidget {
   const _NotificationsSection();
 
-  void _toggleWithPermission(
-    WidgetRef ref,
-    bool value,
-    void Function() apply,
-  ) {
+  void _toggleWithPermission(WidgetRef ref, bool value, void Function() apply) {
     if (value) {
       unawaited(ref.read(examNotificationServiceProvider).requestPermission());
     }
@@ -620,19 +614,24 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
   }
 
   Future<void> _loadState() async {
-    final directId = normalizeStudentAccountId(
-          ref.read(profileProvider).valueOrNull?.id,
-        ) ??
-        normalizeStudentAccountId(ref.read(appSessionProvider).studentId) ??
-        normalizeStudentAccountId(
-          ref.read(appPreferencesProvider)?.lastStudentId,
-        ) ??
-        CgpaPinStore.defaultAccountKey;
+    final directId =
+        normalizeStudentAccountId(ref.read(profileProvider).valueOrNull?.id) ??
+            normalizeStudentAccountId(ref.read(appSessionProvider).studentId) ??
+            normalizeStudentAccountId(
+              ref.read(appPreferencesProvider)?.lastStudentId,
+            ) ??
+            CgpaPinStore.defaultAccountKey;
     final store = ref.read(cgpaPinStoreProvider);
     final biometrics = ref.read(biometricAuthServiceProvider);
 
-    final hasPin = await store.hasPin(directId);
-    final bioEnabled = hasPin ? await store.isBiometricEnabled(directId) : false;
+    var hasPin = false;
+    var bioEnabled = false;
+    try {
+      hasPin = await store.hasPin(directId);
+      bioEnabled = hasPin && await store.isBiometricEnabled(directId);
+    } on CgpaPinPersistenceException {
+      // Retry on demand when the student opens the PIN settings.
+    }
     if (!mounted) return;
     setState(() {
       _studentId = directId;
@@ -649,6 +648,16 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
   Future<void> _openChangePinSheet() async {
     final store = ref.read(cgpaPinStoreProvider);
     final messenger = ScaffoldMessenger.of(context);
+    try {
+      final hasPin = await store.hasPin(_studentId);
+      if (!mounted) return;
+      setState(() => _hasPin = hasPin);
+    } on CgpaPinPersistenceException catch (error) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      }
+      return;
+    }
     final currentCtrl = TextEditingController();
     final nextCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
@@ -705,21 +714,15 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
                   setSheetState(() => error = 'PINs do not match.');
                   return;
                 }
-                if (_hasPin) {
-                  final ok = await store.verifyPin(
-                    _studentId,
-                    currentCtrl.text.trim(),
-                  );
-                  if (!ok) {
-                    setSheetState(() => error = 'Current PIN is incorrect.');
-                    return;
-                  }
-                }
                 try {
-                  await store.savePin(_studentId, next);
+                  await store.savePin(
+                    _studentId,
+                    next,
+                    currentPin: _hasPin ? currentCtrl.text.trim() : null,
+                  );
                   if (ctx.mounted) Navigator.of(ctx).pop(true);
                 } on CgpaPinPersistenceException catch (e) {
-                  setSheetState(() => error = e.message);
+                  if (ctx.mounted) setSheetState(() => error = e.message);
                 }
               },
             ),
@@ -736,9 +739,10 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
 
     if (saved == true && mounted) {
       setState(() => _hasPin = true);
-      messenger.showSnackBar(
-        const SnackBar(content: Text('CGPA PIN saved.')),
-      );
+      ref.read(cgpaUnlockedProvider.notifier).state = false;
+      await _loadState();
+      if (!mounted) return;
+      messenger.showSnackBar(const SnackBar(content: Text('CGPA PIN saved.')));
     }
   }
 
@@ -770,6 +774,10 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
       }
       await store.setBiometricEnabled(_studentId, next);
       if (mounted) setState(() => _bioEnabled = next);
+    } on CgpaPinPersistenceException catch (error) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      }
     } finally {
       if (mounted) setState(() => _busyBio = false);
     }
@@ -781,10 +789,7 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const AmraustSectionTitle(
-          title: 'Privacy lock',
-          horizontalPadding: 0,
-        ),
+        const AmraustSectionTitle(title: 'Privacy lock', horizontalPadding: 0),
         AmraustRow(
           padding: const EdgeInsets.symmetric(vertical: 6),
           leading: const AmraustIconTile(iconName: 'lock'),
@@ -821,10 +826,7 @@ class _AppearanceSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const AmraustSectionTitle(
-          title: 'Appearance',
-          horizontalPadding: 0,
-        ),
+        const AmraustSectionTitle(title: 'Appearance', horizontalPadding: 0),
         const SizedBox(height: 6),
         AmraustSegmentedSwitch<ThemeMode>(
           height: 48,

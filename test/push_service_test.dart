@@ -13,6 +13,7 @@ class _FakeTopicTransport implements PushTopicTransport {
   final List<String> subscribed = <String>[];
   final List<String> unsubscribed = <String>[];
   String? token = 'fcm-test-token';
+  final failedUnsubscribes = <String>{};
 
   @override
   Future<String?> getToken() async => token;
@@ -25,6 +26,7 @@ class _FakeTopicTransport implements PushTopicTransport {
   @override
   Future<void> unsubscribeFromTopic(String topic) async {
     unsubscribed.add(topic);
+    if (failedUnsubscribes.contains(topic)) throw StateError('offline');
   }
 }
 
@@ -206,8 +208,33 @@ void main() {
   });
 
   group('PushService topic lifecycle', () {
-    test('subscribes all_users even logged out, swaps section topic, and unsubscribes on sign-out',
-        () async {
+    test('a failed club unsubscription is retried after sign-out', () async {
+      SharedPreferences.setMockInitialValues(const {});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      final transport = _FakeTopicTransport();
+      final service = PushService(
+        notificationService: ExamNotificationService(),
+        prefs: prefs,
+        transport: transport,
+        canSubscribe: () => prefs.isSignedIn,
+      );
+      await prefs.setIsSignedIn(true);
+      await service.syncTopics(
+        prefs: const NotificationPreferences.defaults(),
+        followedClubIds: const {'austpic'},
+      );
+      expect(prefs.subscribedClubTopics, {'club_austpic'});
+      await prefs.setIsSignedIn(false);
+      transport.failedUnsubscribes.add('club_austpic');
+      await service.unsubscribeSectionTopic();
+      expect(prefs.subscribedClubTopics, {'club_austpic'});
+      transport.failedUnsubscribes.clear();
+      await service.syncTopics(prefs: const NotificationPreferences.defaults());
+      expect(prefs.subscribedClubTopics, isEmpty);
+      expect(transport.unsubscribed, ['club_austpic', 'club_austpic']);
+    });
+
+    test('subscribes all_users even logged out, swaps section topic, and unsubscribes on sign-out', () async {
       SharedPreferences.setMockInitialValues(const <String, Object>{});
       final prefs = AppPreferences(await SharedPreferences.getInstance());
       final transport = _FakeTopicTransport();

@@ -121,7 +121,8 @@ class SharedQuizRepository {
 
   static Duration _defaultRetryBackoff(int attempt, Object error) {
     if (error is FirebaseException && error.code == 'permission-denied') {
-      return const Duration(milliseconds: 1500);
+      const seconds = [2, 10, 30, 90, 300, 600];
+      return Duration(seconds: seconds[attempt.clamp(0, seconds.length - 1)]);
     }
     const schedule = <Duration>[
       Duration(seconds: 2),
@@ -134,8 +135,8 @@ class SharedQuizRepository {
   }
 
   /// Resiliently synchronizes `users/{uid}.sectionKey` and attaches a stream
-  /// listener, automatically re-syncing and retrying with backoff on errors
-  /// (including transient `PERMISSION_DENIED` races) until cancelled or stale.
+  /// listener, re-syncing with backoff on transient errors and stopping after
+  /// repeated permission denials.
   static Stream<T> resilientWatch<T>({
     required String sectionKey,
     required Future<void> Function(bool forceServerSync) ensureUser,
@@ -150,6 +151,7 @@ class SharedQuizRepository {
     Timer? retryTimer;
     var cancelled = false;
     var attempt = 0;
+    var permissionRetries = 0;
 
     late final Future<void> Function({required bool forceServerSync}) connect;
 
@@ -157,8 +159,17 @@ class SharedQuizRepository {
       if (cancelled || controller.isClosed || isStale()) return;
       onErrorReset?.call();
       retryTimer?.cancel();
-      final delay = resolveBackoff(attempt, error);
-      attempt++;
+      final denied =
+          error is FirebaseException && error.code == 'permission-denied';
+      if (denied && permissionRetries >= 6) {
+        controller.addError(error);
+        unawaited(controller.close());
+        return;
+      }
+      final delay = resolveBackoff(
+        denied ? permissionRetries++ : attempt++,
+        error,
+      );
       retryTimer = Timer(delay, () {
         if (cancelled || controller.isClosed || isStale()) return;
         unawaited(connect(forceServerSync: true));
@@ -182,6 +193,7 @@ class SharedQuizRepository {
 
       innerSub = openStream().listen(
         (data) {
+          // An initial cached Firestore snapshot can precede permission denial.
           attempt = 0;
           if (!cancelled && !controller.isClosed) {
             controller.add(data);

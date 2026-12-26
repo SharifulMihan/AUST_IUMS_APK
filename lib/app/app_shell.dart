@@ -31,7 +31,7 @@ class _NavItemData {
 const List<_NavItemData> _kNavItems = <_NavItemData>[
   _NavItemData(label: 'Home', iconName: 'home'),
   _NavItemData(label: 'Routine', iconName: 'routine-calendar'),
-  _NavItemData(label: 'Results', iconName: 'results-cap'),
+  _NavItemData(label: 'Quiz', iconName: 'timer'),
   _NavItemData(label: 'More', iconName: 'more-grid', isMore: true),
 ];
 

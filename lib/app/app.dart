@@ -10,11 +10,10 @@ import '../design/theme/app_theme.dart';
 import '../features/clubs/domain/club_models.dart';
 import '../features/clubs/presentation/clubs_providers.dart';
 import '../features/clubs/presentation/coordinator_providers.dart';
+import '../features/shared/data/cached_iums_repository.dart';
 import 'providers.dart';
 import 'router.dart';
 
-
->>>>>>> Stashed changes
 class IumsApp extends ConsumerStatefulWidget {
   const IumsApp({super.key});
 
@@ -131,6 +130,13 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     push.configureHandlers(
       onNavigateRoute: (route) {
         if (!mounted) return;
+        if (Uri.tryParse(route)?.path == '/notices') {
+          final repository = ref.read(iumsRepositoryProvider);
+          if (repository is CachedIumsRepository) {
+            repository.requestForceRefresh([CachedIumsRepository.scopeNotices]);
+            ref.invalidate(noticesProvider);
+          }
+        }
         final session = ref.read(appSessionProvider);
         final router = ref.read(routerProvider);
         final currentPath =
@@ -139,7 +145,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
           ref.read(pendingDeepLinkRouteProvider.notifier).state = route;
           return;
         }
-        if (route.startsWith('/home')) {
+        if (route.startsWith('/home') || route == '/quizzes') {
           router.go(route);
         } else {
           router.push(route);
@@ -198,8 +204,19 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       ref.read(cgpaUnlockedProvider.notifier).state = false;
     } else if (state == AppLifecycleState.resumed) {
       _recordStudentPresence();
+      unawaited(
+        ref
+            .read(pushServiceProvider)
+            .syncTopics(
+              prefs: ref.read(notificationPrefsProvider),
+              sectionKey: ref.read(sectionKeyProvider),
+              followedClubIds: ref.read(followedClubIdsProvider),
+            ),
+      );
       final session = ref.read(appSessionProvider);
       if (session.isAuthenticated && !session.isDemo) {
+        unawaited(ref.read(myCoordinatedClubsProvider.notifier)
+            .recoverIfNeeded(forceRefresh: true));
         final quizState = ref.read(sectionSharedQuizzesProvider);
         if (quizState.hasError || !quizState.hasValue) {
           ref.read(userSectionCoordinatorProvider).clearServerConfirmation();
@@ -220,6 +237,21 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
 
+    ref.listen<int>(appSessionProvider.select((s) => s.sessionRevision), (
+      _,
+      _,
+    ) {
+      unawaited(
+        ref
+            .read(pushServiceProvider)
+            .syncTopics(
+              prefs: ref.read(notificationPrefsProvider),
+              sectionKey: ref.read(sectionKeyProvider),
+              followedClubIds: ref.read(followedClubIdsProvider),
+            ),
+      );
+    });
+
     ref.listen<String?>(sectionKeyProvider, (prev, next) {
       if (prev == next) return;
       ref.read(userSectionCoordinatorProvider).setDesiredSectionKey(next);
@@ -228,6 +260,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
         ref.read(pushServiceProvider).syncTopics(
               prefs: prefs,
               sectionKey: next,
+              followedClubIds: ref.read(followedClubIdsProvider),
             ),
       );
       if (next != null && next.isNotEmpty) {

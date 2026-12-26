@@ -7,15 +7,23 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/storage/cgpa_pin_store.dart';
 import '../../../design/theme/app_semantic_colors.dart';
-import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
+import 'amraust_intro_animation.dart';
 
-/// Calm flat Amraust splash screen (`01-splash`).
+/// Animated Amraust splash screen (`01-splash`).
 ///
-/// Green in light mode, true black in dark mode, with the Amraust wordmark
-/// and tagline. Transitions quickly so app startup never feels delayed.
+/// Green in light mode, true black in dark mode. Waits for the splash page and
+/// logo assets to finish decoding/painting before starting the 2.5-second
+/// intro motion so low-end phones still see the full animation.
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
+
+  /// Total duration of the intro motion graphics once playback starts.
+  static const Duration introDuration = Duration(milliseconds: 2500);
+
+  /// Brief settle delay after first painted frame before starting motion so
+  /// cold-start launch window handoff and shader compilation finish cleanly.
+  static const Duration settleDelay = Duration(milliseconds: 180);
 
   @override
   ConsumerState<SplashScreen> createState() => _SplashScreenState();
@@ -24,69 +32,115 @@ class SplashScreen extends ConsumerStatefulWidget {
 class _SplashScreenState extends ConsumerState<SplashScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late final Animation<double> _fadeIn;
+  Timer? _startTimer;
   Timer? _navTimer;
+  bool _introStarted = false;
+  bool _hasNavigated = false;
+  bool _reducedMotion = false;
+  AppSessionState? _initialSession;
+  bool _needsSetup = false;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 350),
-    );
-    _fadeIn = CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOut,
-    );
-    _controller.forward();
+      duration: SplashScreen.introDuration,
+    )..addStatusListener(_onAnimationStatus);
 
-    _navTimer = Timer(const Duration(milliseconds: 700), () async {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final session = ref.read(appSessionProvider);
-      if (!session.isAuthenticated) {
-        context.go('/login');
-        return;
-      }
-      if (!session.isDemo) {
+      final initial = ref.read(appSessionProvider);
+      _initialSession = initial;
+      if (initial.isAuthenticated && !initial.isDemo) {
         final prefs = ref.read(appPreferencesProvider);
-        final studentId = normalizeStudentAccountId(session.studentId) ??
-            normalizeStudentAccountId(session.identity?.studentId) ??
+        final studentId = normalizeStudentAccountId(initial.studentId) ??
+            normalizeStudentAccountId(initial.identity?.studentId) ??
             normalizeStudentAccountId(prefs?.lastStudentId) ??
             CgpaPinStore.defaultAccountKey;
-        var hasPin = false;
-        try {
-          hasPin = await ref.read(cgpaPinStoreProvider).hasPin(studentId);
-        } catch (_) {}
-        if (!mounted) return;
-        if (!hasPin) {
-          ref.read(needsCgpaPinSetupProvider.notifier).state = true;
-          context.go('/setup-pin');
-          return;
-        }
-        ref.read(needsCgpaPinSetupProvider.notifier).state = false;
+        unawaited(
+          shouldSetUpCgpaPin(
+            ref.read(cgpaPinStoreProvider),
+            studentId,
+          ).then((value) => _needsSetup = value),
+        );
       }
-      final pendingRoute = ref.read(pendingDeepLinkRouteProvider);
-      context.go('/home');
-      if (pendingRoute != null && pendingRoute.isNotEmpty) {
-        ref.read(pendingDeepLinkRouteProvider.notifier).state = null;
-        if (pendingRoute != '/home') {
-          context.push(pendingRoute);
-        }
-      }
+      unawaited(_beginWhenSplashReady());
     });
+  }
+
+  Future<void> _beginWhenSplashReady() async {
+    await AmraustIntroAnimation.precacheAssets(context);
+    if (!mounted || _introStarted) return;
+    WidgetsBinding.instance.scheduleFrame();
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || _introStarted) return;
+    _startTimer = Timer(SplashScreen.settleDelay, _startIntro);
+  }
+
+  void _startIntro() {
+    if (!mounted || _introStarted) return;
+    _introStarted = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _reducedMotion = true;
+      _controller.value = 1.0;
+      _navTimer ??= Timer(SplashScreen.introDuration, _navigateNext);
+      return;
+    }
+    _controller.forward(from: 0.0);
+  }
+
+  void _onAnimationStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && !_reducedMotion) {
+      _navigateNext();
+    }
+  }
+
+  void _navigateNext() {
+    if (!mounted || _hasNavigated) return;
+    _hasNavigated = true;
+    final session = ref.read(appSessionProvider);
+    if (!session.isAuthenticated) {
+      context.go('/login');
+      return;
+    }
+    final initial = _initialSession;
+    final shouldSetup = !session.isDemo &&
+        (initial != null && session == initial
+            ? _needsSetup
+            : ref.read(needsCgpaPinSetupProvider));
+    ref.read(needsCgpaPinSetupProvider.notifier).state = shouldSetup;
+    if (shouldSetup) {
+      context.go('/setup-pin');
+      return;
+    }
+    final pendingRoute = ref.read(pendingDeepLinkRouteProvider);
+    context.go(pendingRoute == '/quizzes' ? '/quizzes' : '/home');
+    if (pendingRoute != null && pendingRoute.isNotEmpty) {
+      ref.read(pendingDeepLinkRouteProvider.notifier).state = null;
+      if (pendingRoute != '/home' && pendingRoute != '/quizzes') {
+        context.push(pendingRoute);
+      }
+    }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (MediaQuery.disableAnimationsOf(context) && !_introStarted) {
+      _startTimer?.cancel();
+      _introStarted = true;
+      _reducedMotion = true;
       _controller.value = 1.0;
+      _navTimer ??= Timer(SplashScreen.introDuration, _navigateNext);
     }
   }
 
   @override
   void dispose() {
+    _startTimer?.cancel();
     _navTimer?.cancel();
+    _controller.removeStatusListener(_onAnimationStatus);
     _controller.dispose();
     super.dispose();
   }
@@ -95,52 +149,18 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   Widget build(BuildContext context) {
     final isDark = context.isDarkMode;
     final bg = isDark ? AmraustPalette.canvasDark : AmraustPalette.fillLight;
-    final logoAsset = isDark
-        ? 'assets/logo/logo-on-dark.png'
-        : 'assets/logo/logo-on-green.png';
 
     return Scaffold(
       backgroundColor: bg,
       body: SafeArea(
-        child: FadeTransition(
-          opacity: _fadeIn,
-          child: Column(
-            children: [
-              Expanded(
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 40),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 290),
-                      child: Image.asset(
-                        logoAsset,
-                        width: 290,
-                        fit: BoxFit.contain,
-                        semanticLabel: 'amraust',
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AmraustSpacing.pageSide,
-                  0,
-                  AmraustSpacing.pageSide,
-                  40,
-                ),
-                child: Text(
-                  'Made by students, for AUST students',
-                  textAlign: TextAlign.center,
-                  style: AmraustText.style(
-                    size: 16,
-                    weight: FontWeight.w500,
-                    height: 1.3,
-                    color: AmraustPalette.onFillMutedLight,
-                  ),
-                ),
-              ),
-            ],
+        child: Semantics(
+          label: 'amraust',
+          image: true,
+          child: Center(
+            child: AmraustIntroAnimation(
+              progress: _controller,
+              isDark: isDark,
+            ),
           ),
         ),
       ),

@@ -31,6 +31,13 @@ const TODAY = new Date().toISOString().slice(0, 10);
 
 let testEnv;
 
+it('denies direct client access to CGPA PIN records', async () => {
+  const db = testEnv.authenticatedContext('pin-student').firestore();
+  const record = doc(db, 'privateCgpaPins', 'pin-student');
+  await assertFails(getDoc(record));
+  await assertFails(setDoc(record, { record: 'client-controlled' }));
+});
+
 function futureTimestamp(daysAhead = 5) {
   return Timestamp.fromMillis(Date.now() + daysAhead * 24 * 60 * 60 * 1000);
 }
@@ -444,7 +451,7 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
     await assertFails(getDocs(collectionGroup(anonAdminDb, 'quizzes')));
   });
 
-  it('allows password-authenticated admin via admins/{uid} doc and custom claim', async () => {
+  it('requires a live allowlist entry and reserves destructive moderation for the Worker', async () => {
     await seedUser('student_1', SECTION_A, 0);
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
@@ -509,59 +516,38 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
       }),
     );
 
-    // Admin via custom claim can edit, withdraw, restore, clear reports, and delete.
-    const reportedRef = doc(
-      claimAdminDb,
-      'sections',
-      SECTION_B,
-      'quizzes',
-      'q_reported',
-    );
-    await assertSucceeds(
-      updateDoc(reportedRef, {
-        subjectName: 'EEE 2101 Revised',
-        topic: 'AC Circuits',
-      }),
-    );
-    await assertSucceeds(
-      updateDoc(reportedRef, {
-        status: 'withdrawn',
-        withdrawnAt: serverTimestamp(),
-      }),
-    );
-    await assertSucceeds(
-      updateDoc(reportedRef, {
-        status: 'active',
-        withdrawnAt: null,
-        reportCount: 0,
-      }),
-    );
-    await assertSucceeds(
-      getDocs(
-        collection(
-          claimAdminDb,
-          'sections',
-          SECTION_B,
-          'quizzes',
-          'q_reported',
-          'reports',
-        ),
-      ),
-    );
-    await assertSucceeds(
-      deleteDoc(
-        doc(
-          claimAdminDb,
-          'sections',
-          SECTION_B,
-          'quizzes',
-          'q_reported',
-          'reports',
-          'reporter_1',
-        ),
-      ),
-    );
-    await assertSucceeds(deleteDoc(reportedRef));
+    // The allowlist is the authority even when a cached ID token has the admin claim.
+    await assertFails(getDocs(collection(claimAdminDb, 'users')));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'admins', 'admin_claim'), { active: true });
+      await setDoc(doc(db, 'feedback', 'submission'), { status: 'open' });
+      await setDoc(doc(db, 'adminAuditLogs', 'event'), { action: 'quiz.move' });
+    });
+    await assertSucceeds(getDocs(collection(claimAdminDb, 'users')));
+    await assertSucceeds(getDocs(collection(claimAdminDb, 'feedback')));
+    await assertSucceeds(getDocs(collection(claimAdminDb, 'adminAuditLogs')));
+    await assertFails(updateDoc(doc(claimAdminDb, 'feedback', 'submission'), { status: 'resolved' }));
+    await assertFails(setDoc(doc(claimAdminDb, 'adminAuditLogs', 'forged'), { action: 'quiz.move' }));
+    const studentDb = testEnv.authenticatedContext('student_1').firestore();
+    await assertFails(getDocs(collection(studentDb, 'feedback')));
+    await assertFails(getDocs(collection(studentDb, 'adminAuditLogs')));
+
+    const quiz = doc(claimAdminDb, 'sections', SECTION_B, 'quizzes', 'q_reported');
+    const report = doc(quiz, 'reports', 'reporter_1');
+    await assertSucceeds(updateDoc(quiz, { subjectName: 'EEE 2101 Revised' }));
+    await assertSucceeds(updateDoc(quiz, { status: 'withdrawn', withdrawnAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(quiz, { status: 'active', withdrawnAt: null }));
+    await assertFails(updateDoc(quiz, { reportCount: 0 }));
+    await assertSucceeds(getDoc(report));
+    await assertFails(deleteDoc(report));
+    await assertFails(deleteDoc(quiz));
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'admins', 'admin_claim'), { active: false });
+    });
+    await assertFails(getDocs(collection(claimAdminDb, 'users')));
+    await assertFails(getDocs(collection(claimAdminDb, 'feedback')));
   });
 });
 

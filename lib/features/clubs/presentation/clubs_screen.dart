@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,7 +19,9 @@ import 'coordinator_providers.dart';
 
 /// Student Clubs feed (`26-clubs`) and coordinator state (`33-clubs-admin`).
 class ClubsScreen extends ConsumerStatefulWidget {
-  const ClubsScreen({super.key});
+  const ClubsScreen({super.key, this.isTab = false});
+
+  final bool isTab;
 
   @override
   ConsumerState<ClubsScreen> createState() => _ClubsScreenState();
@@ -25,6 +29,16 @@ class ClubsScreen extends ConsumerStatefulWidget {
 
 class _ClubsScreenState extends ConsumerState<ClubsScreen> {
   String? _selectedClubId;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final notifier = ref.read(myCoordinatedClubsProvider.notifier);
+      unawaited(notifier.recoverIfNeeded(forceRefresh: true));
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,41 +57,48 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(
-        10,
+        widget.isTab ? AmraustSpacing.pageSide : 10,
         isLargeTablet ? 20 : 10,
         AmraustSpacing.pageSide,
         10,
       ),
       child: Row(
         children: [
-          Semantics(
-            button: true,
-            label: 'Back',
-            child: Tooltip(
-              message: 'Back',
-              child: InkWell(
-                onTap: () => Navigator.of(context).maybePop(),
-                customBorder: const CircleBorder(),
-                child: SizedBox(
-                  width: AmraustSizes.touchMin,
-                  height: AmraustSizes.touchMin,
-                  child: Center(
-                    child: AmraustIcon('back', size: 24, color: semantic.ink),
+          if (!widget.isTab) ...[
+            Semantics(
+              button: true,
+              label: 'Back',
+              child: Tooltip(
+                message: 'Back',
+                child: InkWell(
+                  onTap: () => Navigator.of(context).maybePop(),
+                  customBorder: const CircleBorder(),
+                  child: SizedBox(
+                    width: AmraustSizes.touchMin,
+                    height: AmraustSizes.touchMin,
+                    child: Center(
+                      child: AmraustIcon('back', size: 24, color: semantic.ink),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 4),
+            const SizedBox(width: 4),
+          ],
           Expanded(
             child: Text(
               'Clubs',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AmraustText.pageTitle(
-                isTablet: isLargeTablet,
-                color: semantic.ink,
-              ),
+              style: widget.isTab
+                  ? AmraustText.tabTitle(
+                      isTablet: isLargeTablet,
+                      color: semantic.ink,
+                    )
+                  : AmraustText.pageTitle(
+                      isTablet: isLargeTablet,
+                      color: semantic.ink,
+                    ),
             ),
           ),
           const SizedBox(width: 8),

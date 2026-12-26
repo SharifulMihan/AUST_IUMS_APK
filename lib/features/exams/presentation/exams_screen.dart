@@ -50,7 +50,9 @@ class _CourseOption {
 /// `19-quiz-duplicate`, `20-quiz-options`, `21-report-quiz`, and
 /// `51-empty-quizzes`.
 class ExamsScreen extends ConsumerWidget {
-  const ExamsScreen({super.key});
+  const ExamsScreen({super.key, this.isTab = false});
+
+  final bool isTab;
 
   List<_CourseOption> _buildCourseOptions(
     List<RoutineClass> routine,
@@ -287,13 +289,14 @@ class ExamsScreen extends ConsumerWidget {
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(
-        10,
-        isLargeTablet ? 20 : 10,
+        isTab ? AmraustSpacing.pageSide : 10,
+        isLargeTablet ? 16 : 6,
         16,
-        isLargeTablet ? 14 : 10,
+        4,
       ),
       child: Row(
         children: [
+          if (!isTab) ...[
           Semantics(
             button: true,
             label: 'Back',
@@ -319,6 +322,7 @@ class ExamsScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 4),
+          ],
           Expanded(
             child: Text(
               'Exams and quizzes',
@@ -328,16 +332,6 @@ class ExamsScreen extends ConsumerWidget {
               ),
             ),
           ),
-          if (upcomingQuizzes.isNotEmpty || majorExams.isNotEmpty) ...[
-            const SizedBox(width: 8),
-            AmraustButton(
-              label: 'Quiz',
-              iconName: 'plus',
-              compact: true,
-              expanded: false,
-              onPressed: () => _openScheduleQuizSheet(context, ref),
-            ),
-          ],
         ],
       ),
     );
@@ -377,12 +371,15 @@ class ExamsScreen extends ConsumerWidget {
     final quizSection = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        const AmraustSectionTitle(
+          title: 'Quizzes', topPadding: 0, horizontalPadding: 0,
+        ),
         if (upcomingQuizzes.isEmpty)
           AmraustCard(
             color: semantic.card,
             radius: AmraustRadii.hero,
             margin: EdgeInsets.zero,
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(12),
             child: _EmptyQuizzesBlock(
               compact: true,
               sectionHint: identity?.section.trim().isNotEmpty == true
@@ -400,7 +397,7 @@ class ExamsScreen extends ConsumerWidget {
                   _openQuizOptions(context, ref, upcomingQuizzes[i]),
             ),
             if (i < upcomingQuizzes.length - 1)
-              const SizedBox(height: AmraustSpacing.betweenCards),
+              const SizedBox(height: 7),
           ],
         ],
         if (pastPrivateQuizzes.isNotEmpty) ...[
@@ -432,7 +429,7 @@ class ExamsScreen extends ConsumerWidget {
               )
             : LayoutBuilder(
                 builder: (context, constraints) {
-                  if (constraints.maxWidth < 300) {
+                  if (constraints.maxWidth < 250) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -481,7 +478,7 @@ class ExamsScreen extends ConsumerWidget {
       children: [
         AmraustSectionTitle(
           title: '${calendar.termLabel} calendar',
-          topPadding: isLargeTablet ? 0 : AmraustSpacing.sectionTop,
+          topPadding: isLargeTablet ? 0 : 10,
           horizontalPadding: 0,
         ),
         for (final event in calendar.milestones)
@@ -490,6 +487,15 @@ class ExamsScreen extends ConsumerWidget {
     );
 
     return Scaffold(
+      floatingActionButton: upcomingQuizzes.isEmpty
+          ? null
+          : AmraustButton(
+              label: 'Add quiz',
+              iconName: 'plus',
+              compact: true,
+              expanded: false,
+              onPressed: () => _openScheduleQuizSheet(context, ref),
+            ),
       body: SafeArea(
         bottom: false,
         child: Column(
@@ -502,7 +508,7 @@ class ExamsScreen extends ConsumerWidget {
                         AmraustSpacing.pageSide,
                         4,
                         AmraustSpacing.pageSide,
-                        32,
+                        82,
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -513,8 +519,8 @@ class ExamsScreen extends ConsumerWidget {
                               children: [
                                 quizSection,
                                 if (majorExams.isNotEmpty) ...[
-                                  const SizedBox(
-                                    height: AmraustSpacing.betweenCards,
+                                  const AmraustSectionTitle(
+                                    title: 'Exams', topPadding: 10, horizontalPadding: 0,
                                   ),
                                   majorExamRow,
                                 ],
@@ -531,7 +537,7 @@ class ExamsScreen extends ConsumerWidget {
                         AmraustSpacing.pageSide,
                         4,
                         AmraustSpacing.pageSide,
-                        32,
+                        82,
                       ),
                       child: AdaptiveContent(
                         maxWidth: 640,
@@ -540,8 +546,8 @@ class ExamsScreen extends ConsumerWidget {
                           children: [
                             quizSection,
                             if (majorExams.isNotEmpty) ...[
-                              const SizedBox(
-                                height: AmraustSpacing.betweenCards,
+                              const AmraustSectionTitle(
+                                title: 'Exams', topPadding: 10, horizontalPadding: 0,
                               ),
                               majorExamRow,
                             ],
@@ -579,8 +585,8 @@ class _EmptyQuizzesBlock extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          width: compact ? 58 : 76,
-          height: compact ? 58 : 76,
+          width: compact ? 38 : 76,
+          height: compact ? 38 : 76,
           decoration: BoxDecoration(
             color: isDark && compact ? semantic.raisedTile : semantic.tint,
             shape: BoxShape.circle,
@@ -588,34 +594,35 @@ class _EmptyQuizzesBlock extends StatelessWidget {
           alignment: Alignment.center,
           child: AmraustIcon(
             'timer',
-            size: compact ? 28 : 38,
+            size: compact ? 20 : 38,
             color: semantic.action,
           ),
         ),
-        SizedBox(height: compact ? 14 : 20),
+        SizedBox(height: compact ? 7 : 20),
         Text(
           'No quizzes yet',
           style: AmraustText.style(
-            size: compact ? 24 : 30,
+            size: compact ? 18 : 30,
             weight: FontWeight.w700,
             height: 1.12,
             color: semantic.ink,
           ),
         ),
-        const SizedBox(height: 8),
+        SizedBox(height: compact ? 4 : 8),
         Text(
           sectionHint,
           style: AmraustText.style(
-            size: compact ? 15.5 : 17.5,
+            size: compact ? 13.5 : 17.5,
             weight: FontWeight.w400,
             height: 1.42,
             color: semantic.inkMuted,
           ),
         ),
-        SizedBox(height: compact ? 16 : 22),
+        SizedBox(height: compact ? 8 : 22),
         AmraustButton(
           label: 'Add a quiz',
           iconName: 'plus',
+          compact: compact,
           onPressed: onAdd,
         ),
       ],
@@ -658,9 +665,11 @@ class _CalendarMilestoneRow extends StatelessWidget {
     return Opacity(
       opacity: isDone ? 0.55 : 1.0,
       child: AmraustRow(
-        padding: const EdgeInsets.symmetric(vertical: AmraustSpacing.rowVertical),
+        padding: const EdgeInsets.symmetric(vertical: 4),
         leading: AmraustLeadTile(
           primaryText: day,
+          width: 48,
+          height: 42,
           secondaryText: month,
           highlighted: status == ExamStatus.ongoing,
           muted: isDone,

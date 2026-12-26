@@ -22,7 +22,7 @@ abstract final class AppTheme {
 
     final colorScheme = ColorScheme(
       brightness: brightness,
-      primary: isDark ? AmraustPalette.actionDark : AmraustPalette.fillLight,
+      primary: isDark ? AmraustPalette.actionDark : semantic.fill,
       onPrimary: isDark ? AmraustPalette.onHighlight : Colors.white,
       primaryContainer: semantic.tint,
       onPrimaryContainer: semantic.action,

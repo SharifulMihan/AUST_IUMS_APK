@@ -274,6 +274,25 @@ function encodeRelPath(relPath: string): string {
   return relPath.split('/').map(encodeURIComponent).join('/');
 }
 
+function coordinatorLinkPath(clubId: string, studentHash: string): string {
+  return `clubCoordinatorLinks/${clubId}_${studentHash}`;
+}
+
+function membershipMatches(coord: FirestoreDoc | null, link: FirestoreDoc | null): boolean {
+  return getBool(coord, 'active') &&
+    (!link || (getBool(link, 'active') &&
+      getString(coord, 'membershipId') === getString(link, 'membershipId')));
+}
+
+async function hasCoordinatorAccess(
+  ctx: ResolvedContext, clubId: string, coord: FirestoreDoc | null, transaction?: string,
+): Promise<boolean> {
+  if (!getBool(coord, 'active')) return false;
+  const hash = getString(coord, 'studentHash');
+  const link = hash ? await fsGetDoc(ctx, coordinatorLinkPath(clubId, hash), transaction) : null;
+  return membershipMatches(coord, link);
+}
+
 async function fsGetDoc(
   ctx: ResolvedContext,
   relPath: string,
@@ -477,6 +496,27 @@ function writeSet(
   };
 }
 
+function updateFields(
+  doc: FirestoreDoc, data: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    update: { name: doc.name, fields: encodeFields(data) },
+    updateMask: { fieldPaths: Object.keys(data) },
+  };
+}
+
+function writeAdminAudit(
+  ctx: ResolvedContext,
+  actorUid: string,
+  action: string,
+  target: string,
+  destination: string | null = null,
+): Record<string, unknown> {
+  return writeSet(ctx, `adminAuditLogs/${crypto.randomUUID()}`, {
+    actorUid, action, target, destination, createdAt: ctx.now,
+  });
+}
+
 async function isAdminUserInFs(ctx: ResolvedContext, uid: string): Promise<boolean> {
   const doc = await fsGetDoc(ctx, `admins/${uid}`);
   return getBool(doc, 'active');
@@ -526,15 +566,6 @@ async function hashClientIp(secret: string, ip: string): Promise<string> {
 
 async function hashCoordinatorStudent(secret: string, studentId: string): Promise<string> {
   return hmacSha256Hex(secret, `club-coord-student:v1:${studentId.trim().toLowerCase()}`);
-}
-
-async function resolveCoordStudentHash(env: Env, coordDoc: FirestoreDoc): Promise<string> {
-  const existing = getString(coordDoc, 'studentHash').trim().toLowerCase();
-  if (existing) return existing;
-  const studentId = getString(coordDoc, 'studentId').trim();
-  const secret = (env.CLUB_CODE_SECRET ?? '').trim();
-  if (!studentId || !secret) return '';
-  return hashCoordinatorStudent(secret, studentId);
 }
 
 function extractIumsToken(request: Request, body?: Record<string, unknown>): string {
@@ -604,7 +635,7 @@ async function fetchIumsStudentId(url: string, cleanToken: string): Promise<Iums
   }
 }
 
-async function defaultVerifyIumsToken(iumsToken: string): Promise<IumsVerifyResult> {
+export async function defaultVerifyIumsToken(iumsToken: string): Promise<IumsVerifyResult> {
   const cleanToken = iumsToken.trim();
   if (!cleanToken || cleanToken.length > 2048) {
     return { status: 'invalid' };
@@ -930,6 +961,20 @@ async function resolveAuthAndContext(
     throw new HttpError(403, { error: 'Forbidden' });
   }
 
+  const ctx = await createContext(env, new URL(request.url).origin, deps);
+  if (requireAdmin) {
+    const allowed = await isAdminUserInFs(ctx, verified.uid);
+    if (!allowed) {
+      throw new HttpError(403, { error: 'Admin access required' });
+    }
+  }
+
+  return { verified, ctx };
+}
+
+async function createContext(
+  env: Env, origin: string, deps?: ClubHandlerDeps,
+): Promise<ResolvedContext> {
   const getTokenFn = deps?.getAccessToken ?? getGoogleAccessToken;
   const accessToken = await getTokenFn(env);
   const firestoreBaseUrl = (deps?.firestoreBaseUrl ?? DEFAULT_FIRESTORE_BASE_URL).replace(
@@ -939,11 +984,11 @@ async function resolveAuthAndContext(
   const projectId = env.FIREBASE_PROJECT_ID;
   const docsPrefix = `projects/${projectId}/databases/(default)/documents`;
   const documentsRoot = `${firestoreBaseUrl}/${docsPrefix}`;
-  const ctx: ResolvedContext = {
+  return {
     env,
     projectId,
     token: accessToken,
-    origin: new URL(request.url).origin,
+    origin,
     firestoreBaseUrl,
     documentsRoot,
     docsPrefix,
@@ -953,14 +998,6 @@ async function resolveAuthAndContext(
     now: (deps?.now ?? (() => new Date()))(),
   };
 
-  if (requireAdmin) {
-    const allowed = await isAdminUserInFs(ctx, verified.uid);
-    if (!allowed) {
-      throw new HttpError(403, { error: 'Admin access required' });
-    }
-  }
-
-  return { verified, ctx };
 }
 
 interface TryState {
@@ -1079,22 +1116,14 @@ async function handleVerifyOrJoinCode(
 
   const rawDisplayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
   const incomingDisplayName = rawDisplayName.slice(0, 80);
-  const rawStudentId = typeof body.studentId === 'string' ? body.studentId.trim() : '';
-  const incomingStudentId = rawStudentId.slice(0, 32);
   const rawDepartment = typeof body.department === 'string' ? body.department.trim() : '';
   const incomingDepartment = rawDepartment.slice(0, 48);
 
   let verifiedStudentId = '';
   let verifiedStudentHash = '';
   if (join) {
-    const iumsToken = extractIumsToken(request, body);
-    if (iumsToken) {
-      const check = await ctx.verifyIumsToken(iumsToken);
-      if (check.status === 'ok') {
-        verifiedStudentId = check.studentId;
-        verifiedStudentHash = await hashCoordinatorStudent(secret, verifiedStudentId);
-      }
-    }
+    verifiedStudentId = await requireCoordinatorStudent(request, body, ctx);
+    verifiedStudentHash = await hashCoordinatorStudent(secret, verifiedStudentId);
   }
 
   const ipHash = await hashClientIp(secret, extractClientIp(request));
@@ -1183,65 +1212,32 @@ async function handleVerifyOrJoinCode(
 
     const coordPath = `clubs/${club.id}/coordinators/${verified.uid}`;
     const existingCoord = await fsGetDoc(ctx, coordPath, tx);
-    const alreadyJoined = existingCoord !== null && getBool(existingCoord, 'active');
-    const joinedAt = alreadyJoined
-      ? (getTimestamp(existingCoord, 'joinedAt') ?? ctx.now)
-      : ctx.now;
-    const displayName = incomingDisplayName || getString(existingCoord, 'displayName');
-    const studentId =
-      verifiedStudentId || incomingStudentId || getString(existingCoord, 'studentId');
-    const department = incomingDepartment || getString(existingCoord, 'department');
-    const studentHash = verifiedStudentHash || getString(existingCoord, 'studentHash');
-
-    const writes: Array<Record<string, unknown>> = [
-      writeSet(ctx, coordPath, {
-        active: true,
-        joinedAt,
-        displayName,
-        studentId,
-        department,
-        ...(studentHash ? { studentHash } : {}),
+    const linkPath = coordinatorLinkPath(club.id, verifiedStudentHash);
+    const existingLink = await fsGetDoc(ctx, linkPath, tx);
+    const linked = getBool(existingLink, 'active');
+    const sameDeviceMembership = !existingLink &&
+      getBool(existingCoord, 'active') && isLegacyMember(existingCoord, verifiedStudentId);
+    const membership = {
+      active: true,
+      studentHash: verifiedStudentHash,
+      studentId: verifiedStudentId,
+      membershipId: linked ? getString(existingLink, 'membershipId') : crypto.randomUUID(),
+      joinedAt: getTimestamp(linked ? existingLink : (sameDeviceMembership ? existingCoord : null), 'joinedAt') ?? ctx.now,
+      displayName: incomingDisplayName || getString(existingLink, 'displayName') ||
+        (sameDeviceMembership ? getString(existingCoord, 'displayName') : ''),
+      department: incomingDepartment || getString(existingLink, 'department') ||
+        (sameDeviceMembership ? getString(existingCoord, 'department') : ''),
+    };
+    const writes = [
+      writeSet(ctx, coordPath, membership),
+      writeSet(ctx, linkPath, {
+        ...membership, clubId: club.id, currentUid: verified.uid, updatedAt: ctx.now,
       }),
     ];
 
-    if (studentHash) {
-      const linkPath = `clubCoordinatorLinks/${club.id}_${studentHash}`;
-      const existingLink = await fsGetDoc(ctx, linkPath, tx);
-      const oldUid = getString(existingLink, 'currentUid');
-      if (oldUid && oldUid !== verified.uid) {
-        const oldCoordPath = `clubs/${club.id}/coordinators/${oldUid}`;
-        const oldCoord = await fsGetDoc(ctx, oldCoordPath, tx);
-        if (oldCoord && getBool(oldCoord, 'active')) {
-          writes.push(
-            writeSet(ctx, oldCoordPath, {
-              active: false,
-              joinedAt: getTimestamp(oldCoord, 'joinedAt') ?? joinedAt,
-              displayName: getString(oldCoord, 'displayName'),
-              studentId: getString(oldCoord, 'studentId'),
-              department: getString(oldCoord, 'department'),
-              studentHash,
-            }),
-          );
-        }
-      }
-      writes.push(
-        writeSet(ctx, linkPath, {
-          clubId: club.id,
-          studentHash,
-          active: true,
-          currentUid: verified.uid,
-          joinedAt,
-          displayName,
-          studentId,
-          department,
-          updatedAt: ctx.now,
-        }),
-      );
-    }
-
     return {
       writes,
-      value: { ok: true, alreadyJoined, club },
+      value: { ok: true, alreadyJoined: linked || sameDeviceMembership, club },
     };
   });
 
@@ -1263,6 +1259,37 @@ async function readOptionalJsonBody(request: Request): Promise<Record<string, un
   }
 }
 
+async function requireCoordinatorStudent(
+  request: Request, body: Record<string, unknown>, ctx: ResolvedContext,
+): Promise<string> {
+  const token = extractIumsToken(request, body);
+  if (!token) {
+    throw new HttpError(400, {
+      error: 'Sign in to IUMS to link your coordinator access to your student account.',
+      code: 'missing_iums_token',
+    });
+  }
+  const identity = await ctx.verifyIumsToken(token);
+  if (identity.status === 'invalid') {
+    throw new HttpError(401, {
+      error: 'Your IUMS session expired. Sign in again to sync your coordinator access.',
+      code: 'iums_token_invalid',
+    });
+  }
+  if (identity.status === 'unavailable') {
+    throw new HttpError(503, {
+      error: 'Could not verify AUST IUMS session right now',
+      code: 'iums_unavailable',
+    });
+  }
+  return identity.studentId;
+}
+
+function isLegacyMember(doc: FirestoreDoc | null, verifiedStudentId: string): boolean {
+  const studentId = getString(doc, 'studentId').trim().toLowerCase();
+  return studentId === '' || studentId === verifiedStudentId.trim().toLowerCase();
+}
+
 async function handleRecoverCoordinatorAccess(
   request: Request,
   env: Env,
@@ -1271,254 +1298,70 @@ async function handleRecoverCoordinatorAccess(
   const { verified, ctx } = await resolveAuthAndContext(request, env, deps, false);
   const secret = requireClubCodeSecret(env);
   const body = await readOptionalJsonBody(request);
-  const incomingDisplayName =
-    typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 80) : '';
-  const incomingDepartment =
-    typeof body.department === 'string' ? body.department.trim().slice(0, 48) : '';
-
-  const iumsToken = extractIumsToken(request, body);
-  if (!iumsToken) {
-    throw new HttpError(400, {
-      error: 'IUMS session token is required',
-      code: 'missing_iums_token',
-    });
-  }
-
-  const iumsCheck = await ctx.verifyIumsToken(iumsToken);
-  if (iumsCheck.status === 'invalid') {
-    throw new HttpError(401, {
-      error: 'IUMS session expired. Sign in again to restore your clubs.',
-      code: 'iums_token_invalid',
-    });
-  }
-  if (iumsCheck.status === 'unavailable') {
-    throw new HttpError(503, {
-      error: 'Could not verify AUST IUMS session right now',
-      code: 'iums_unavailable',
-    });
-  }
-
-  const verifiedStudentId = iumsCheck.studentId;
-  const studentHash = await hashCoordinatorStudent(secret, verifiedStudentId);
-
+  const studentId = await requireCoordinatorStudent(request, body, ctx);
+  const studentHash = await hashCoordinatorStudent(secret, studentId);
+  const displayName = typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 80) : '';
+  const department = typeof body.department === 'string' ? body.department.trim().slice(0, 48) : '';
   const clubDocs = await fsRunQuery(ctx, '', {
     from: [{ collectionId: 'clubs' }],
-    where: {
-      fieldFilter: {
-        field: { fieldPath: 'active' },
-        op: 'EQUAL',
-        value: { booleanValue: true },
-      },
-    },
+    where: equalityFilter('active', { booleanValue: true }),
   });
-
-  if (clubDocs.length === 0) {
-    return json({ ok: true, recoveredClubIds: [], activeClubIds: [] });
-  }
-
-  const clubIds = clubDocs.map((d) => docIdFromName(d.name).toLowerCase());
-  const readPaths: string[] = [];
-  for (const clubId of clubIds) {
-    readPaths.push(`clubCoordinatorLinks/${clubId}_${studentHash}`);
-    readPaths.push(`clubs/${clubId}/coordinators/${verified.uid}`);
-  }
-  const initialDocs = await fsBatchGet(ctx, readPaths);
-
+  const clubIds = clubDocs.map(doc => docIdFromName(doc.name));
+  const pathsFor = (clubId: string) => ({
+    linkPath: coordinatorLinkPath(clubId, studentHash),
+    coordPath: 'clubs/' + clubId + '/coordinators/' + verified.uid,
+  });
+  const initialDocs = await fsBatchGet(ctx, clubIds.flatMap(id => Object.values(pathsFor(id))));
   const recoveredClubIds: string[] = [];
   const activeClubIds: string[] = [];
 
   for (const clubId of clubIds) {
-    const linkPath = `clubCoordinatorLinks/${clubId}_${studentHash}`;
-    const myCoordPath = `clubs/${clubId}/coordinators/${verified.uid}`;
-    const linkDoc = initialDocs.get(linkPath) ?? null;
-    const myCoordDoc = initialDocs.get(myCoordPath) ?? null;
-
-    if (linkDoc && !getBool(linkDoc, 'active')) {
-      // Explicitly left or revoked by admin — never auto-restore.
-      continue;
-    }
-
-    if (linkDoc && getBool(linkDoc, 'active')) {
-      if (
-        getString(linkDoc, 'currentUid') === verified.uid &&
-        myCoordDoc &&
-        getBool(myCoordDoc, 'active')
-      ) {
-        activeClubIds.push(clubId);
-        continue;
-      }
-
-      const restored = await runTransaction<boolean>(ctx, async (tx) => {
-        const freshLink = await fsGetDoc(ctx, linkPath, tx);
-        if (!freshLink || !getBool(freshLink, 'active')) {
-          return { writes: [], value: false };
-        }
-        const oldUid = getString(freshLink, 'currentUid');
-        const paths = [myCoordPath];
-        if (oldUid && oldUid !== verified.uid) {
-          paths.push(`clubs/${clubId}/coordinators/${oldUid}`);
-        }
-        const txDocs = await fsBatchGet(ctx, paths, tx);
-        const joinedAt = getTimestamp(freshLink, 'joinedAt') ?? ctx.now;
-        const displayName = getString(freshLink, 'displayName') || incomingDisplayName;
-        const department = getString(freshLink, 'department') || incomingDepartment;
-
-        const writes: Array<Record<string, unknown>> = [
-          writeSet(ctx, myCoordPath, {
-            active: true,
-            joinedAt,
-            displayName,
-            studentId: verifiedStudentId,
-            department,
-            studentHash,
-          }),
-          writeSet(ctx, linkPath, {
-            clubId,
-            studentHash,
-            active: true,
-            currentUid: verified.uid,
-            joinedAt,
-            displayName,
-            studentId: verifiedStudentId,
-            department,
-            updatedAt: ctx.now,
-          }),
-        ];
-        if (oldUid && oldUid !== verified.uid) {
-          const oldCoordPath = `clubs/${clubId}/coordinators/${oldUid}`;
-          const oldCoord = txDocs.get(oldCoordPath) ?? null;
-          if (oldCoord && getBool(oldCoord, 'active')) {
-            writes.push(
-              writeSet(ctx, oldCoordPath, {
-                active: false,
-                joinedAt: getTimestamp(oldCoord, 'joinedAt') ?? joinedAt,
-                displayName: getString(oldCoord, 'displayName'),
-                studentId: getString(oldCoord, 'studentId'),
-                department: getString(oldCoord, 'department'),
-                studentHash,
-              }),
-            );
-          }
-        }
-        return { writes, value: true };
-      });
-
-      if (restored) {
-        recoveredClubIds.push(clubId);
-        activeClubIds.push(clubId);
-      }
-      continue;
-    }
-
-    // Case C: Legacy migration for coordinators joined before clubCoordinatorLinks existed.
-    const activeCoords = await fsRunQuery(ctx, `clubs/${clubId}`, {
-      from: [{ collectionId: 'coordinators' }],
-      where: {
-        fieldFilter: {
-          field: { fieldPath: 'active' },
-          op: 'EQUAL',
-          value: { booleanValue: true },
-        },
-      },
-    });
-    const matched = activeCoords.filter((doc) => {
-      const docStudentId = getString(doc, 'studentId').trim().toLowerCase();
-      if (docStudentId === verifiedStudentId.toLowerCase()) return true;
-      return docIdFromName(doc.name) === verified.uid && docStudentId === '';
-    });
-    if (matched.length === 0) continue;
-
-    const matchedPaths = matched.map((d) => `clubs/${clubId}/coordinators/${docIdFromName(d.name)}`);
-    const migrated = await runTransaction<{ migrated: boolean; wasAlreadyMine: boolean }>(
-      ctx,
-      async (tx) => {
-        const txPaths = [linkPath, myCoordPath, ...matchedPaths];
-        const uniquePaths = [...new Set(txPaths)];
-        const txDocs = await fsBatchGet(ctx, uniquePaths, tx);
-        if (txDocs.get(linkPath) !== null) {
-          return { writes: [], value: { migrated: false, wasAlreadyMine: false } };
-        }
-        const stillActive = matchedPaths
-          .map((p) => txDocs.get(p) ?? null)
-          .filter((d): d is FirestoreDoc => d !== null && getBool(d, 'active'));
-        if (stillActive.length === 0) {
-          return { writes: [], value: { migrated: false, wasAlreadyMine: false } };
-        }
-
-        const existingMyDoc = txDocs.get(myCoordPath) ?? null;
-        const wasAlreadyMine = existingMyDoc !== null && getBool(existingMyDoc, 'active');
-
-        let earliestJoinedAt: Date = ctx.now;
-        let hasJoinedAt = false;
-        let displayName = '';
-        let department = '';
-        for (const doc of stillActive) {
-          const ts = getTimestamp(doc, 'joinedAt');
-          if (ts && (!hasJoinedAt || ts.getTime() < earliestJoinedAt.getTime())) {
-            earliestJoinedAt = ts;
-            hasJoinedAt = true;
-          }
-          if (!displayName) {
-            displayName = getString(doc, 'displayName').trim();
-          }
-          if (!department) {
-            department = getString(doc, 'department').trim();
-          }
-        }
-        displayName = displayName || incomingDisplayName;
-        department = department || incomingDepartment;
-
-        const writes: Array<Record<string, unknown>> = [
-          writeSet(ctx, myCoordPath, {
-            active: true,
-            joinedAt: earliestJoinedAt,
-            displayName,
-            studentId: verifiedStudentId,
-            department,
-            studentHash,
-          }),
-          writeSet(ctx, linkPath, {
-            clubId,
-            studentHash,
-            active: true,
-            currentUid: verified.uid,
-            joinedAt: earliestJoinedAt,
-            displayName,
-            studentId: verifiedStudentId,
-            department,
-            updatedAt: ctx.now,
-          }),
-        ];
-
-        for (const doc of stillActive) {
-          const docUid = docIdFromName(doc.name);
-          if (docUid === verified.uid) continue;
-          writes.push(
-            writeSet(ctx, `clubs/${clubId}/coordinators/${docUid}`, {
-              active: false,
-              joinedAt: getTimestamp(doc, 'joinedAt') ?? earliestJoinedAt,
-              displayName: getString(doc, 'displayName'),
-              studentId: getString(doc, 'studentId'),
-              department: getString(doc, 'department'),
-              studentHash,
-            }),
-          );
-        }
-
-        return { writes, value: { migrated: true, wasAlreadyMine } };
-      },
-    );
-
-    if (migrated.migrated) {
-      if (!migrated.wasAlreadyMine) {
-        recoveredClubIds.push(clubId);
-      }
+    const { linkPath, coordPath } = pathsFor(clubId);
+    const link = initialDocs.get(linkPath) ?? null;
+    const coord = initialDocs.get(coordPath) ?? null;
+    if (link && !getBool(link, 'active')) continue;
+    if (link && getString(coord, 'studentHash') === studentHash && membershipMatches(coord, link)) {
       activeClubIds.push(clubId);
+      continue;
     }
+    // Historical client-supplied student IDs are only used with the original
+    // Firebase session. Fresh IUMS proof can then establish the account link.
+    if (!link && (!getBool(coord, 'active') || !isLegacyMember(coord, studentId))) continue;
+    const result = await runTransaction(ctx, async tx => {
+      const clubPath = 'clubs/' + clubId;
+      const docs = await fsBatchGet(ctx, [clubPath, linkPath, coordPath], tx);
+      const currentLink = docs.get(linkPath) ?? null;
+      const currentCoord = docs.get(coordPath) ?? null;
+      if (!getBool(docs.get(clubPath) ?? null, 'active') ||
+          (currentLink && !getBool(currentLink, 'active')) ||
+          (!currentLink && (!getBool(currentCoord, 'active') || !isLegacyMember(currentCoord, studentId)))) {
+        return { writes: [], value: null };
+      }
+      const source = currentLink ?? currentCoord;
+      const membership = {
+        active: true,
+        studentId,
+        studentHash,
+        membershipId: currentLink ? getString(currentLink, 'membershipId') : crypto.randomUUID(),
+        joinedAt: getTimestamp(source, 'joinedAt') ?? ctx.now,
+        displayName: getString(source, 'displayName') || displayName,
+        department: getString(source, 'department') || department,
+      };
+      const writes = [writeSet(ctx, coordPath, membership)];
+      if (!currentLink) {
+        writes.push(writeSet(ctx, linkPath, {
+          ...membership, clubId, currentUid: verified.uid, updatedAt: ctx.now,
+        }));
+      }
+      return { writes, value: { recovered: !membershipMatches(currentCoord, currentLink) } };
+    });
+    if (!result) continue;
+    activeClubIds.push(clubId);
+    if (result.recovered) recoveredClubIds.push(clubId);
   }
-
   return json({ ok: true, recoveredClubIds, activeClubIds });
 }
+
 
 async function handleLeaveClub(
   request: Request,
@@ -1532,40 +1375,10 @@ async function handleLeaveClub(
 
   await runTransaction(ctx, async (tx) => {
     const existing = await fsGetDoc(ctx, coordPath, tx);
-    if (!existing || !getBool(existing, 'active')) {
+    if (!existing || !await hasCoordinatorAccess(ctx, clubId, existing, tx)) {
       return { writes: [], value: null };
     }
-    const joinedAt = getTimestamp(existing, 'joinedAt') ?? ctx.now;
-    const displayName = getString(existing, 'displayName');
-    const studentId = getString(existing, 'studentId');
-    const department = getString(existing, 'department');
-    const studentHash = await resolveCoordStudentHash(env, existing);
-    const writes: Array<Record<string, unknown>> = [
-      writeSet(ctx, coordPath, {
-        active: false,
-        joinedAt,
-        displayName,
-        studentId,
-        department,
-        ...(studentHash ? { studentHash } : {}),
-      }),
-    ];
-    if (studentHash) {
-      writes.push(
-        writeSet(ctx, `clubCoordinatorLinks/${clubId}_${studentHash}`, {
-          clubId,
-          studentHash,
-          active: false,
-          currentUid: verified.uid,
-          joinedAt,
-          displayName,
-          studentId,
-          department,
-          updatedAt: ctx.now,
-        }),
-      );
-    }
-    return { writes, value: null };
+    return { writes: await revokeCoordinatorAccount(ctx, clubId, existing, tx), value: null };
   });
 
   return json({ ok: true });
@@ -1596,12 +1409,19 @@ async function handleGetMyClubs(
     (c) => `clubs/${docIdFromName(c.name)}/coordinators/${verified.uid}`,
   );
   const coordDocs = await fsBatchGet(ctx, coordPaths);
+  const linkPaths = clubDocs.flatMap(doc => {
+    const id = docIdFromName(doc.name);
+    const hash = getString(coordDocs.get(`clubs/${id}/coordinators/${verified.uid}`) ?? null, 'studentHash');
+    return hash ? [coordinatorLinkPath(id, hash)] : [];
+  });
+  const linkDocs = await fsBatchGet(ctx, linkPaths);
 
   const clubsOut: Array<ClubSummary & { joinedAt: string; posts: PostResponse[] }> = [];
   for (const clubDoc of clubDocs) {
     const club = clubSummaryFromDoc(clubDoc);
     const coord = coordDocs.get(`clubs/${club.id}/coordinators/${verified.uid}`) ?? null;
-    if (!coord || !getBool(coord, 'active')) continue;
+    const hash = getString(coord, 'studentHash');
+    if (!coord || !membershipMatches(coord, linkDocs.get(coordinatorLinkPath(club.id, hash)) ?? null)) continue;
 
     const postDocs = await fsRunQuery(ctx, `clubs/${club.id}`, {
       from: [{ collectionId: 'posts' }],
@@ -1642,8 +1462,9 @@ async function handlePosterUpload(
   request: Request,
   env: Env,
   deps?: ClubHandlerDeps,
+  admin = false,
 ): Promise<Response> {
-  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, false);
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, admin);
 
   const contentTypeHeader = (request.headers.get('Content-Type') ?? '').toLowerCase();
   const url = new URL(request.url);
@@ -1706,7 +1527,7 @@ async function handlePosterUpload(
     throw new HttpError(404, { error: 'Club not found' });
   }
   const coordDoc = authDocs.get(`clubs/${clubId}/coordinators/${verified.uid}`) ?? null;
-  if (!coordDoc || !getBool(coordDoc, 'active')) {
+  if (!admin && !await hasCoordinatorAccess(ctx, clubId, coordDoc)) {
     throw new HttpError(403, { error: 'You are not a coordinator of this club' });
   }
 
@@ -1742,8 +1563,9 @@ async function handleCreatePost(
   request: Request,
   env: Env,
   deps?: ClubHandlerDeps,
+  admin = false,
 ): Promise<Response> {
-  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, false);
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, admin);
   const body = await readJsonBody(request);
   rejectDirectPosterUrl(body);
 
@@ -1810,7 +1632,7 @@ async function handleCreatePost(
       throw new HttpError(404, { error: 'Club not found' });
     }
     const coordDoc = docs.get(coordPath) ?? null;
-    if (!coordDoc || !getBool(coordDoc, 'active')) {
+    if (!admin && !await hasCoordinatorAccess(ctx, clubId, coordDoc, tx)) {
       throw new HttpError(403, { error: 'You are not a coordinator of this club' });
     }
 
@@ -1890,6 +1712,7 @@ async function handleCreatePost(
           count: prevCount + 1,
           updatedAt: ctx.now,
         }),
+        ...(admin ? [writeAdminAudit(ctx, verified.uid, 'club.post_create', postPath)] : []),
       ],
       value: {
         deduplicated: false,
@@ -1920,7 +1743,6 @@ async function handleCreatePost(
         topic: `club_${clubId}`,
         title: fcmTitle,
         body: fcmBody,
-        channelId: 'clubs',
         data: {
           type: 'club_post',
           clubId,
@@ -1943,8 +1765,9 @@ async function handleUpdatePost(
   request: Request,
   env: Env,
   deps?: ClubHandlerDeps,
+  admin = false,
 ): Promise<Response> {
-  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, false);
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, admin);
   const body = await readJsonBody(request);
   rejectDirectPosterUrl(body);
 
@@ -1966,12 +1789,15 @@ async function handleUpdatePost(
   const uploadPath = posterId ? `clubPosterUploads/${posterId}` : null;
 
   const updatedPost = await runTransaction<PostResponse>(ctx, async (tx) => {
-    const paths = [coordPath, postPath];
+    const clubPath = `clubs/${clubId}`;
+    const paths = [clubPath, coordPath, postPath];
     if (uploadPath) paths.push(uploadPath);
     const docs = await fsBatchGet(ctx, paths, tx);
 
+    const club = docs.get(clubPath) ?? null;
+    if (!getBool(club, 'active')) throw new HttpError(404, { error: 'Club not found' });
     const coordDoc = docs.get(coordPath) ?? null;
-    if (!coordDoc || !getBool(coordDoc, 'active')) {
+    if (!admin && !await hasCoordinatorAccess(ctx, clubId, coordDoc, tx)) {
       throw new HttpError(403, { error: 'You are not a coordinator of this club' });
     }
 
@@ -2022,7 +1848,10 @@ async function handleUpdatePost(
     };
 
     return {
-      writes: [writeSet(ctx, postPath, nextData)],
+      writes: [
+        writeSet(ctx, postPath, nextData),
+        ...(admin ? [writeAdminAudit(ctx, verified.uid, 'club.post_edit', postPath)] : []),
+      ],
       value: {
         id: postId,
         clubId,
@@ -2062,7 +1891,7 @@ async function handleRemovePost(
   await runTransaction(ctx, async (tx) => {
     const docs = await fsBatchGet(ctx, [coordPath, postPath], tx);
     const coordDoc = docs.get(coordPath) ?? null;
-    const isCoordCaller = coordDoc !== null && getBool(coordDoc, 'active');
+    const isCoordCaller = await hasCoordinatorAccess(ctx, clubId, coordDoc, tx);
     if (!isCoordCaller && !isAdminCaller) {
       throw new HttpError(403, { error: 'Not authorized to remove this post' });
     }
@@ -2090,7 +1919,10 @@ async function handleRemovePost(
     };
 
     return {
-      writes: [writeSet(ctx, postPath, nextData)],
+      writes: [
+        writeSet(ctx, postPath, nextData),
+        ...(isAdminCaller ? [writeAdminAudit(ctx, verified.uid, 'club.post_remove', postPath)] : []),
+      ],
       value: null,
     };
   });
@@ -2103,7 +1935,7 @@ async function handleAdminGenerateCode(
   env: Env,
   deps?: ClubHandlerDeps,
 ): Promise<Response> {
-  const { ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, true);
   const secret = requireClubCodeSecret(env);
   const body = await readJsonBody(request);
   const clubId = validateClubId(body.clubId);
@@ -2168,6 +2000,7 @@ async function handleAdminGenerateCode(
       }),
     );
 
+    writes.push(writeAdminAudit(ctx, verified.uid, 'club.code_rotate', 'clubs/' + clubId));
     return { writes, value: null };
   });
 
@@ -2724,179 +2557,342 @@ async function handleAdminUpdateClub(
   return json({ ok: true, club });
 }
 
+async function handleAdminResolveFeedback(
+  request: Request, env: Env, deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const body = await readJsonBody(request);
+  const id = validatePostId(body.id);
+  if (typeof body.resolved !== 'boolean') {
+    throw new HttpError(400, { error: 'resolved must be a boolean' });
+  }
+  const path = 'feedback/' + id;
+  const status = body.resolved ? 'resolved' : 'open';
+  await runTransaction(ctx, async (tx) => {
+    const doc = await fsGetDoc(ctx, path, tx);
+    if (!doc) throw new HttpError(404, { error: 'Feedback not found' });
+    if (getString(doc, 'status') === status) return { writes: [], value: null };
+    return {
+      writes: [
+        updateFields(doc, { status, updatedAt: ctx.now }),
+        writeAdminAudit(ctx, verified.uid, 'feedback.' + status, path),
+      ],
+      value: null,
+    };
+  });
+  return json({ ok: true });
+}
+
+async function handleAdminModerateQuiz(
+  request: Request,
+  env: Env,
+  action: 'clear-reports' | 'delete' | 'move',
+  deps?: ClubHandlerDeps,
+): Promise<Response> {
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const body = await readJsonBody(request);
+  const section = typeof body.sectionKey === 'string' ? body.sectionKey.trim() : '';
+  const quizId = typeof body.quizId === 'string' ? body.quizId.trim() : '';
+  const target = typeof body.targetSectionKey === 'string' ? body.targetSectionKey.trim() : '';
+  const sectionPattern = /^[a-z0-9_-]{5,40}$/;
+  if (!sectionPattern.test(section) || !POST_ID_RE.test(quizId) ||
+      (action === 'move' && (!sectionPattern.test(target) || target === section))) {
+    throw new HttpError(400, { error: 'Invalid quiz or section' });
+  }
+
+  const path = `sections/${section}/quizzes/${quizId}`;
+  const targetPath = `sections/${target}/quizzes/${quizId}`;
+  const ownerPath = `quizOwners/${quizId}`;
+  await runTransaction(ctx, async (tx) => {
+    const paths = ['admins/' + verified.uid, path];
+    if (action === 'move') paths.push(targetPath, ownerPath);
+    if (action === 'delete') paths.push(ownerPath);
+    const docs = await fsBatchGet(ctx, paths, tx);
+    if (!getBool(docs.get(paths[0]) ?? null, 'active')) {
+      throw new HttpError(403, { error: 'Admin access required' });
+    }
+    const quiz = docs.get(path);
+    if (!quiz?.fields) {
+      if (action === 'move' && docs.get(targetPath)) {
+        return { writes: [], value: undefined };
+      }
+      if (action === 'delete') return { writes: [], value: undefined };
+      throw new HttpError(404, { error: 'Quiz not found' });
+    }
+    if (action === 'move') {
+      if ((getTimestamp(quiz, 'dateTime')?.getTime() ?? 0) <= ctx.now.getTime()) {
+        throw new HttpError(409, { error: 'Only upcoming quizzes can be moved' });
+      }
+      if (docs.get(targetPath)) {
+        throw new HttpError(409, { error: 'The target section already has this quiz' });
+      }
+    }
+
+    const reports = await fsRunQuery(ctx, path, {
+      from: [{ collectionId: 'reports' }],
+      limit: 451,
+    }, tx);
+    if (reports.length > 450) {
+      throw new HttpError(409, { error: 'Too many reports to change this quiz atomically' });
+    }
+
+    const writes: Array<Record<string, unknown>> = reports.map((doc) => ({ delete: doc.name }));
+    const zeroReports = { integerValue: '0' };
+    if (action === 'clear-reports') {
+      writes.push({
+        update: { name: quiz.name, fields: { reportCount: zeroReports } },
+        updateMask: { fieldPaths: ['reportCount'] },
+      });
+    } else {
+      writes.push({ delete: quiz.name });
+      const owner = docs.get(ownerPath);
+      const ownsSource = owner && getString(owner, 'sectionKey') === section;
+      if (action === 'move') {
+        writes.push({
+          update: {
+            name: fullDocName(ctx, targetPath),
+            fields: { ...quiz.fields, reportCount: zeroReports },
+          },
+          currentDocument: { exists: false },
+        });
+        if (owner && ownsSource) {
+          writes.push({
+            update: { name: owner.name, fields: { sectionKey: { stringValue: target } } },
+            updateMask: { fieldPaths: ['sectionKey'] },
+          });
+        }
+      } else if (owner && ownsSource) {
+        writes.push({ delete: owner.name });
+      }
+    }
+    writes.push(writeAdminAudit(ctx, verified.uid, 'quiz.' + action, path,
+      action === 'move' ? targetPath : null));
+    return { writes, value: undefined };
+  });
+
+  return json({ ok: true, quizId });
+}
+
+const CLUB_DELETE_BATCH = 100;
+
+function equalityFilter(fieldPath: string, value: FirestoreValue) {
+  return { fieldFilter: { field: { fieldPath }, op: 'EQUAL', value } };
+}
+
+async function coordinatorRevocations(
+  ctx: ResolvedContext, clubId: string, docs: FirestoreDoc[], tx: string,
+): Promise<Array<Record<string, unknown>>> {
+  const links = new Map<string, FirestoreDoc>();
+  for (const doc of docs) {
+    const hash = getString(doc, 'studentHash');
+    if (hash) links.set(coordinatorLinkPath(clubId, hash), doc);
+  }
+  const currentLinks = await fsBatchGet(ctx, [...links.keys()], tx);
+  const writes = docs.map(doc => updateFields(doc, { active: false }));
+  for (const [path, doc] of links) {
+    const current = currentLinks.get(path) ?? null;
+    if (current && !docs.some(candidate =>
+      getString(candidate, 'studentHash') === getString(doc, 'studentHash') &&
+      membershipMatches(candidate, current))) continue;
+    writes.push(writeSet(ctx, path, {
+      clubId,
+      studentHash: getString(doc, 'studentHash'),
+      membershipId: getString(current ?? doc, 'membershipId'),
+      active: false,
+      currentUid: getString(current, 'currentUid') || docIdFromName(doc.name),
+      joinedAt: getTimestamp(current ?? doc, 'joinedAt') ?? ctx.now,
+      displayName: getString(current ?? doc, 'displayName'),
+      studentId: getString(current ?? doc, 'studentId'),
+      department: getString(current ?? doc, 'department'),
+      updatedAt: ctx.now,
+    }));
+  }
+  return writes;
+}
+
+async function revokeCoordinatorAccount(
+  ctx: ResolvedContext, clubId: string, coord: FirestoreDoc, tx: string,
+): Promise<Array<Record<string, unknown>>> {
+  const studentHash = getString(coord, 'studentHash');
+  if (!studentHash) return [updateFields(coord, { active: false })];
+  const devices = await fsRunQuery(ctx, 'clubs/' + clubId, {
+    from: [{ collectionId: 'coordinators' }],
+    where: equalityFilter('studentHash', { stringValue: studentHash }),
+    // The shared link denies access even if older device rows remain.
+    limit: 200,
+  }, tx);
+  const active = devices.filter(doc => getBool(doc, 'active'));
+  if (!active.some(doc => doc.name === coord.name)) active.push(coord);
+  return coordinatorRevocations(ctx, clubId, active, tx);
+}
+
+
+async function drainClubDeletion(ctx: ResolvedContext, clubId: string, batches: number) {
+  let removedCoordinators = 0;
+  let removedPosts = 0;
+  let revokedCodes = 0;
+  let pending = true;
+  for (let batch = 0; batch < batches && pending; batch++) {
+    const result = await runTransaction(ctx, async (tx) => {
+      const path = 'clubs/' + clubId;
+      const club = await fsGetDoc(ctx, path, tx);
+      if (!club || !getBool(club, 'deletionPending')) {
+        return { writes: [], value: { coordinators: 0, posts: 0, codes: 0, pending: false } };
+      }
+      const activeFilter = equalityFilter('active', { booleanValue: true });
+      const [coordinators, posts, codes] = await Promise.all([
+        fsRunQuery(ctx, path, {
+          from: [{ collectionId: 'coordinators' }],
+          where: activeFilter,
+          limit: CLUB_DELETE_BATCH,
+        }, tx),
+        fsRunQuery(ctx, path, {
+          from: [{ collectionId: 'posts' }],
+          where: equalityFilter('status', { stringValue: 'active' }),
+          limit: CLUB_DELETE_BATCH,
+        }, tx),
+        fsRunQuery(ctx, '', {
+          from: [{ collectionId: 'clubCodes' }],
+          where: { compositeFilter: { op: 'AND', filters: [
+            equalityFilter('clubId', { stringValue: clubId }), activeFilter,
+          ] } },
+          limit: CLUB_DELETE_BATCH,
+        }, tx),
+      ]);
+      const more = [coordinators, posts, codes].some((docs) => docs.length === CLUB_DELETE_BATCH);
+      const writes = [
+        ...await coordinatorRevocations(ctx, clubId, coordinators, tx),
+        ...posts.map((doc) => updateFields(doc, { status: 'removed', updatedAt: ctx.now })),
+        ...codes.map((doc) => updateFields(doc, { active: false })),
+      ];
+      if (!more) writes.push(updateFields(club, { deletionPending: false }));
+      return { writes, value: {
+        coordinators: coordinators.length, posts: posts.length, codes: codes.length, pending: more,
+      } };
+    });
+    removedCoordinators += result.coordinators;
+    removedPosts += result.posts;
+    revokedCodes += result.codes;
+    pending = result.pending;
+  }
+  return { removedCoordinators, removedPosts, revokedCodes, pending };
+}
+
 async function handleAdminDeleteClub(
   request: Request,
   env: Env,
   deps?: ClubHandlerDeps,
 ): Promise<Response> {
-  const { ctx } = await resolveAuthAndContext(request, env, deps, true);
+  const { verified, ctx } = await resolveAuthAndContext(request, env, deps, true);
   const body = await readJsonBody(request);
   const clubId = validateClubId(body.clubId);
   const confirmName = typeof body.confirmName === 'string' ? body.confirmName.trim() : '';
-
-  const counts = await runTransaction<{
-    removedCoordinators: number;
-    removedPosts: number;
-    revokedCodes: number;
-  }>(ctx, async (tx) => {
-    const clubDoc = await fsGetDoc(ctx, `clubs/${clubId}`, tx);
-    if (!clubDoc || !getBool(clubDoc, 'active')) {
-      throw new HttpError(404, { error: 'Club not found' });
-    }
-    const actualName = getString(clubDoc, 'name').trim();
-    if (!confirmName || confirmName.toLowerCase() !== actualName.toLowerCase()) {
+  const path = 'clubs/' + clubId;
+  await runTransaction(ctx, async (tx) => {
+    const club = await fsGetDoc(ctx, path, tx);
+    if (!club) throw new HttpError(404, { error: 'Club not found' });
+    if (!confirmName || confirmName.toLowerCase() !== getString(club, 'name').trim().toLowerCase()) {
       throw new HttpError(400, { error: 'Club name confirmation does not match' });
     }
-
-    const activeCodes = await fsRunQuery(
-      ctx,
-      '',
-      {
-        from: [{ collectionId: 'clubCodes' }],
-        where: {
-          compositeFilter: {
-            op: 'AND',
-            filters: [
-              {
-                fieldFilter: {
-                  field: { fieldPath: 'clubId' },
-                  op: 'EQUAL',
-                  value: { stringValue: clubId },
-                },
-              },
-              {
-                fieldFilter: {
-                  field: { fieldPath: 'active' },
-                  op: 'EQUAL',
-                  value: { booleanValue: true },
-                },
-              },
-            ],
-          },
-        },
-      },
-      tx,
-    );
-
-    const activeCoords = await fsRunQuery(
-      ctx,
-      `clubs/${clubId}`,
-      {
-        from: [{ collectionId: 'coordinators' }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'active' },
-            op: 'EQUAL',
-            value: { booleanValue: true },
-          },
-        },
-      },
-      tx,
-    );
-
-    const activePosts = await fsRunQuery(
-      ctx,
-      `clubs/${clubId}`,
-      {
-        from: [{ collectionId: 'posts' }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'status' },
-            op: 'EQUAL',
-            value: { stringValue: 'active' },
-          },
-        },
-      },
-      tx,
-    );
-
-    const writes: Array<Record<string, unknown>> = [
-      writeSet(
-        ctx,
-        `clubs/${clubId}`,
-        buildClubDocFields(
-          clubDoc,
-          { active: false, deletedAt: ctx.now },
-          ctx.now,
-        ),
-      ),
-    ];
-
-    for (const oldCode of activeCodes) {
-      const codeHash = docIdFromName(oldCode.name);
-      writes.push(
-        writeSet(ctx, `clubCodes/${codeHash}`, {
-          clubId,
-          active: false,
-          createdAt: getTimestamp(oldCode, 'createdAt') ?? ctx.now,
-        }),
-      );
-    }
-
-    for (const coordDoc of activeCoords) {
-      const uid = docIdFromName(coordDoc.name);
-      const joinedAt = getTimestamp(coordDoc, 'joinedAt') ?? ctx.now;
-      const displayName = getString(coordDoc, 'displayName');
-      const studentId = getString(coordDoc, 'studentId');
-      const department = getString(coordDoc, 'department');
-      const studentHash = await resolveCoordStudentHash(env, coordDoc);
-      writes.push(
-        writeSet(ctx, `clubs/${clubId}/coordinators/${uid}`, {
-          active: false,
-          joinedAt,
-          displayName,
-          studentId,
-          department,
-          ...(studentHash ? { studentHash } : {}),
-        }),
-      );
-      if (studentHash) {
-        writes.push(
-          writeSet(ctx, `clubCoordinatorLinks/${clubId}_${studentHash}`, {
-            clubId,
-            studentHash,
-            active: false,
-            currentUid: uid,
-            joinedAt,
-            displayName,
-            studentId,
-            department,
-            updatedAt: ctx.now,
-          }),
-        );
-      }
-    }
-
-    for (const postDoc of activePosts) {
-      const postId = docIdFromName(postDoc.name);
-      writes.push(
-        writeSet(ctx, `clubs/${clubId}/posts/${postId}`, {
-          clubId: getString(postDoc, 'clubId') || clubId,
-          kind: getString(postDoc, 'kind') === 'poster' ? 'poster' : 'announcement',
-          title: getString(postDoc, 'title'),
-          details: getString(postDoc, 'details'),
-          eventAt: getTimestamp(postDoc, 'eventAt'),
-          hasTime: getBool(postDoc, 'hasTime'),
-          place: getString(postDoc, 'place'),
-          posterUrl: getNullableString(postDoc, 'posterUrl'),
-          createdAt: getTimestamp(postDoc, 'createdAt') ?? ctx.now,
-          updatedAt: ctx.now,
-          status: 'removed',
-        }),
-      );
-    }
-
+    if (!getBool(club, 'active')) return { writes: [], value: null };
     return {
-      writes,
-      value: {
-        removedCoordinators: activeCoords.length,
-        removedPosts: activePosts.length,
-        revokedCodes: activeCodes.length,
-      },
+      writes: [
+        updateFields(club, { active: false, deletedAt: ctx.now, updatedAt: ctx.now, deletionPending: true }),
+        writeAdminAudit(ctx, verified.uid, 'club.delete', path),
+      ],
+      value: null,
     };
   });
 
-  return json({ ok: true, clubId, ...counts });
+  return json({ ok: true, clubId, ...await drainClubDeletion(ctx, clubId, 4) });
+}
+
+export async function cleanupPendingClubDeletions(env: Env, deps?: ClubHandlerDeps): Promise<void> {
+  const ctx = await createContext(env, '', deps);
+  const clubs = await fsRunQuery(ctx, '', {
+    from: [{ collectionId: 'clubs' }],
+    where: equalityFilter('deletionPending', { booleanValue: true }),
+    limit: 5,
+  });
+  for (const club of clubs) {
+    await drainClubDeletion(ctx, docIdFromName(club.name), 1);
+  }
+}
+
+export async function cleanupExpiredQuizzes(env: Env, deps?: ClubHandlerDeps): Promise<number> {
+  const ctx = await createContext(env, '', deps);
+  const cutoff = new Date(ctx.now.getTime() - 2 * 24 * 60 * 60 * 1000);
+  return runTransaction(ctx, async (tx) => {
+    const quizzes = await fsRunQuery(ctx, '', {
+      from: [{ collectionId: 'quizzes', allDescendants: true }],
+      where: { fieldFilter: {
+        field: { fieldPath: 'dateTime' }, op: 'LESS_THAN',
+        value: { timestampValue: cutoff.toISOString() },
+      } },
+      orderBy: [{ field: { fieldPath: 'dateTime' }, direction: 'ASCENDING' }],
+      limit: 18,
+    }, tx);
+    const prefixLength = ctx.docsPrefix.length + 1;
+    const writes: Array<Record<string, unknown>> = [];
+    let deleted = 0;
+    for (const quiz of quizzes) {
+      const path = quiz.name.slice(prefixLength);
+      const parts = path.split('/');
+      if (parts.length !== 4 || parts[0] !== 'sections' || parts[2] !== 'quizzes') continue;
+      const remaining = 450 - writes.length;
+      if (remaining < 3) break;
+      const reports = await fsRunQuery(ctx, path, {
+        from: [{ collectionId: 'reports' }], limit: remaining - 2,
+      }, tx);
+      writes.push(...reports.map((doc) => ({ delete: doc.name })));
+      if (reports.length === remaining - 2) break;
+      const owner = await fsGetDoc(ctx, 'quizOwners/' + parts[3], tx);
+      if (owner && getString(owner, 'sectionKey') === parts[1]) {
+        writes.push({ delete: owner.name });
+      }
+      writes.push({ delete: quiz.name });
+      deleted++;
+    }
+    return { writes, value: deleted };
+  });
+}
+
+export async function cleanupOrphanQuizOwners(env: Env, deps?: ClubHandlerDeps): Promise<number> {
+  const ctx = await createContext(env, '', deps);
+  const cursorKey = 'quizOwnersCleanupCursor';
+  const cursor = await env.STATE.get(cursorKey);
+  const result = await runTransaction(ctx, async (tx) => {
+    const owners = await fsRunQuery(ctx, '', {
+      from: [{ collectionId: 'quizOwners' }],
+      orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+      ...(cursor?.startsWith(ctx.docsPrefix + '/quizOwners/')
+        ? { startAt: { values: [{ referenceValue: cursor }], before: false } }
+        : {}),
+      limit: 100,
+    }, tx);
+    const minimumAge = ctx.now.getTime() - 2 * 24 * 60 * 60 * 1000;
+    const candidates = owners.flatMap((owner) => {
+      const section = getString(owner, 'sectionKey');
+      const id = docIdFromName(owner.name);
+      const createdAt = getTimestamp(owner, 'createdAt');
+      if (!createdAt || createdAt.getTime() >= minimumAge ||
+          !/^[a-z0-9_-]{5,40}$/.test(section) || !POST_ID_RE.test(id)) return [];
+      return [{ owner, quizPath: 'sections/' + section + '/quizzes/' + id }];
+    });
+    const quizzes = await fsBatchGet(ctx, candidates.map(({ quizPath }) => quizPath), tx);
+    const writes = candidates.filter(({ quizPath }) => !quizzes.get(quizPath))
+      .map(({ owner }) => ({ delete: owner.name }));
+    return {
+      writes,
+      value: { deleted: writes.length, cursor: owners.length === 100 ? owners.at(-1)?.name : null },
+    };
+  });
+  if (result.cursor) {
+    await env.STATE.put(cursorKey, result.cursor);
+  } else {
+    await env.STATE.delete(cursorKey);
+  }
+  return result.deleted;
 }
 
 async function handleAdminSetDepartmentDefaults(
@@ -3025,121 +3021,40 @@ async function handleAdminRemoveCoordinators(
   }
 
   if (removeAll) {
-    const removedCount = await runTransaction<number>(ctx, async (tx) => {
-      const activeDocs = await fsRunQuery(
-        ctx,
-        `clubs/${clubId}`,
-        {
+    const batchSize = 200;
+    let removedCount = 0;
+    for (let batch = 0; batch < 10; batch++) {
+      const removed = await runTransaction(ctx, async (tx) => {
+        const docs = await fsRunQuery(ctx, 'clubs/' + clubId, {
           from: [{ collectionId: 'coordinators' }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'active' },
-              op: 'EQUAL',
-              value: { booleanValue: true },
-            },
-          },
-        },
-        tx,
-      );
-      const writes: Array<Record<string, unknown>> = [];
-      for (const doc of activeDocs) {
-        const uid = docIdFromName(doc.name);
-        const joinedAt = getTimestamp(doc, 'joinedAt') ?? ctx.now;
-        const displayName = getString(doc, 'displayName');
-        const studentId = getString(doc, 'studentId');
-        const department = getString(doc, 'department');
-        const studentHash = await resolveCoordStudentHash(env, doc);
-        writes.push(
-          writeSet(ctx, `clubs/${clubId}/coordinators/${uid}`, {
-            active: false,
-            joinedAt,
-            displayName,
-            studentId,
-            department,
-            ...(studentHash ? { studentHash } : {}),
-          }),
-        );
-        if (studentHash) {
-          writes.push(
-            writeSet(ctx, `clubCoordinatorLinks/${clubId}_${studentHash}`, {
-              clubId,
-              studentHash,
-              active: false,
-              currentUid: uid,
-              joinedAt,
-              displayName,
-              studentId,
-              department,
-              updatedAt: ctx.now,
-            }),
-          );
-        }
-      }
-      return { writes, value: activeDocs.length };
-    });
-
-    return json({ ok: true, clubId, removedCount });
+          where: equalityFilter('active', { booleanValue: true }),
+          limit: batchSize,
+        }, tx);
+        return { writes: await coordinatorRevocations(ctx, clubId, docs, tx), value: docs.length };
+      });
+      removedCount += removed;
+      if (removed < batchSize) return json({ ok: true, clubId, removedCount });
+    }
+    return json({ ok: true, clubId, removedCount, pending: true });
   }
 
   const removedCount = await runTransaction<number>(ctx, async (tx) => {
     const coordPath = `clubs/${clubId}/coordinators/${targetUid}`;
     const existing = await fsGetDoc(ctx, coordPath, tx);
-    if (!existing || !getBool(existing, 'active')) {
+    if (!existing || !await hasCoordinatorAccess(ctx, clubId, existing, tx)) {
       return { writes: [], value: 0 };
     }
-    const joinedAt = getTimestamp(existing, 'joinedAt') ?? ctx.now;
-    const displayName = getString(existing, 'displayName');
-    const studentId = getString(existing, 'studentId');
-    const department = getString(existing, 'department');
-    const studentHash = await resolveCoordStudentHash(env, existing);
-    const writes: Array<Record<string, unknown>> = [
-      writeSet(ctx, coordPath, {
-        active: false,
-        joinedAt,
-        displayName,
-        studentId,
-        department,
-        ...(studentHash ? { studentHash } : {}),
-      }),
-    ];
-    if (studentHash) {
-      writes.push(
-        writeSet(ctx, `clubCoordinatorLinks/${clubId}_${studentHash}`, {
-          clubId,
-          studentHash,
-          active: false,
-          currentUid: targetUid,
-          joinedAt,
-          displayName,
-          studentId,
-          department,
-          updatedAt: ctx.now,
-        }),
-      );
-    }
-    return { writes, value: 1 };
+    return { writes: await revokeCoordinatorAccount(ctx, clubId, existing, tx), value: 1 };
   });
 
   return json({ ok: true, clubId, uid: targetUid, removedCount });
 }
 
-/**
- * Handles all `/club/*` and `/admin/club/*` routes.
- * Returns `null` when the path does not belong to the Clubs API.
- */
-export async function handleClubRoute(
-  request: Request,
-  env: Env,
-  path: string,
-  deps?: ClubHandlerDeps,
+/** Handles coordinator membership and the routes that depend on it. */
+export async function handleCoordinatorRoute(
+  request: Request, env: Env, path: string, deps?: ClubHandlerDeps,
 ): Promise<Response | null> {
   try {
-    if (request.method === 'GET' && path.startsWith('/media/')) {
-      return await handleGetMedia(request, env, path);
-    }
-    if (request.method === 'POST' && path === '/club/check-code') {
-      return await handleVerifyOrJoinCode(request, env, false, deps);
-    }
     if (request.method === 'POST' && path === '/club/join') {
       return await handleVerifyOrJoinCode(request, env, true, deps);
     }
@@ -3164,6 +3079,38 @@ export async function handleClubRoute(
     if (request.method === 'POST' && path === '/club/posts/remove') {
       return await handleRemovePost(request, env, deps);
     }
+    if (request.method === 'POST' && path === '/admin/club/delete') {
+      return await handleAdminDeleteClub(request, env, deps);
+    }
+    if (request.method === 'POST' && path === '/admin/club/coordinators/remove') {
+      return await handleAdminRemoveCoordinators(request, env, deps);
+    }
+    return null;
+  } catch (err) {
+    if (err instanceof HttpError) return json(err.body, err.status);
+    throw err;
+  }
+}
+
+/**
+ * Handles all `/club/*` and `/admin/club/*` routes.
+ * Returns `null` when the path does not belong to the Clubs API.
+ */
+export async function handleClubRoute(
+  request: Request,
+  env: Env,
+  path: string,
+  deps?: ClubHandlerDeps,
+): Promise<Response | null> {
+  const coordinator = await handleCoordinatorRoute(request, env, path, deps);
+  if (coordinator) return coordinator;
+  try {
+    if (request.method === 'GET' && path.startsWith('/media/')) {
+      return await handleGetMedia(request, env, path);
+    }
+    if (request.method === 'POST' && path === '/club/check-code') {
+      return await handleVerifyOrJoinCode(request, env, false, deps);
+    }
     if (request.method === 'POST' && path === '/club/follow-sync') {
       return await handleFollowSync(request, env, deps);
     }
@@ -3185,14 +3132,26 @@ export async function handleClubRoute(
     if (request.method === 'POST' && path === '/admin/club/update') {
       return await handleAdminUpdateClub(request, env, deps);
     }
-    if (request.method === 'POST' && path === '/admin/club/delete') {
-      return await handleAdminDeleteClub(request, env, deps);
+    if (request.method === 'POST') {
+      switch (path) {
+        case '/admin/feedback/resolve':
+          return await handleAdminResolveFeedback(request, env, deps);
+        case '/admin/club/posters/upload':
+          return await handlePosterUpload(request, env, deps, true);
+        case '/admin/club/posts':
+          return await handleCreatePost(request, env, deps, true);
+        case '/admin/club/posts/update':
+          return await handleUpdatePost(request, env, deps, true);
+        case '/admin/quiz/clear-reports':
+          return await handleAdminModerateQuiz(request, env, 'clear-reports', deps);
+        case '/admin/quiz/delete':
+          return await handleAdminModerateQuiz(request, env, 'delete', deps);
+        case '/admin/quiz/move':
+          return await handleAdminModerateQuiz(request, env, 'move', deps);
+      }
     }
     if (request.method === 'POST' && path === '/admin/club/department-defaults') {
       return await handleAdminSetDepartmentDefaults(request, env, deps);
-    }
-    if (request.method === 'POST' && path === '/admin/club/coordinators/remove') {
-      return await handleAdminRemoveCoordinators(request, env, deps);
     }
     return null;
   } catch (err) {

@@ -46,7 +46,7 @@ void main() {
       );
       expect(
         AppTheme.light.extension<AppSemanticColors>()?.fill,
-        AmraustPalette.fillLight,
+        AmraustPalette.widgetFillLight,
       );
       expect(
         AppTheme.dark.extension<AppSemanticColors>()?.raisedTile,
@@ -190,7 +190,7 @@ void main() {
               for (final path in const <String>[
                 '/home',
                 '/routine',
-                '/results',
+                '/quizzes',
                 '/more',
               ])
                 StatefulShellBranch(
@@ -226,7 +226,8 @@ void main() {
 
       expect(find.text('Home'), findsOneWidget);
       expect(find.text('Routine'), findsOneWidget);
-      expect(find.text('Results'), findsOneWidget);
+      expect(find.text('Quiz'), findsOneWidget);
+      expect(find.text('Results'), findsNothing);
       expect(find.text('More'), findsOneWidget);
       expect(find.byKey(const Key('more_tab_explore_dot')), findsOneWidget);
       expect(tester.getCenter(find.text('Home')).dy, greaterThan(700));
@@ -234,6 +235,10 @@ void main() {
       await tester.tap(find.text('Routine'));
       await tester.pumpAndSettle();
       expect(find.text('Tab /routine'), findsOneWidget);
+
+      await tester.tap(find.text('Quiz'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tab /quizzes'), findsOneWidget);
     });
 
     testWidgets('renders 96dp icon-over-label rail on large tablet (1024x768)', (tester) async {

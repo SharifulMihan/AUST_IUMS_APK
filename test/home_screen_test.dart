@@ -6,6 +6,7 @@ import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/design/components/amraust_components.dart';
 import 'package:aust_iums/design/theme/app_semantic_colors.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
+import 'package:aust_iums/design/tokens/app_tokens.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
 import 'package:aust_iums/features/home/presentation/home_banner_carousel.dart';
@@ -299,8 +300,8 @@ void main() {
       expect(find.text('Next payment'), findsOneWidget);
       expect(find.text('in 39 days'), findsOneWidget);
       expect(find.text('৳38,500'), findsOneWidget);
-      expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
-      expect(find.textContaining('103.5 of 160 credits done'), findsOneWidget);
+      expect(find.byKey(const Key('profile_cgpa_card')), findsNothing);
+      expect(find.byKey(const Key('home_profile_hint_dot')), findsOneWidget);
 
       // Quiz <= 7 days gets highlighter, exam > 7 days does not
       expect(
@@ -321,7 +322,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('shows total quiz count badge at bottom corner when more than one upcoming quiz', (tester) async {
+    testWidgets('shows the quiz count beside the compact card heading', (tester) async {
       final now = DateTime(2026, 12, 27, 13, 20);
       await _pumpHome(
         tester,
@@ -349,6 +350,8 @@ void main() {
 
       expect(find.byKey(const Key('home_quiz_total_badge')), findsOneWidget);
       expect(find.text('3 quizzes'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('3 quizzes')).dy,
+          tester.getTopLeft(find.text('Quiz')).dy);
       expect(tester.takeException(), isNull);
     });
 
@@ -424,6 +427,70 @@ void main() {
       expect(find.text('Midterm week'), findsOneWidget);
       expect(find.text('Day 2 of 7'), findsOneWidget);
       expect(find.text('Payment due'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('later classes sit below Up next in one row above the countdowns', (tester) async {
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2026, 12, 27, 10),
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+      );
+
+      final row = find.byKey(const Key('home_upcoming_classes_row'));
+      final hero = tester.widget<AmraustCard>(
+        find.byKey(const Key('home_up_next_card')),
+      );
+      expect(hero.color, AmraustPalette.fillLight);
+      final firstRoom = find.descendant(of: row, matching: find.text('7A04')).first;
+      expect(tester.widget<Text>(firstRoom).style?.fontSize, 17);
+      expect(
+        tester.getBottomLeft(firstRoom).dy,
+        lessThan(tester.getTopLeft(find.text('Electronic Devices and Circuits')).dy),
+      );
+      expect(
+        tester.getSize(find.byKey(const Key('home_profile_avatar'))),
+        const Size.square(48),
+      );
+      final titles = [
+        'Electronic Devices and Circuits',
+        'Data Structures',
+        'Digital Logic Design',
+      ].map((title) => find.descendant(of: row, matching: find.text(title)));
+      final positions = titles.map(tester.getTopLeft).toList();
+      expect(positions.map((position) => position.dy).toSet(), hasLength(1));
+      expect(positions[0].dx, lessThan(positions[1].dx));
+      expect(positions[1].dx, lessThan(positions[2].dx));
+      expect(titles.last.hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(row).dy, greaterThan(tester.getBottomLeft(find.text('Up next')).dy));
+      expect(tester.getBottomLeft(row).dy, lessThan(tester.getTopLeft(find.text('Add a quiz')).dy));
+      expect(find.text('Data Structures Lab'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('later classes can be swiped on a narrow phone with larger text', (tester) async {
+      await _pumpHome(
+        tester,
+        size: const Size(320, 640),
+        now: DateTime(2026, 12, 27, 10),
+        textScale: 1.3,
+        theme: AppTheme.dark,
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+      );
+
+      final row = find.byKey(const Key('home_upcoming_classes_row'));
+      expect(tester.widget<AmraustCard>(
+        find.byKey(const Key('home_up_next_card')),
+      ).color, AmraustPalette.fillLight);
+      final lastClass = find.descendant(
+        of: row,
+        matching: find.text('Digital Logic Design'),
+      );
+      expect(lastClass.hitTestable(), findsNothing);
+      await tester.drag(row, const Offset(-260, 0));
+      await tester.pumpAndSettle();
+      expect(lastClass.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

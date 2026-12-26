@@ -87,10 +87,10 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard> {
       radius: AmraustRadii.card,
       margin: EdgeInsets.zero,
       padding: EdgeInsets.fromLTRB(
-        widget.compact ? 16 : 20,
-        widget.compact ? 14 : 18,
-        widget.compact ? 16 : 20,
-        widget.compact ? 16 : 18,
+        widget.compact ? 12 : 20,
+        widget.compact ? 10 : 18,
+        widget.compact ? 12 : 20,
+        widget.compact ? 11 : 18,
       ),
       onTap: widget.onTap,
       child: Column(
@@ -125,22 +125,20 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: AmraustText.style(
-                    size: 15.5,
+                    size: widget.compact ? 14 : 15.5,
                     weight: FontWeight.w600,
                     height: 1.25,
                     color: semantic.ink,
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
-              AmraustIcon(
-                'routine-calendar',
-                size: 20,
-                color: semantic.ink,
-              ),
+              if (!widget.compact) ...[
+                const SizedBox(width: 6),
+                AmraustIcon('routine-calendar', size: 20, color: semantic.ink),
+              ],
             ],
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: widget.compact ? 4 : 8),
           if (isOngoing)
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -171,7 +169,7 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard> {
                   Text(
                     '$days',
                     style: AmraustText.style(
-                      size: widget.compact ? 60 : 64,
+                      size: widget.compact ? 43 : 64,
                       weight: FontWeight.w800,
                       width: 86,
                       height: 0.95,
@@ -183,7 +181,7 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard> {
                   Text(
                     days == 1 ? 'day' : 'days',
                     style: AmraustText.style(
-                      size: 19,
+                      size: widget.compact ? 13 : 19,
                       weight: FontWeight.w700,
                       height: 1.0,
                       color: semantic.ink,
@@ -192,14 +190,14 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard> {
                 ],
               ),
             ),
-          const SizedBox(height: 8),
+          SizedBox(height: widget.compact ? 4 : 8),
           Text(
             _compactRangeLabel(exam),
             style: AmraustText.style(
-              size: 16,
-              weight: FontWeight.w700,
+              size: widget.compact ? 12 : 16,
+              weight: widget.compact ? FontWeight.w500 : FontWeight.w700,
               height: 1.22,
-              color: semantic.ink,
+              color: widget.compact ? semantic.inkMuted : semantic.ink,
             ),
           ),
           if (!widget.compact && widget.showTapHint) ...[
@@ -298,6 +296,12 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
     final semantic = context.semantic;
     final isDark = context.isDarkMode;
     final (value, unit) = SharedQuizActions.countdownParts(quiz, _now);
+    final remaining = quiz.remainingAt(_now);
+    final hours = remaining.inHours.remainder(24);
+    final days = remaining.inDays;
+    final parts = remaining.inHours >= 1
+        ? [('$days', days == 1 ? 'day' : 'days'), ('$hours', hours == 1 ? 'hr' : 'hrs')]
+        : [(value, unit)];
     final dateFmt = DateFormat('EEE d MMM, h:mm a');
     final bg = widget.isHero
         ? semantic.highlight
@@ -317,12 +321,7 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
       color: bg,
       radius: widget.isHero ? AmraustRadii.hero : AmraustRadii.card,
       margin: EdgeInsets.zero,
-      padding: EdgeInsets.fromLTRB(
-        20,
-        widget.isHero ? 14 : 16,
-        widget.isHero ? 12 : 12,
-        widget.isHero ? 18 : 16,
-      ),
+      padding: const EdgeInsets.fromLTRB(12, 4, 8, 10),
       onTap: widget.onTap ?? (_hasOptions ? _openOptions : null),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -334,7 +333,7 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
                 child: Text(
                   widget.isHero ? 'Next quiz' : 'Upcoming quiz',
                   style: AmraustText.style(
-                    size: 15.5,
+                    size: 14,
                     weight: FontWeight.w600,
                     height: 1.3,
                     color: fg,
@@ -357,7 +356,7 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
                           child: Text(
                             '⋮',
                             style: AmraustText.style(
-                              size: 24,
+                            size: 19,
                               weight: FontWeight.w800,
                               height: 1.0,
                               color: fg,
@@ -371,10 +370,10 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
             ],
           ),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Flexible(
-                flex: 0,
+              Expanded(
+                flex: 5,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 132),
                   child: FittedBox(
@@ -384,33 +383,37 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
                       children: [
+                        for (final (index, (part, partUnit)) in parts.indexed) ...[
+                        if (index > 0) const SizedBox(width: 5),
                         Text(
-                          value,
+                          part,
                           style: AmraustText.style(
-                            size: widget.isHero ? 72 : 52,
+                            size: 42,
                             weight: FontWeight.w800,
                             width: 86,
                             height: 0.92,
                             color: fg,
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 2),
                         Text(
-                          unit,
+                          partUnit,
                           style: AmraustText.style(
-                            size: widget.isHero ? 19 : 16.5,
+                            size: 12,
                             weight: FontWeight.w700,
                             height: 1.0,
                             color: fg,
                           ),
                         ),
+                        ],
                       ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 9),
               Expanded(
+                flex: 6,
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Column(
@@ -422,7 +425,7 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: AmraustText.style(
-                          size: 18,
+                          size: 15,
                           weight: FontWeight.w700,
                           height: 1.2,
                           color: fg,
@@ -432,7 +435,7 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
                       Text(
                         dateFmt.format(quiz.dateTime),
                         style: AmraustText.style(
-                          size: 15,
+                          size: 12,
                           weight: FontWeight.w500,
                           height: 1.35,
                           color: mutedFg,
@@ -444,13 +447,13 @@ class _QuizCountdownCardState extends State<QuizCountdownCard> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: Text(
               metaParts.join(' · '),
               style: AmraustText.style(
-                size: 14.5,
+                size: 12,
                 weight: FontWeight.w500,
                 height: 1.38,
                 color: mutedFg,

@@ -17,7 +17,9 @@ import 'cgpa_calculator_screen.dart';
 import 'semester_detail_screen.dart';
 
 class ResultsScreen extends ConsumerStatefulWidget {
-  const ResultsScreen({super.key});
+  const ResultsScreen({super.key, this.showBackButton = false});
+
+  final bool showBackButton;
 
   @override
   ConsumerState<ResultsScreen> createState() => _ResultsScreenState();
@@ -31,6 +33,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
     bool biometricEnabled,
   })? _pinState;
   bool _loadingPinState = false;
+  String? _pinError;
   int _pinLoadToken = 0;
 
   @override
@@ -43,7 +46,10 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
     if (_loadingPinState) return;
     final token = ++_pinLoadToken;
     if (notify && mounted) {
-      setState(() => _loadingPinState = true);
+      setState(() {
+        _loadingPinState = true;
+        _pinError = null;
+      });
     } else {
       _loadingPinState = true;
     }
@@ -78,15 +84,13 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
           );
         });
       }
-    } catch (_) {
+    } catch (error) {
       if (!mounted || token != _pinLoadToken) return;
       setState(() {
-        _pinState ??= (
-          studentId: CgpaPinStore.defaultAccountKey,
-          hasExistingPin: false,
-          hasBiometrics: false,
-          biometricEnabled: false,
-        );
+        _pinState = null;
+        _pinError = error is CgpaPinPersistenceException
+            ? error.message
+            : 'Could not check your CGPA PIN.';
         _loadingPinState = false;
       });
     }
@@ -125,8 +129,10 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
         _loadPinState();
       }
     });
-    ref.listen<int>(appSessionProvider.select((s) => s.sessionRevision),
-        (prev, next) {
+    ref.listen<int>(appSessionProvider.select((s) => s.sessionRevision), (
+      prev,
+      next,
+    ) {
       if (prev != next) {
         _pinState = null;
         _loadPinState();
@@ -143,7 +149,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(
-        AmraustSpacing.pageSide,
+        widget.showBackButton ? 8 : AmraustSpacing.pageSide,
         isLargeTablet ? 18 : 12,
         12,
         14,
@@ -151,6 +157,20 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
+          if (widget.showBackButton) ...[
+            IconButton(
+              tooltip: 'Back',
+              icon: AmraustIcon('back', size: 24, color: semantic.ink),
+              onPressed: () {
+                if (context.canPop()) {
+                  context.pop();
+                } else {
+                  context.go('/home');
+                }
+              },
+            ),
+            const SizedBox(width: 4),
+          ],
           Expanded(
             child: Text(
               'Results',
@@ -196,7 +216,20 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
               header,
               Expanded(
                 child: state == null
-                    ? const Center(child: CircularProgressIndicator())
+                    ? Center(
+                        child: _pinError == null
+                            ? const CircularProgressIndicator()
+                            : Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(_pinError!, textAlign: TextAlign.center),
+                                  TextButton(
+                                    onPressed: _loadPinState,
+                                    child: const Text('Retry'),
+                                  ),
+                                ],
+                              ),
+                      )
                     : Center(
                         child: SingleChildScrollView(
                           padding: EdgeInsets.symmetric(
@@ -209,8 +242,9 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                             ),
                             child: AmraustPinFlowView(
                               store: ref.read(cgpaPinStoreProvider),
-                              biometrics:
-                                  ref.read(biometricAuthServiceProvider),
+                              biometrics: ref.read(
+                                biometricAuthServiceProvider,
+                              ),
                               studentId: state.studentId,
                               hasBiometrics: state.hasBiometrics,
                               hasExistingPin: state.hasExistingPin,
@@ -218,9 +252,8 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                               embeddedInPage: true,
                               onDarkSurface: false,
                               onUnlocked: (_) {
-                                ref
-                                    .read(cgpaUnlockedProvider.notifier)
-                                    .state = true;
+                                ref.read(cgpaUnlockedProvider.notifier).state =
+                                    true;
                               },
                               onForgotPinReset: () async {
                                 await ref
@@ -252,9 +285,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               header,
-              const Expanded(
-                child: Center(child: CircularProgressIndicator()),
-              ),
+              const Expanded(child: Center(child: CircularProgressIndicator())),
             ],
           ),
           error: (err, _) => Column(
@@ -390,22 +421,20 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                 const SizedBox(height: 4),
                 _SemesterBarChart(
                   semesters: results.semesters,
-                  currentSlotLabel:
-                      profile != null &&
-                              profile.year > 0 &&
-                              profile.academicSemester > 0
-                          ? '${profile.year}.${profile.academicSemester}'
-                          : null,
+                  currentSlotLabel: profile != null &&
+                          profile.year > 0 &&
+                          profile.academicSemester > 0
+                      ? '${profile.year}.${profile.academicSemester}'
+                      : null,
                 ),
               ],
             );
 
-            final currentTermLabel =
-                profile != null &&
-                        profile.year > 0 &&
-                        profile.academicSemester > 0
-                    ? '${profile.year}.${profile.academicSemester}'
-                    : null;
+            final currentTermLabel = profile != null &&
+                    profile.year > 0 &&
+                    profile.academicSemester > 0
+                ? '${profile.year}.${profile.academicSemester}'
+                : null;
             final publishedLabels = results.semesters
                 .map((s) => _dottedShortLabel(s.shortLabel))
                 .toSet();
@@ -417,7 +446,8 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
               children: [
                 AmraustSectionTitle(
                   title: 'Semesters',
-                  horizontalPadding: isLargeTablet ? 0 : AmraustSpacing.pageSide,
+                  horizontalPadding:
+                      isLargeTablet ? 0 : AmraustSpacing.pageSide,
                   topPadding: isLargeTablet ? 0 : AmraustSpacing.sectionTop,
                 ),
                 if (showInProgressRow)
@@ -493,13 +523,10 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
             );
 
             Future<void> onRefresh() async {
-              requestForceRefreshScopes(
-                ref,
-                const <String>[
-                  CachedIumsRepository.scopeResults,
-                  CachedIumsRepository.scopeProfile,
-                ],
-              );
+              requestForceRefreshScopes(ref, const <String>[
+                CachedIumsRepository.scopeResults,
+                CachedIumsRepository.scopeProfile,
+              ]);
               ref.invalidate(resultsProvider);
               ref.invalidate(profileProvider);
               await ref.read(resultsProvider.future);
@@ -535,10 +562,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                               ),
                             ),
                             const SizedBox(width: 24),
-                            Expanded(
-                              flex: 5,
-                              child: semestersSection,
-                            ),
+                            Expanded(flex: 5, child: semestersSection),
                           ],
                         ),
                       ),
@@ -594,10 +618,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
 }
 
 class _SemesterBarChart extends StatelessWidget {
-  const _SemesterBarChart({
-    required this.semesters,
-    this.currentSlotLabel,
-  });
+  const _SemesterBarChart({required this.semesters, this.currentSlotLabel});
 
   final List<SemesterResult> semesters;
   final String? currentSlotLabel;
@@ -670,9 +691,8 @@ class _BarSlot extends StatelessWidget {
   Widget build(BuildContext context) {
     final semantic = context.semantic;
     final hasGpa = gpa != null && gpa! > 0;
-    final height = hasGpa
-        ? (gpa! / 4.0).clamp(0.18, 1.0) * maxBarHeight
-        : maxBarHeight;
+    final height =
+        hasGpa ? (gpa! / 4.0).clamp(0.18, 1.0) * maxBarHeight : maxBarHeight;
 
     return Column(
       mainAxisSize: MainAxisSize.min,

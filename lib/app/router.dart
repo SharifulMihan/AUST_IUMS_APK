@@ -157,6 +157,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const WhatsNewScreen(),
       ),
       GoRoute(
+        path: '/results',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const ResultsScreen(showBackButton: true),
+      ),
+      GoRoute(
         path: '/clubs',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const ClubsScreen(),
@@ -257,8 +262,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: <RouteBase>[
               GoRoute(
-                path: '/results',
-                builder: (context, state) => const ResultsScreen(),
+                path: '/quizzes',
+                builder: (context, state) => const ExamsScreen(isTab: true),
               ),
             ],
           ),

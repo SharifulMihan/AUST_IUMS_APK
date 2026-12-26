@@ -221,6 +221,8 @@ class DataManifestService {
     }
   }
 
+  bool _needsRetry = false;
+
   /// Checks `manifest.json` (at most once per 6h unless [force] is true),
   /// downloads any dataset whose `version` increased, verifies SHA-256,
   /// validates JSON parsing before committing to disk, and checks `minAppVersion`.
@@ -247,11 +249,18 @@ class DataManifestService {
       }
     }
 
+    final bypassCache = force || _needsRetry;
     DataManifest? remoteManifest;
     try {
       final response = await _dio.get<String>(
         'manifest.json',
-        options: Options(responseType: ResponseType.plain),
+        queryParameters: bypassCache
+            ? <String, dynamic>{'t': now.millisecondsSinceEpoch}
+            : null,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: bypassCache ? const {'Cache-Control': 'no-cache'} : null,
+        ),
       );
       if (response.statusCode != 200 || response.data == null) {
         return DataRefreshResult(
@@ -282,6 +291,7 @@ class DataManifestService {
       );
     }
 
+    var allDownloadsSucceeded = true;
     final updatedKeys = <String>{};
     final persistedEntries = <String, DataFileEntry>{
       ...?cachedManifest?.files,
@@ -297,6 +307,10 @@ class DataManifestService {
       if (remoteEntry == null) continue;
 
       final cachedEntry = cachedManifest?.files[key];
+      if (cachedEntry != null && remoteEntry.version < cachedEntry.version) {
+        allDownloadsSucceeded = false;
+        continue;
+      }
       final localFile = await _fileFor('$key.json');
       final needsDownload = force ||
           cachedEntry == null ||
@@ -306,33 +320,52 @@ class DataManifestService {
 
       if (!needsDownload) continue;
 
-      final downloaded = await _downloadVerifyAndValidate(key, remoteEntry);
-      if (downloaded != null) {
-        final tmpFile = File('${localFile.path}.tmp');
-        tmpFile.writeAsBytesSync(downloaded, flush: true);
-        tmpFile.renameSync(localFile.path);
+      final downloaded = await _downloadVerifyAndValidate(
+        key,
+        remoteEntry,
+        bypassCache: bypassCache,
+      );
+      if (downloaded == null) {
+        allDownloadsSucceeded = false;
+        continue;
+      }
+      try {
+        await _writeAtomically(localFile, downloaded);
         persistedEntries[key] = remoteEntry;
         updatedKeys.add(key);
+      } on FileSystemException {
+        allDownloadsSucceeded = false;
       }
     }
 
+    final metadata = allDownloadsSucceeded
+        ? remoteManifest
+        : cachedManifest ?? remoteManifest;
     final mergedManifest = DataManifest(
-      schemaVersion: remoteManifest.schemaVersion,
-      currentTermId: remoteManifest.currentTermId,
-      minAppVersion: remoteManifest.minAppVersion,
+      schemaVersion: metadata.schemaVersion,
+      currentTermId: metadata.currentTermId,
+      minAppVersion: metadata.minAppVersion,
       files: persistedEntries,
-      syncWindows: remoteManifest.syncWindows,
-      updatedAt: remoteManifest.updatedAt,
+      syncWindows: metadata.syncWindows,
+      updatedAt: metadata.updatedAt,
     );
 
     try {
       final manifestFile = await _fileFor('manifest.json');
-      final tmp = File('${manifestFile.path}.tmp');
-      tmp.writeAsStringSync(jsonEncode(mergedManifest.toJson()), flush: true);
-      tmp.renameSync(manifestFile.path);
-    } catch (_) {}
+      await _writeAtomically(
+        manifestFile,
+        utf8.encode(jsonEncode(mergedManifest.toJson())),
+      );
+    } on FileSystemException {
+      allDownloadsSucceeded = false;
+    }
 
-    await _prefs?.setLastManifestFetchAt(now);
+    _needsRetry = !allDownloadsSucceeded;
+    if (allDownloadsSucceeded) {
+      await _prefs?.setLastManifestFetchAt(now);
+    } else {
+      await _prefs?.setLastManifestFetchAt(null);
+    }
 
     return DataRefreshResult(
       fetched: true,
@@ -345,14 +378,32 @@ class DataManifestService {
     );
   }
 
+  Future<void> _writeAtomically(File target, List<int> bytes) async {
+    // Foreground and FCM isolates can refresh at the same time.
+    final staging = await target.parent.createTemp('.staging-');
+    final file = File('${staging.path}${Platform.pathSeparator}dataset');
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+      await file.rename(target.path);
+    } finally {
+      if (await file.exists()) await file.delete();
+      await staging.delete();
+    }
+  }
+
   Future<List<int>?> _downloadVerifyAndValidate(
     String key,
-    DataFileEntry entry,
-  ) async {
+    DataFileEntry entry, {
+    required bool bypassCache,
+  }) async {
     try {
       final res = await _dio.get<List<int>>(
         entry.path,
-        options: Options(responseType: ResponseType.bytes),
+        queryParameters: bypassCache ? {'sha256': entry.sha256} : null,
+        options: Options(
+          responseType: ResponseType.bytes,
+          headers: bypassCache ? const {'Cache-Control': 'no-cache'} : null,
+        ),
       );
       final bytes = res.data;
       if (res.statusCode != 200 || bytes == null || bytes.isEmpty) {

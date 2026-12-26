@@ -125,7 +125,7 @@ Future<
       appPreferencesProvider.overrideWithValue(prefs),
       skipSplashProvider.overrideWithValue(true),
       routineCatalogProvider.overrideWith((_) async => catalog),
-      cgpaPinStoreProvider.overrideWithValue(
+      onlineCgpaPinStoreProvider.overrideWithValue(
         CgpaPinStore(useMemoryFallbackForTest: true),
       ),
       biometricAuthServiceProvider.overrideWithValue(

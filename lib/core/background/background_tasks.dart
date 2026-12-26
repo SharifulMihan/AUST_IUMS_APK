@@ -21,13 +21,25 @@ void backgroundTaskDispatcher() {
     if (task != noticeFallbackTaskName) return true;
     try {
       final sp = await SharedPreferences.getInstance();
+      await sp.reload();
       final prefs = AppPreferences(sp);
-      if (!prefs.notificationPreferences.noticesEnabled) return true;
+      if (!prefs.isSignedIn ||
+          prefs.isDemoMode ||
+          !prefs.notificationPreferences.noticesEnabled) {
+        return true;
+      }
 
       final service = AustNoticeService();
       final rawNotices = await service.fetchOfficialNotices();
       final recent = AustNoticeService.filterRecent(rawNotices, DateTime.now());
       final accountId = BackgroundTasks.resolveAccountId(prefs);
+      await sp.reload();
+      if (!prefs.isSignedIn ||
+          prefs.isDemoMode ||
+          !prefs.notificationPreferences.noticesEnabled ||
+          BackgroundTasks.resolveAccountId(prefs) != accountId) {
+        return true;
+      }
       final unseen = BackgroundTasks.findUnseenRecentNotices(
         recentNotices: recent,
         seenIds: prefs.seenNoticeIdsFor(accountId),

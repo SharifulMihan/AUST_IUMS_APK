@@ -46,6 +46,8 @@ const VALID_WEBP = new Uint8Array([
 ]);
 
 let handleRequest;
+let cleanupExpiredQuizzes;
+let cleanupOrphanQuizOwners;
 let bundlePath;
 let fcmCalls = [];
 let blobUploadOverride = null;
@@ -55,6 +57,7 @@ const TOKEN_USERS = {
   student_a: { uid: 'student_a', adminClaim: false, signInProvider: 'anonymous' },
   student_b: { uid: 'student_b', adminClaim: false, signInProvider: 'anonymous' },
   student_c: { uid: 'student_c', adminClaim: false, signInProvider: 'anonymous' },
+  student_a_second: { uid: 'student_a_second', adminClaim: false, signInProvider: 'anonymous' },
   anon_admin: { uid: 'anon_admin', adminClaim: true, signInProvider: 'anonymous' },
   non_admin_pw: { uid: 'non_admin_pw', adminClaim: false, signInProvider: 'password' },
   real_admin: { uid: 'real_admin', adminClaim: false, signInProvider: 'password' },
@@ -62,6 +65,11 @@ const TOKEN_USERS = {
 
 function makeDeps() {
   return {
+    verifyIumsToken: async token => ({
+      'iums-student_a': { status: 'ok', studentId: 'student-a' },
+      'iums-student_b': { status: 'ok', studentId: 'student-b' },
+      'iums-student_c': { status: 'ok', studentId: 'student-c' },
+    })[token] ?? { status: 'invalid' },
     firestoreBaseUrl: EMULATOR_BASE,
     getAccessToken: async () => 'owner',
     verifyToken: async (_env, token) => {
@@ -137,6 +145,7 @@ async function generateClubCode(clubId) {
 async function joinClub(token, code) {
   const res = await callWorker('POST', '/club/join', {
     token,
+    headers: { 'X-IUMS-Token': token === 'student_a_second' ? 'iums-student_a' : 'iums-' + token },
     body: { code },
   });
   assert.equal(res.status, 200);
@@ -155,6 +164,8 @@ before(async () => {
   });
   const mod = await import(pathToFileURL(bundlePath).href);
   handleRequest = mod.handleRequest;
+  cleanupExpiredQuizzes = mod.cleanupExpiredQuizzes;
+  cleanupOrphanQuizOwners = mod.cleanupOrphanQuizOwners;
 });
 
 after(() => {
@@ -186,6 +197,67 @@ beforeEach(async () => {
 });
 
 describe('Clubs Worker API (Phase 8)', () => {
+  it('restores one membership on two verified devices and revokes it on both', async () => {
+    const code = await generateClubCode('austpic');
+    const noProof = await callWorker('POST', '/club/join', {
+      token: 'student_a', body: { code, studentId: 'student-a' },
+    });
+    assert.equal(noProof.status, 400);
+    assert.equal(await getRawDoc('clubs/austpic/coordinators/student_a'), null);
+    await joinClub('student_a', code);
+
+    const recover = (token, studentToken) => callWorker('POST', '/club/recover', {
+      token, headers: { 'X-IUMS-Token': studentToken }, body: {},
+    });
+    const mine = async token =>
+      (await callWorker('GET', '/club/mine', { token })).data.clubs.map(club => club.id);
+    assert.deepEqual((await recover('student_b', 'iums-student_b')).data.activeClubIds, []);
+    assert.deepEqual((await recover('student_a_second', 'iums-student_a')).data.recoveredClubIds, ['austpic']);
+    assert.deepEqual(await mine('student_a'), ['austpic']);
+    assert.deepEqual(await mine('student_a_second'), ['austpic']);
+    assert.deepEqual((await recover('student_a', 'iums-student_a')).data.recoveredClubIds, []);
+    const postBody = {
+      clubId: 'austpic', kind: 'announcement', title: 'Posted from the second device',
+      requestId: 'req_coordinator_second_device',
+    };
+    assert.equal((await callWorker('POST', '/club/posts', {
+      token: 'student_a_second', body: postBody,
+    })).status, 200);
+    const originalView = await callWorker('GET', '/club/mine', { token: 'student_a' });
+    assert.equal(originalView.data.clubs[0].posts[0].mine, true);
+    assert.equal((await callWorker('POST', '/admin/club/coordinators/remove', {
+      token: 'real_admin', body: { clubId: 'austpic', uid: 'student_a_second' },
+    })).status, 200);
+    assert.deepEqual(await mine('student_a'), []);
+    assert.deepEqual(await mine('student_a_second'), []);
+    assert.equal((await callWorker('POST', '/club/posts', {
+      token: 'student_a_second',
+      body: { ...postBody, requestId: 'req_coordinator_revoked' },
+    })).status, 403);
+    assert.deepEqual((await recover('student_a', 'iums-student_a')).data.activeClubIds, []);
+
+    await joinClub('student_a', code);
+    assert.deepEqual(await mine('student_a_second'), []);
+    await recover('student_a_second', 'iums-student_a');
+    assert.deepEqual(await mine('student_a_second'), ['austpic']);
+    assert.equal((await callWorker('POST', '/club/leave', {
+      token: 'student_a', body: { clubId: 'austpic' },
+    })).status, 200);
+    assert.deepEqual(await mine('student_a_second'), []);
+  });
+
+  it('links a legacy assignment after IUMS verification on the original device', async () => {
+    await seedDoc('clubs/austpic/coordinators/student_a', {
+      active: { booleanValue: true },
+      studentId: { stringValue: 'student-a' },
+    });
+    const recover = token => callWorker('POST', '/club/recover', {
+      token, headers: { 'X-IUMS-Token': 'iums-student_a' }, body: {},
+    });
+    assert.deepEqual((await recover('student_a_second')).data.activeClubIds, []);
+    assert.deepEqual((await recover('student_a')).data.activeClubIds, ['austpic']);
+    assert.deepEqual((await recover('student_a_second')).data.recoveredClubIds, ['austpic']);
+  });
   it('blocks unauthenticated callers, non-admins, and anonymous admins from admin endpoints', async () => {
     assert.equal((await callWorker('GET', '/club/mine')).status, 401);
     assert.equal(
@@ -467,7 +539,7 @@ describe('Clubs Worker API (Phase 8)', () => {
     assert.equal(second.data.post.id, first.data.post.id);
     assert.equal(fcmCalls.length, 1);
     assert.equal(fcmCalls[0].topic, 'club_austpic');
-    assert.equal(fcmCalls[0].channelId, 'clubs');
+    assert.equal(fcmCalls[0].data.type, 'club_post');
     assert.equal(fcmCalls[0].data.type, 'club_post');
     assert.equal(fcmCalls[0].data.postId, first.data.post.id);
 
@@ -891,5 +963,173 @@ describe('Clubs Worker API (Phase 8)', () => {
     assert.equal(picDepts.includes('cse'), true);
     assert.equal(idcDepts.includes('cse'), false);
     assert.equal(idcDepts.includes('eee'), true);
+  });
+});
+
+describe('Phase 2 administrative transactions', () => {
+  const origin = 'spring2026_cse_3-2_a';
+  const destination = 'spring2026_cse_3-2_b';
+  const quizId = 'phase2_quiz';
+  const quizPath = (section) => `sections/${section}/quizzes/${quizId}`;
+  const ownerPath = 'quizOwners/' + quizId;
+
+  async function seedQuiz(date, section = origin) {
+    await seedDoc(quizPath(section), {
+      subjectName: { stringValue: 'Distributed Systems' },
+      topic: { stringValue: 'Transactions' },
+      dateTime: { timestampValue: date },
+      createdByUid: { stringValue: 'student_a' },
+      createdAt: { timestampValue: '2026-12-24T08:00:00Z' },
+      status: { stringValue: 'active' },
+      reportCount: { integerValue: '1' },
+    });
+    await seedDoc(quizPath(section) + '/reports/student_b', {
+      reason: { stringValue: 'wrong_date' },
+      createdAt: { timestampValue: '2026-12-24T09:00:00Z' },
+    });
+    await seedDoc(ownerPath, {
+      sectionKey: { stringValue: section },
+      createdByUid: { stringValue: 'student_a' },
+      ownerHash: { stringValue: 'fixture-owner' },
+    });
+  }
+
+  it('moves and deletes a quiz with its reports and ownership record', async () => {
+    await seedQuiz('2027-01-02T08:00:00Z');
+    const body = { sectionKey: origin, targetSectionKey: destination, quizId };
+    const forbidden = await callWorker('POST', '/admin/quiz/move', { token: 'student_a', body });
+    assert.equal(forbidden.status, 403);
+    assert.ok(await getRawDoc(quizPath(origin)));
+    const moved = await callWorker('POST', '/admin/quiz/move', { token: 'real_admin', body });
+    assert.equal(moved.status, 200, JSON.stringify(moved.data));
+    assert.equal(await getRawDoc(quizPath(origin)), null);
+    assert.equal(await getRawDoc(quizPath(origin) + '/reports/student_b'), null);
+    const quiz = await getRawDoc(quizPath(destination));
+    assert.equal(quiz.fields.createdByUid.stringValue, 'student_a');
+    assert.equal(quiz.fields.reportCount.integerValue, '0');
+    assert.equal((await getRawDoc(ownerPath)).fields.sectionKey.stringValue, destination);
+    assert.equal((await callWorker('POST', '/admin/quiz/move', { token: 'real_admin', body })).status, 200);
+    const removed = await callWorker('POST', '/admin/quiz/delete', {
+      token: 'real_admin',
+      body: { sectionKey: destination, quizId },
+    });
+    assert.equal(removed.status, 200, JSON.stringify(removed.data));
+    assert.equal(await getRawDoc(quizPath(destination)), null);
+    assert.equal(await getRawDoc(ownerPath), null);
+  });
+
+  it('clears reports, then prunes an expired quiz with its owner', async () => {
+    await seedQuiz('2026-12-22T08:00:00Z');
+    const cleared = await callWorker('POST', '/admin/quiz/clear-reports', {
+      token: 'real_admin',
+      body: { sectionKey: origin, quizId },
+    });
+    assert.equal(cleared.status, 200, JSON.stringify(cleared.data));
+    assert.equal(await getRawDoc(quizPath(origin) + '/reports/student_b'), null);
+    assert.equal((await getRawDoc(quizPath(origin))).fields.reportCount.integerValue, '0');
+    assert.equal(await cleanupExpiredQuizzes(TEST_ENV, makeDeps()), 1);
+    assert.equal(await getRawDoc(quizPath(origin)), null);
+    assert.equal(await getRawDoc(ownerPath), null);
+  });
+
+  it('removes a legacy orphan without removing the owner of an existing quiz', async () => {
+    await seedQuiz('2027-01-02T08:00:00Z');
+    await seedDoc('quizOwners/orphaned_quiz', {
+      sectionKey: { stringValue: origin },
+      createdAt: { timestampValue: '2026-12-20T09:00:00Z' },
+    });
+    assert.equal(await cleanupOrphanQuizOwners(TEST_ENV, makeDeps()), 1);
+    assert.equal(await getRawDoc('quizOwners/orphaned_quiz'), null);
+    assert.ok(await getRawDoc(ownerPath));
+  });
+
+  it('limits feedback before auth and stores an admin inbox submission without ntfy', async () => {
+    const options = {
+      token: 'student_a',
+      body: {
+        senderName: 'AUST Student',
+        category: 'Bug report',
+        subject: 'Missing details',
+        message: 'The details did not load.',
+      },
+      headers: { 'CF-Connecting-IP': '192.0.2.1' },
+    };
+    const limited = await callWorker('POST', '/feedback', {
+      ...options,
+      env: { ...TEST_ENV, FEEDBACK_RATE_LIMIT: { limit: async () => ({ success: false }) } },
+    });
+    assert.equal(limited.status, 429);
+    const received = await callWorker('POST', '/feedback', options);
+    assert.equal(received.status, 200, JSON.stringify(received.data));
+    const inbox = await fetch(DOCS_URL + '/feedback', { headers: { Authorization: 'Bearer owner' } });
+    assert.ok(inbox.ok);
+    const records = (await inbox.json()).documents;
+    assert.equal(records.length, 1);
+    assert.equal(records[0].fields.subject.stringValue, options.body.subject);
+    assert.equal(records[0].fields.status.stringValue, 'open');
+    assert.equal(records[0].fields.senderName, undefined);
+    const id = records[0].name.split('/').at(-1);
+    const resolved = await callWorker('POST', '/admin/feedback/resolve', {
+      token: 'real_admin', body: { id, resolved: true },
+    });
+    assert.equal(resolved.status, 200, JSON.stringify(resolved.data));
+    assert.equal((await getRawDoc('feedback/' + id)).fields.status.stringValue, 'resolved');
+  });
+
+  it('lets active admins create and edit official posts without joining a club', async () => {
+    const post = {
+      clubId: 'austpic', kind: 'announcement', requestId: 'admin_official_post',
+      title: 'Official club post', details: 'First draft', notify: false,
+    };
+    const denied = await callWorker('POST', '/admin/club/posts', {
+      token: 'non_admin_pw', body: post,
+    });
+    assert.equal(denied.status, 403);
+    const created = await callWorker('POST', '/admin/club/posts', {
+      token: 'real_admin', body: post,
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.data));
+    const postId = created.data.post.id;
+    const updated = await callWorker('POST', '/admin/club/posts/update', {
+      token: 'real_admin', body: { ...post, postId, details: 'Edited by an admin' },
+    });
+    assert.equal(updated.status, 200, JSON.stringify(updated.data));
+    assert.equal(updated.data.post.details, 'Edited by an admin');
+    assert.equal(fcmCalls.length, 0);
+    const audit = await fetch(DOCS_URL + '/adminAuditLogs', {
+      headers: { Authorization: 'Bearer owner' },
+    });
+    const actions = (await audit.json()).documents.map((doc) => doc.fields.action.stringValue).sort();
+    assert.deepEqual(actions, ['club.post_create', 'club.post_edit']);
+  });
+
+  it('deactivates a club with over 500 active posts and resumes the cascade', async () => {
+    const club = 'clubs/austpic';
+    for (let offset = 0; offset < 505; offset += 100) {
+      const length = Math.min(100, 505 - offset);
+      const writes = Array.from({ length }, (_, index) => ({
+        update: {
+          name: `projects/${PROJECT_ID}/databases/(default)/documents/${club}/posts/post_${offset + index}`,
+          fields: { status: { stringValue: 'active' } },
+        },
+      }));
+      const seed = await fetch(`${DOCS_URL}:commit`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes }),
+      });
+      assert.ok(seed.ok);
+    }
+    const options = { token: 'real_admin', body: { clubId: 'austpic', confirmName: 'AUSTPIC' } };
+    const removed = await callWorker('POST', '/admin/club/delete', options);
+    assert.equal(removed.status, 200, JSON.stringify(removed.data));
+    assert.equal(removed.data.pending, true);
+    assert.equal(removed.data.removedPosts, 400);
+    assert.equal((await getRawDoc(club)).fields.active.booleanValue, false);
+    const resumed = await callWorker('POST', '/admin/club/delete', options);
+    assert.equal(resumed.status, 200, JSON.stringify(resumed.data));
+    assert.equal(resumed.data.pending, false);
+    assert.equal(resumed.data.removedPosts, 105);
+    assert.equal((await getRawDoc(club + '/posts/post_504')).fields.status.stringValue, 'removed');
   });
 });
