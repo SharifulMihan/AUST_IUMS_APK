@@ -211,7 +211,11 @@ class MoreScreen extends ConsumerWidget {
           },
         ),
         AmraustRow(
-          leading: const AmraustIconTile(iconName: 'flag'),
+          leading: AmraustIconTile(
+            iconName: 'flag',
+            backgroundColor: semantic.highlight,
+            iconColor: semantic.onHighlight,
+          ),
           title: 'Clubs',
           subtitle: 'AUSTPIC, AUSTIDC and AUSTRC',
           trailing: _RowTrailing(

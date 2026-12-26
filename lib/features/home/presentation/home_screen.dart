@@ -23,11 +23,8 @@ import '../../shared/data/cached_iums_repository.dart';
 import '../../shared/domain/models/routine_models.dart';
 import '../../shared/domain/models/student_profile.dart';
 import '../../update/presentation/app_update_sheet.dart';
-import 'cgpa_pin_dialog.dart';
 import 'home_banner_carousel.dart';
 
-BuildContext? _activeHomeUnlockContext;
-int _activeHomeUnlockToken = 0;
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -113,54 +110,9 @@ class HomeScreen extends ConsumerWidget {
     await _refreshAll(ref);
   }
 
-  Future<void> _onCgpaCardTap(
-    BuildContext context,
-    WidgetRef ref,
-    String studentId,
-  ) async {
-    final isUnlocked = ref.read(cgpaUnlockedProvider);
-    if (isUnlocked) {
-      context.go('/results');
-      return;
-    }
-    if (_activeHomeUnlockContext != null &&
-        _activeHomeUnlockContext!.mounted) {
-      return;
-    }
-    final token = ++_activeHomeUnlockToken;
-    _activeHomeUnlockContext = context;
-    try {
-      final resolvedId =
-          await resolveCgpaAccountId(ref, preferredId: studentId);
-      if (!context.mounted) return;
-
-      final store = ref.read(cgpaPinStoreProvider);
-      final biometrics = ref.read(biometricAuthServiceProvider);
-      final unlocked = await showCgpaPinModal(
-        context: context,
-        store: store,
-        biometrics: biometrics,
-        studentId: resolvedId,
-        onForgotPinReset: () async {
-          await store.clearPin(resolvedId);
-          await ref.read(appSessionProvider.notifier).signOut();
-          if (context.mounted) {
-            context.go('/login');
-          }
-        },
-      );
-      if (unlocked) {
-        ref.read(cgpaUnlockedProvider.notifier).state = true;
-      }
-    } finally {
-      if (_activeHomeUnlockToken == token) {
-        _activeHomeUnlockContext = null;
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final visitedSections = ref.watch(visitedMoreSectionsProvider);
     final profileAsync = ref.watch(profileProvider);
     final photoBytes = ref.watch(profilePhotoProvider).valueOrNull;
     final paymentsAsync = ref.watch(paymentsProvider);
@@ -172,7 +124,6 @@ class HomeScreen extends ConsumerWidget {
     final scheduledQuizzes = ref.watch(homeQuizzesProvider);
     final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
         AustAcademicCalendar.defaultCalendar;
-    final isCgpaUnlocked = ref.watch(cgpaUnlockedProvider);
     final availableUpdate = ref.watch(availableAppUpdateProvider);
     final session = ref.watch(appSessionProvider);
     final syncState = ref.watch(iumsSessionStateProvider);
@@ -316,16 +267,6 @@ class HomeScreen extends ConsumerWidget {
                   ),
               ];
 
-              final cgpaCard = _CgpaCreditsCard(
-                profile: profile,
-                isUnlocked: isCgpaUnlocked,
-                margin: EdgeInsets.zero,
-                onTap: () => _onCgpaCardTap(context, ref, profile.id),
-                onHideTap: () {
-                  ref.read(cgpaUnlockedProvider.notifier).state = false;
-                },
-              );
-
               final bannerWidget = bannerSlides.isEmpty
                   ? null
                   : HomeBannerCarousel(
@@ -340,6 +281,9 @@ class HomeScreen extends ConsumerWidget {
                 now: now,
                 isExamWeek: isExamWeek,
                 isLargeTablet: isLargeTablet,
+                showProfileHint: !visitedSections.contains(
+                  MoreExplorationSections.profileForStudent(profile.id),
+                ),
                 onNoticesTap: () => context.push('/notifications'),
                 onProfileTap: () => context.push('/profile'),
               );
@@ -388,8 +332,6 @@ class HomeScreen extends ConsumerWidget {
                       const SizedBox(height: AmraustSpacing.betweenCards),
                       bannerWidget,
                     ],
-                    const SizedBox(height: AmraustSpacing.betweenCards),
-                    cgpaCard,
                   ],
                   tabletLeftChildren: [
                     for (var i = 0; i < statusBanners.length; i++) ...[
@@ -407,7 +349,6 @@ class HomeScreen extends ConsumerWidget {
                       bannerWidget,
                       const SizedBox(height: AmraustSpacing.betweenCards),
                     ],
-                    cgpaCard,
                   ],
                 );
               }
@@ -501,8 +442,6 @@ class HomeScreen extends ConsumerWidget {
                     const SizedBox(height: AmraustSpacing.betweenCards),
                     bannerWidget,
                   ],
-                  const SizedBox(height: AmraustSpacing.betweenCards),
-                  cgpaCard,
                 ],
                 tabletLeftChildren: [
                   for (var i = 0; i < statusBanners.length; i++) ...[
@@ -518,8 +457,6 @@ class HomeScreen extends ConsumerWidget {
                     const SizedBox(height: AmraustSpacing.betweenCards),
                     bannerWidget,
                   ],
-                  const SizedBox(height: AmraustSpacing.betweenCards),
-                  cgpaCard,
                 ],
               );
             },
@@ -649,6 +586,7 @@ class _HomeGreetingHeader extends StatelessWidget {
     required this.now,
     required this.isExamWeek,
     required this.isLargeTablet,
+    required this.showProfileHint,
     required this.onNoticesTap,
     required this.onProfileTap,
   });
@@ -659,6 +597,7 @@ class _HomeGreetingHeader extends StatelessWidget {
   final DateTime now;
   final bool isExamWeek;
   final bool isLargeTablet;
+  final bool showProfileHint;
   final VoidCallback onNoticesTap;
   final VoidCallback onProfileTap;
 
@@ -673,7 +612,7 @@ class _HomeGreetingHeader extends StatelessWidget {
     final subtitle = isExamWeek
         ? DateFormat('d MMMM').format(now)
         : DateFormat('EEEE d MMMM').format(now);
-    final avatarSize = isLargeTablet ? 44.0 : 40.0;
+    final avatarSize = (isLargeTablet ? 44.0 : 40.0) * 1.2;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -750,17 +689,20 @@ class _HomeGreetingHeader extends StatelessWidget {
         ),
         Semantics(
           button: true,
-          label: 'Your profile',
+          label: showProfileHint ? 'Your profile, explore profile and CGPA' : 'Your profile',
           child: Tooltip(
             message: 'Your profile',
             child: InkWell(
               onTap: onProfileTap,
               customBorder: const CircleBorder(),
               child: SizedBox(
-                width: AmraustSizes.touchMin,
-                height: AmraustSizes.touchMin,
-                child: Center(
-                  child: Container(
+                width: avatarSize,
+                height: avatarSize,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                  Container(
+                    key: const Key('home_profile_avatar'),
                     width: avatarSize,
                     height: avatarSize,
                     decoration: BoxDecoration(
@@ -779,13 +721,29 @@ class _HomeGreetingHeader extends StatelessWidget {
                         : Text(
                             profile.initials,
                             style: AmraustText.style(
-                              size: isLargeTablet ? 18 : 16,
+                              size: (isLargeTablet ? 18 : 16) * 1.2,
                               weight: FontWeight.w700,
                               height: 1.0,
                               color: semantic.action,
                             ),
                           ),
                   ),
+                    if (showProfileHint)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        child: Container(
+                          key: const Key('home_profile_hint_dot'),
+                          width: 11,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: semantic.highlight,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: semantic.canvas, width: 2),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -1025,10 +983,11 @@ class _TodayHeroCard extends StatelessWidget {
       final minsUntil = (slot.startMinutes - nowMinutes).clamp(0, 999);
       final isSoon = minsUntil <= 15;
       return AmraustCard(
-        color: semantic.card,
+        key: const Key('home_up_next_card'),
+        color: AmraustPalette.fillLight,
         radius: AmraustRadii.hero,
         margin: EdgeInsets.zero,
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 15),
         onTap: onRoutineTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1043,10 +1002,10 @@ class _TodayHeroCard extends StatelessWidget {
                   Text(
                     'Up next',
                     style: AmraustText.style(
-                      size: 15.5,
+                      size: 14,
                       weight: FontWeight.w600,
                       height: 1.3,
-                      color: semantic.action,
+                      color: semantic.onFillMuted,
                     ),
                   ),
                 const SizedBox(width: 8),
@@ -1058,50 +1017,50 @@ class _TodayHeroCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AmraustText.style(
-                      size: 15.5,
+                      size: 14,
                       weight: FontWeight.w600,
                       height: 1.3,
-                      color: semantic.inkMuted,
+                      color: semantic.onFillMuted,
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 7),
             Text(
               slot.courseTitle,
               style: AmraustText.style(
-                size: 24,
+                size: 22,
                 weight: FontWeight.w700,
                 height: 1.15,
-                color: semantic.ink,
+                color: Colors.white,
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 8),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
                   child: Text(
                     slot.timeRangeLabel,
                     maxLines: 2,
                     style: AmraustText.style(
-                      size: 16,
+                      size: 14,
                       weight: FontWeight.w500,
                       height: 1.2,
-                      color: semantic.inkMuted,
+                      color: semantic.onFillMuted,
                     ),
                   ),
                 ),
                 const SizedBox(width: 12),
-                Flexible(
+                Expanded(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    alignment: Alignment.bottomRight,
+                    alignment: Alignment.centerRight,
                     child: Text(
                       slot.compactRoom,
                       maxLines: 1,
-                      style: AmraustText.roomNow(color: semantic.action),
+                      style: AmraustText.roomNow(color: Colors.white),
                     ),
                   ),
                 ),
@@ -1188,9 +1147,14 @@ class _TodayClassesList extends StatelessWidget {
         AmraustSectionTitle(
           title: title,
           actionLabel: 'Routine',
+          topPadding: 10,
           onActionTap: onRoutineTap,
           horizontalPadding: 0,
         ),
+        if (upcomingClasses.isNotEmpty)
+          _UpcomingClassesRow(slots: upcomingClasses, onTap: onRoutineTap),
+        if (upcomingClasses.isNotEmpty && doneClasses.isNotEmpty)
+          const SizedBox(height: 8),
         for (final slot in doneClasses)
           AmraustRow(
             title: slot.courseTitle,
@@ -1205,16 +1169,149 @@ class _TodayClassesList extends StatelessWidget {
             ),
             onTap: onRoutineTap,
           ),
-        for (final slot in upcomingClasses)
-          AmraustRow(
-            title: slot.courseTitle,
-            subtitle: slot.timeRangeLabel,
-            padding: const EdgeInsets.symmetric(vertical: 9),
-            borderRadius: BorderRadius.circular(AmraustRadii.tile),
-            leading: AmraustLeadTile(primaryText: slot.compactRoom),
-            onTap: onRoutineTap,
-          ),
       ],
+    );
+  }
+}
+
+class _UpcomingClassesRow extends StatefulWidget {
+  const _UpcomingClassesRow({required this.slots, required this.onTap});
+
+  final List<RoutineClass> slots;
+  final VoidCallback onTap;
+
+  @override
+  State<_UpcomingClassesRow> createState() => _UpcomingClassesRowState();
+}
+
+class _UpcomingClassesRowState extends State<_UpcomingClassesRow> {
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final minimumWidth = MediaQuery.textScalerOf(context).scale(90);
+    const gap = 6.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth;
+        final columns = ((available + gap) / (minimumWidth + gap))
+            .floor()
+            .clamp(1, 4);
+        final cardWidth = (available - gap * (columns - 1)) / columns;
+        final needsScroll = widget.slots.length > columns;
+
+        final row = SingleChildScrollView(
+          key: const Key('home_upcoming_classes_row'),
+          controller: _scrollController,
+          scrollDirection: Axis.horizontal,
+          primary: false,
+          padding: needsScroll ? const EdgeInsets.only(bottom: 5) : null,
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, slot) in widget.slots.indexed) ...[
+                  if (index > 0) const SizedBox(width: gap),
+                  SizedBox(
+                    width: cardWidth,
+                    child: _UpcomingClassCard(slot: slot, onTap: widget.onTap),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+        return Scrollbar(
+          controller: _scrollController,
+          thumbVisibility: needsScroll,
+          thickness: 2,
+          child: row,
+        );
+      },
+    );
+  }
+}
+
+class _UpcomingClassCard extends StatelessWidget {
+  const _UpcomingClassCard({required this.slot, required this.onTap});
+
+  final RoutineClass slot;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final room = slot.compactRoom;
+    return AmraustCard(
+      margin: EdgeInsets.zero,
+      radius: AmraustRadii.tile,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+      onTap: onTap,
+      semanticLabel: [
+        slot.courseTitle,
+        slot.timeRangeLabel,
+        if (room.isNotEmpty) 'Room $room',
+      ].join(', '),
+      child: ExcludeSemantics(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (room.isNotEmpty) ...[
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      room,
+                      maxLines: 1,
+                      style: AmraustText.style(
+                        size: 17,
+                        height: 1.0,
+                        weight: FontWeight.w800,
+                        color: semantic.action,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                ],
+                Text(
+                  slot.courseTitle,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: AmraustText.style(
+                    size: 12.5,
+                    width: 94,
+                    height: 1.15,
+                    weight: FontWeight.w700,
+                    color: semantic.ink,
+                  ),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                slot.timeRangeLabel,
+                style: AmraustText.style(
+                  size: 11.5,
+                  height: 1.15,
+                  weight: FontWeight.w500,
+                  color: semantic.inkMuted,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1236,23 +1333,32 @@ class _CountdownPairRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final quiz = nextQuiz;
+    final exam = nextExam;
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
-            child: _QuizCountdownTile(
-              now: now,
-              quiz: nextQuiz,
-              totalQuizzes: totalUpcomingQuizzes,
+            child: _CompactCountdownTile(
+              label: 'Quiz',
+              days: quiz == null ? null : _calendarDaysUntil(quiz.dateTime, now),
+              title: quiz?.subjectName ?? 'Add a quiz',
+              detail: quiz == null
+                  ? 'Tap to schedule'
+                  : DateFormat('EEE d MMM').format(quiz.dateTime),
+              quizCount: totalUpcomingQuizzes,
+              titleIsAction: quiz == null,
               onTap: onTap,
             ),
           ),
           const SizedBox(width: AmraustSpacing.betweenCards),
           Expanded(
-            child: _ExamCountdownTile(
-              now: now,
-              exam: nextExam,
+            child: _CompactCountdownTile(
+              label: 'Exam',
+              days: exam == null ? null : _calendarDaysUntil(exam.startDate, now),
+              title: exam?.shortTitle ?? 'No exam dates',
+              detail: exam?.dateRangeLabel ?? 'Check academic calendar',
               onTap: onTap,
             ),
           ),
@@ -1275,331 +1381,119 @@ String _countdownLabel(int days) {
   return '$days days';
 }
 
-class _QuizCountdownTile extends StatelessWidget {
-  const _QuizCountdownTile({
-    required this.now,
-    required this.quiz,
+class _CompactCountdownTile extends StatelessWidget {
+  const _CompactCountdownTile({
+    required this.label,
+    required this.days,
+    required this.title,
+    required this.detail,
     required this.onTap,
-    this.totalQuizzes = 0,
+    this.quizCount = 0,
+    this.titleIsAction = false,
   });
 
-  final DateTime now;
-  final ScheduledQuiz? quiz;
-  final int totalQuizzes;
+  final String label;
+  final int? days;
+  final String title;
+  final String detail;
   final VoidCallback onTap;
+  final int quizCount;
+  final bool titleIsAction;
 
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
-    final item = quiz;
-    if (item == null) {
-      return AmraustCard(
-        color: semantic.card,
-        radius: AmraustRadii.card,
+    final days = this.days;
+    final metric = days == null ? 'None' : _countdownLabel(days);
+    final metricStyle = AmraustText.style(
+      size: 25,
+      weight: FontWeight.w800,
+      width: 88,
+      height: 1,
+      color: days == null ? semantic.inkMuted : semantic.ink,
+    );
+    final labelStyle = AmraustText.style(
+      size: 12.5,
+      height: 1.2,
+      color: semantic.inkMuted,
+    );
+
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AmraustRadii.card),
+        border: Border.all(color: semantic.hairline),
+      ),
+      child: AmraustCard(
+        color: semantic.surface,
         margin: EdgeInsets.zero,
-        padding: const EdgeInsets.fromLTRB(16, 15, 16, 16),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
         onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Quiz',
-              style: AmraustText.style(
-                size: 15,
-                weight: FontWeight.w500,
-                height: 1.3,
-                color: semantic.inkMuted,
-              ),
-            ),
-            const SizedBox(height: 7),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(0, 5, 0, 2),
-                child: Text(
-                  'None',
-                  style: AmraustText.style(
-                    size: 28,
-                    weight: FontWeight.w700,
-                    width: 88,
-                    height: 1.0,
-                    color: semantic.inkMuted,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 9),
-            Text(
-              'Add a quiz',
-              style: AmraustText.style(
-                size: 16,
-                weight: FontWeight.w600,
-                height: 1.25,
-                color: semantic.action,
-              ),
-            ),
-            const SizedBox(height: 1),
-            Text(
-              'Tap to schedule',
-              style: AmraustText.style(
-                size: 14.5,
-                weight: FontWeight.w400,
-                height: 1.35,
-                color: semantic.inkMuted,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final days = _calendarDaysUntil(item.dateTime, now);
-    final urgent = days <= 7;
-    return AmraustCard(
-      color: semantic.card,
-      radius: AmraustRadii.card,
-      margin: EdgeInsets.zero,
-      padding: const EdgeInsets.fromLTRB(16, 15, 16, 16),
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Quiz',
-            style: AmraustText.style(
-              size: 15,
-              weight: FontWeight.w500,
-              height: 1.3,
-              color: semantic.inkMuted,
-            ),
-          ),
-          const SizedBox(height: 7),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: urgent
-                ? AmraustHighlighterLabel(
-                    label: _countdownLabel(days),
-                    large: true,
-                  )
-                : Padding(
-                    padding: const EdgeInsets.fromLTRB(0, 5, 0, 2),
-                    child: Text(
-                      _countdownLabel(days),
-                      style: AmraustText.countdownHome(color: semantic.ink),
-                    ),
-                  ),
-          ),
-          const SizedBox(height: 9),
-          Text(
-            item.subjectName,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: AmraustText.style(
-              size: 16,
-              weight: FontWeight.w600,
-              height: 1.25,
-              color: semantic.ink,
-            ),
-          ),
-          const SizedBox(height: 1),
-          Text(
-            DateFormat('EEE d MMM').format(item.dateTime),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AmraustText.style(
-              size: 14.5,
-              weight: FontWeight.w400,
-              height: 1.35,
-              color: semantic.inkMuted,
-            ),
-          ),
-          if (totalQuizzes > 1) ...[
-            const Spacer(),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.bottomRight,
-              child: Semantics(
-                label: '$totalQuizzes upcoming quizzes total',
-                child: Container(
-                  key: const Key('home_quiz_total_badge'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: context.isDarkMode
-                        ? semantic.raisedTile
-                        : semantic.tint,
-                    borderRadius: BorderRadius.circular(AmraustRadii.pill),
-                  ),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      '$totalQuizzes quizzes',
-                      maxLines: 1,
-                      style: AmraustText.style(
-                        size: 12.5,
-                        weight: FontWeight.w700,
-                        height: 1.2,
-                        color: semantic.action,
-                      ).copyWith(
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
+            Row(
+              children: [
+                Text(label, style: labelStyle),
+                if (quizCount > 1) ...[
+                  Text(' · ', style: labelStyle),
+                  Flexible(
+                    child: Semantics(
+                      label: '$quizCount upcoming quizzes total',
+                      excludeSemantics: true,
+                      child: Text(
+                        '$quizCount quizzes',
+                        key: const Key('home_quiz_total_badge'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: labelStyle,
                       ),
                     ),
                   ),
-                ),
-              ),
+                ],
+              ],
             ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ExamCountdownTile extends StatelessWidget {
-  const _ExamCountdownTile({
-    required this.now,
-    required this.exam,
-    required this.onTap,
-  });
-
-  final DateTime now;
-  final AcademicExamEvent? exam;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final semantic = context.semantic;
-    final item = exam;
-    if (item == null) {
-      return AmraustCard(
-        color: semantic.card,
-        radius: AmraustRadii.card,
-        margin: EdgeInsets.zero,
-        padding: const EdgeInsets.fromLTRB(16, 15, 16, 16),
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Exam',
-              style: AmraustText.style(
-                size: 15,
-                weight: FontWeight.w500,
-                height: 1.3,
-                color: semantic.inkMuted,
-              ),
-            ),
-            const SizedBox(height: 7),
+            const SizedBox(height: 4),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(0, 5, 0, 2),
-                child: Text(
-                  'None',
-                  style: AmraustText.style(
-                    size: 28,
-                    weight: FontWeight.w700,
-                    width: 88,
-                    height: 1.0,
-                    color: semantic.inkMuted,
-                  ),
-                ),
-              ),
+              child: days != null && days <= 7
+                  ? AmraustHighlighterLabel(
+                      label: metric,
+                      large: true,
+                      style: metricStyle,
+                      padding: const EdgeInsets.fromLTRB(7, 3, 7, 1),
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 3, bottom: 1),
+                      child: Text(metric, style: metricStyle),
+                    ),
             ),
-            const SizedBox(height: 9),
+            const SizedBox(height: 5),
             Text(
-              'No exam dates',
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: AmraustText.style(
-                size: 16,
+                size: 14,
                 weight: FontWeight.w600,
-                height: 1.25,
-                color: semantic.ink,
+                height: 1.15,
+                color: titleIsAction ? semantic.action : semantic.ink,
               ),
             ),
-            const SizedBox(height: 1),
+            const SizedBox(height: 2),
             Text(
-              'Check academic calendar',
+              detail,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: AmraustText.style(
-                size: 14.5,
-                weight: FontWeight.w400,
-                height: 1.35,
+                size: 12,
+                height: 1.2,
                 color: semantic.inkMuted,
               ),
             ),
           ],
         ),
-      );
-    }
-
-    final days = _calendarDaysUntil(item.startDate, now);
-    final urgent = days <= 7;
-    return AmraustCard(
-      color: semantic.card,
-      radius: AmraustRadii.card,
-      margin: EdgeInsets.zero,
-      padding: const EdgeInsets.fromLTRB(16, 15, 16, 16),
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Exam',
-            style: AmraustText.style(
-              size: 15,
-              weight: FontWeight.w500,
-              height: 1.3,
-              color: semantic.inkMuted,
-            ),
-          ),
-          const SizedBox(height: 7),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: urgent
-                ? AmraustHighlighterLabel(
-                    label: _countdownLabel(days),
-                    large: true,
-                  )
-                : Padding(
-                    padding: const EdgeInsets.fromLTRB(0, 5, 0, 2),
-                    child: Text(
-                      _countdownLabel(days),
-                      style: AmraustText.countdownHome(color: semantic.ink),
-                    ),
-                  ),
-          ),
-          const SizedBox(height: 9),
-          Text(
-            item.shortTitle,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: AmraustText.style(
-              size: 16,
-              weight: FontWeight.w600,
-              height: 1.25,
-              color: semantic.ink,
-            ),
-          ),
-          const SizedBox(height: 1),
-          Text(
-            item.dateRangeLabel,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: AmraustText.style(
-              size: 14.5,
-              weight: FontWeight.w400,
-              height: 1.35,
-              color: semantic.inkMuted,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -1794,253 +1688,6 @@ class _AfterExamCard extends StatelessWidget {
               weight: FontWeight.w400,
               height: 1.35,
               color: semantic.inkMuted,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CgpaCreditsCard extends StatelessWidget {
-  const _CgpaCreditsCard({
-    required this.profile,
-    required this.isUnlocked,
-    required this.margin,
-    required this.onTap,
-    required this.onHideTap,
-  });
-
-  final StudentProfile profile;
-  final bool isUnlocked;
-  final EdgeInsetsGeometry margin;
-  final VoidCallback onTap;
-  final VoidCallback onHideTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final semantic = context.semantic;
-    final isDark = context.isDarkMode;
-    final pillBg = isDark ? semantic.raisedTile : semantic.tint;
-    final progressFill = isDark ? semantic.action : semantic.fill;
-
-    return AmraustCard(
-      color: semantic.card,
-      radius: AmraustRadii.card,
-      margin: margin,
-      padding: const EdgeInsets.fromLTRB(16, 15, 16, 17),
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final pill = !isUnlocked
-                  ? Material(
-                      color: pillBg,
-                      borderRadius: BorderRadius.circular(AmraustRadii.pill),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: onTap,
-                        borderRadius: BorderRadius.circular(AmraustRadii.pill),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            minHeight: AmraustSizes.smallButtonHeight,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(13, 0, 16, 0),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                AmraustIcon(
-                                  'lock',
-                                  size: 19,
-                                  color: semantic.action,
-                                ),
-                                const SizedBox(width: 7),
-                                Text(
-                                  'Unlock',
-                                  style: AmraustText.chip(
-                                    color: semantic.action,
-                                  ).copyWith(fontSize: 16),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    )
-                  : Tooltip(
-                      message: 'Hide CGPA',
-                      child: Material(
-                        color: pillBg,
-                        borderRadius: BorderRadius.circular(AmraustRadii.pill),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: onHideTap,
-                          borderRadius:
-                              BorderRadius.circular(AmraustRadii.pill),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              minHeight: AmraustSizes.smallButtonHeight,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(13, 0, 16, 0),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  AmraustIcon(
-                                    'eye-off',
-                                    size: 19,
-                                    color: semantic.action,
-                                  ),
-                                  const SizedBox(width: 7),
-                                  Text(
-                                    'Hide',
-                                    style: AmraustText.chip(
-                                      color: semantic.action,
-                                    ).copyWith(fontSize: 16),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-
-              return Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            'CGPA',
-                            style: AmraustText.style(
-                              size: 15,
-                              weight: FontWeight.w500,
-                              height: 1.3,
-                              color: semantic.inkMuted,
-                            ),
-                          ),
-                        ),
-                        if (!isUnlocked)
-                          Semantics(
-                            key: const Key('home_cgpa_hidden_dots'),
-                            label: 'Hidden',
-                            child: SizedBox(
-                              height: 37,
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      for (var i = 0; i < 4; i++) ...[
-                                        Container(
-                                          width: 12,
-                                          height: 12,
-                                          decoration: BoxDecoration(
-                                            color: semantic.ink,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                        if (i < 3) const SizedBox(width: 7),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          )
-                        else
-                          SizedBox(
-                            height: 37,
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  profile.cgpa > 0
-                                      ? profile.cgpa.toStringAsFixed(2)
-                                      : '—',
-                                  style: AmraustText.countdownHome(
-                                    color: semantic.action,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: constraints.maxWidth * 0.62,
-                    ),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: pill,
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 12),
-          Container(
-            height: 8,
-            decoration: BoxDecoration(
-              color: semantic.progressTrack,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            alignment: Alignment.centerLeft,
-            child: FractionallySizedBox(
-              widthFactor: profile.creditCompletionRatio,
-              child: Container(
-                height: 8,
-                decoration: BoxDecoration(
-                  color: progressFill,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: profile.completedCredits.toStringAsFixed(1),
-                  style: AmraustText.style(
-                    size: 15,
-                    weight: FontWeight.w600,
-                    height: 1.3,
-                    color: semantic.ink,
-                  ),
-                ),
-                TextSpan(
-                  text:
-                      ' of ${profile.totalCredits.toStringAsFixed(0)} credits done',
-                  style: AmraustText.style(
-                    size: 15,
-                    weight: FontWeight.w400,
-                    height: 1.3,
-                    color: semantic.inkMuted,
-                  ),
-                ),
-              ],
             ),
           ),
         ],

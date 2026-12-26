@@ -33,21 +33,19 @@ flutter build apk --release --split-per-abi
 
 ## 3. Generate CDN Update Manifest & Publish GitHub Release
 
-Generate `releases/latest.json` so the in-app updater discovers the new release via GitHub's Fastly CDN with zero REST API rate limits (commit and push `releases/latest.json` to `main` alongside the updated `releases/` APKs):
+Copy the split APKs into `releases/` using the existing filenames, commit them on `main`, and push the matching version tag. The tag workflow checks the APK versions, publishes the assets, and updates `releases/latest.json` on `main` once the release is available.
+
+To supply release notes and precompute the asset metadata before tagging, generate the manifest alongside the APKs:
 
 ```bash
 dart run tool/generate_release_manifest.dart --notes "Short summary of improvements and bug fixes."
 ```
 
-Attach the 3 split APKs to a matching semantic version tag (`v1.0.1`):
+Push the release tag after its commit is on `main`:
 
 ```bash
-gh release create v1.0.1 \
-  "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk" \
-  "build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk" \
-  "build/app/outputs/flutter-apk/app-x86_64-release.apk" \
-  --title "AUST IUMS v1.0.1" \
-  --notes "Short summary of improvements and bug fixes."
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
 > **SHA-256 verification:** GitHub automatically attaches a `sha256:...` digest to each release asset, and `tool/generate_release_manifest.dart` embeds the exact same SHA-256 digests into `releases/latest.json`.

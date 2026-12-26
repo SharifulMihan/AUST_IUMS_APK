@@ -88,6 +88,7 @@ final clubPostsProvider = StreamProvider<List<ClubPost>>((ref) async* {
 class FollowedClubsNotifier extends Notifier<Set<String>> {
   @override
   Set<String> build() {
+    ref.watch(appSessionProvider.select((s) => s.sessionRevision));
     final prefs = ref.watch(appPreferencesProvider);
     return prefs?.followedClubIds ??
         Set<String>.from(AppPreferences.defaultFollowedClubIds);
@@ -188,6 +189,7 @@ final latestFollowedPosterProvider = Provider<ClubPost?>((ref) {
 class SeenClubPostsNotifier extends Notifier<Set<String>> {
   @override
   Set<String> build() {
+    ref.watch(appSessionProvider.select((s) => s.sessionRevision));
     final prefs = ref.watch(appPreferencesProvider);
     return prefs?.seenClubPostIds ?? const <String>{};
   }
@@ -216,10 +218,14 @@ final unreadClubPostCountProvider = Provider<int>((ref) {
   return posts.where((p) => !seen.contains(p.id)).length;
 });
 
-class ClubRemindersNotifier
-    extends Notifier<Map<String, ClubReminderRecord>> {
+class ClubRemindersNotifier extends Notifier<Map<String, ClubReminderRecord>> {
+  final _lastPostCheck = <String, DateTime>{};
+  final _pendingChecks = <String>{};
+
   @override
   Map<String, ClubReminderRecord> build() {
+    ref.watch(appSessionProvider.select((s) => s.sessionRevision));
+    _lastPostCheck.clear();
     final prefs = ref.watch(appPreferencesProvider);
     return ClubReminderRecord.decodeMap(prefs?.clubRemindersJson);
   }
@@ -286,32 +292,55 @@ class ClubRemindersNotifier
   /// time, or had its `eventAt` time changed.
   Future<void> reconcileWithActivePosts(List<ClubPost> activePosts) async {
     if (state.isEmpty) return;
-    final byId = <String, ClubPost>{
-      for (final p in activePosts)
-        if (!p.isRemoved) p.id: p,
-    };
-    final toCancel = <String>[];
-    for (final entry in state.entries) {
-      final post = byId[entry.key];
-      final saved = entry.value;
-      if (post == null ||
-          !post.hasTime ||
-          post.eventAt == null ||
-          post.eventAt!.millisecondsSinceEpoch !=
-              saved.eventAt.millisecondsSinceEpoch) {
-        toCancel.add(entry.key);
+    final repo = ref.read(clubsRepositoryProvider);
+    final revision = ref.read(appSessionProvider).sessionRevision;
+    final byId = {for (final post in activePosts) post.id: post};
+    final now = DateTime.now();
+
+    for (final saved in state.values.toList()) {
+      final observed = byId[saved.postId];
+      if (observed != null && !_reminderNeedsCancellation(saved, observed)) {
+        _lastPostCheck.remove(saved.postId);
+        continue;
+      }
+      if (!_pendingChecks.add(saved.postId)) continue;
+      try {
+        ClubPost? confirmed = observed;
+        if (repo is FirestoreClubsRepository) {
+          final lastCheck = _lastPostCheck[saved.postId];
+          if (lastCheck != null &&
+              now.difference(lastCheck) < const Duration(minutes: 15)) {
+            continue;
+          }
+          _lastPostCheck[saved.postId] = now;
+          final result = await repo.confirmReminderPost(
+            saved.clubId,
+            saved.postId,
+          );
+          if (result == null) continue;
+          confirmed = result.post;
+        } else if (confirmed == null) {
+          continue;
+        }
+        if (ref.read(appSessionProvider).sessionRevision != revision ||
+            !identical(state[saved.postId], saved)) {
+          continue;
+        }
+        if (confirmed == null || _reminderNeedsCancellation(saved, confirmed)) {
+          await cancelReminder(saved.postId);
+        }
+      } finally {
+        _pendingChecks.remove(saved.postId);
       }
     }
-    if (toCancel.isEmpty) return;
-
-    final next = Map<String, ClubReminderRecord>.from(state);
-    final service = ref.read(examNotificationServiceProvider);
-    for (final postId in toCancel) {
-      next.remove(postId);
-      unawaited(service.cancelClubEventReminder(postId));
-    }
-    await _persist(next);
   }
+
+  bool _reminderNeedsCancellation(ClubReminderRecord saved, ClubPost post) =>
+      post.clubId != saved.clubId ||
+      post.isRemoved ||
+      !post.hasTime ||
+      post.eventAt?.millisecondsSinceEpoch !=
+          saved.eventAt.millisecondsSinceEpoch;
 }
 
 final clubRemindersProvider = NotifierProvider<ClubRemindersNotifier,

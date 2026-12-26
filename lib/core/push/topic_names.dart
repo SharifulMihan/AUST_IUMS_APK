@@ -3,7 +3,7 @@ import '../notifications/notification_channels.dart';
 
 /// Canonical FCM topic names and push message types for Amraust.
 abstract final class TopicNames {
-  /// Subscribed on first launch even when logged out (notices, data updates, sync nudges).
+  /// Receives public data updates and broadcasts filtered by the app session.
   static const String allUsers = 'all_users';
 
   static final RegExp _clubIdRe = RegExp(r'^[a-z0-9_-]{2,32}$');

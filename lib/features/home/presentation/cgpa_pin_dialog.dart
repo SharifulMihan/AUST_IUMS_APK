@@ -28,8 +28,7 @@ Future<bool> showCgpaPinModal({
   required String studentId,
   Future<void> Function()? onForgotPinReset,
 }) async {
-  if (_activeCgpaPinHostContext != null &&
-      _activeCgpaPinHostContext!.mounted) {
+  if (_activeCgpaPinHostContext != null && _activeCgpaPinHostContext!.mounted) {
     return false;
   }
   final token = ++_activeCgpaPinToken;
@@ -165,6 +164,12 @@ Future<bool> showCgpaPinModal({
 
     final result = await showFlow();
     return (result ?? false) || pinCreatedInSession;
+  } on CgpaPinPersistenceException catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    }
+    return false;
   } finally {
     if (_activeCgpaPinToken == token) {
       _activeCgpaPinHostContext = null;
@@ -305,7 +310,22 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
     if (!mounted) return;
 
     if (ok) {
-      widget.onUnlocked(context);
+      try {
+        if (widget.store.usesOnlinePin &&
+            !await widget.store.isBiometricEnabled(widget.studentId)) {
+          throw const CgpaPinPersistenceException(
+            'Enter your current PIN to unlock CGPA.',
+          );
+        }
+        if (mounted) widget.onUnlocked(context);
+      } on CgpaPinPersistenceException catch (error) {
+        if (!mounted) return;
+        setState(() {
+          _busy = false;
+          _biometricBusy = false;
+          _errorText = error.message;
+        });
+      }
     } else {
       setState(() {
         _busy = false;
@@ -443,6 +463,8 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
     final resetCallback = widget.onForgotPinReset;
     if (resetCallback == null || _busy) return;
 
+    final online = widget.store.usesOnlinePin;
+    var password = '';
     final confirmed = await showAmraustSheetOrDialog<bool>(
       context: context,
       title: 'Forgot your PIN?',
@@ -451,9 +473,19 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Resetting it signs you out. Sign in to IUMS again, then choose a new PIN.',
+            online
+                ? 'Confirm your IUMS password to reset your PIN. The app sends it through the Amraust server to IUMS for this check.'
+                : 'Resetting it signs you out. Sign in to IUMS again, then choose a new PIN.',
             style: AmraustText.body(color: ctx.semantic.inkMuted),
           ),
+          if (online)
+            TextField(
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(labelText: 'IUMS password'),
+              onChanged: (value) => password = value,
+            ),
           const SizedBox(height: 22),
           AmraustButton(
             label: 'Sign out and reset PIN',
@@ -470,6 +502,18 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
       ),
     );
     if (confirmed != true || !mounted) return;
+    if (online) {
+      setState(() => _busy = true);
+      try {
+        await widget.store.resetOnlinePin(widget.studentId, password);
+      } on CgpaPinPersistenceException catch (error) {
+        if (!mounted) return;
+        setState(() => _busy = false);
+        await _triggerError(error.message);
+        return;
+      }
+      if (!mounted) return;
+    }
     if (!widget.embeddedInPage) {
       Navigator.of(context).pop(false);
     }
@@ -578,14 +622,10 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
       child: AnimatedBuilder(
         animation: _shakeController,
         builder: (_, child) {
-          final offset =
-              math.sin(_shakeController.value * math.pi * 4) *
-                  (1.0 - _shakeController.value) *
-                  10.0;
-          return Transform.translate(
-            offset: Offset(offset, 0),
-            child: child,
-          );
+          final offset = math.sin(_shakeController.value * math.pi * 4) *
+              (1.0 - _shakeController.value) *
+              10.0;
+          return Transform.translate(offset: Offset(offset, 0), child: child);
         },
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -602,9 +642,8 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
                       ? (_errorText != null ? semantic.danger : semantic.action)
                       : Colors.transparent,
                   border: Border.all(
-                    color: _errorText != null
-                        ? semantic.danger
-                        : semantic.action,
+                    color:
+                        _errorText != null ? semantic.danger : semantic.action,
                     width: 2,
                   ),
                 ),
@@ -624,10 +663,7 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
           Container(
             width: 72,
             height: 72,
-            decoration: BoxDecoration(
-              color: tileBg,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: tileBg, shape: BoxShape.circle),
             alignment: Alignment.center,
             child: AmraustIcon('lock', size: 32, color: semantic.action),
           ),
@@ -774,11 +810,7 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            copyBlock,
-            const SizedBox(height: 16),
-            keypadBlock,
-          ],
+          children: [copyBlock, const SizedBox(height: 16), keypadBlock],
         );
       },
     );
@@ -918,10 +950,7 @@ class _FingerprintKeyButton extends StatelessWidget {
 }
 
 class _BackspaceKeyButton extends StatelessWidget {
-  const _BackspaceKeyButton({
-    required this.height,
-    required this.onTap,
-  });
+  const _BackspaceKeyButton({required this.height, required this.onTap});
 
   final double height;
   final VoidCallback onTap;
@@ -945,11 +974,7 @@ class _BackspaceKeyButton extends StatelessWidget {
             child: SizedBox(
               height: height,
               child: Center(
-                child: AmraustIcon(
-                  'backspace',
-                  size: 27,
-                  color: semantic.ink,
-                ),
+                child: AmraustIcon('backspace', size: 27, color: semantic.ink),
               ),
             ),
           ),

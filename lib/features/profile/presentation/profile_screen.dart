@@ -11,9 +11,61 @@ import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 
+import '../../home/presentation/cgpa_pin_dialog.dart';
+import '../../shared/domain/models/student_profile.dart';
+
+BuildContext? _activeProfileUnlockContext;
+int _activeProfileUnlockToken = 0;
+
 /// Flat Amraust Profile screen matching `42-profile` (phone + 2-col tablet).
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
+
+  Future<void> _onCgpaCardTap(
+    BuildContext context,
+    WidgetRef ref,
+    String studentId,
+  ) async {
+    final isUnlocked = ref.read(cgpaUnlockedProvider);
+    if (isUnlocked) {
+      context.push('/results');
+      return;
+    }
+    if (_activeProfileUnlockContext != null &&
+        _activeProfileUnlockContext!.mounted) {
+      return;
+    }
+    final token = ++_activeProfileUnlockToken;
+    _activeProfileUnlockContext = context;
+    try {
+      final resolvedId =
+          await resolveCgpaAccountId(ref, preferredId: studentId);
+      if (!context.mounted) return;
+
+      final store = ref.read(cgpaPinStoreProvider);
+      final biometrics = ref.read(biometricAuthServiceProvider);
+      final unlocked = await showCgpaPinModal(
+        context: context,
+        store: store,
+        biometrics: biometrics,
+        studentId: resolvedId,
+        onForgotPinReset: () async {
+          await store.clearPin(resolvedId);
+          await ref.read(appSessionProvider.notifier).signOut();
+          if (context.mounted) {
+            context.go('/login');
+          }
+        },
+      );
+      if (unlocked && context.mounted) {
+        ref.read(cgpaUnlockedProvider.notifier).state = true;
+      }
+    } finally {
+      if (_activeProfileUnlockToken == token) {
+        _activeProfileUnlockContext = null;
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -88,6 +140,14 @@ class ProfileScreen extends ConsumerWidget {
                   onOpenPortal: () => context.push('/portal'),
                 ),
                 data: (profile) {
+                  final visitKey = MoreExplorationSections.profileForStudent(profile.id);
+                  if (!ref.watch(visitedMoreSectionsProvider).contains(visitKey)) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (context.mounted) {
+                        ref.read(visitedMoreSectionsProvider.notifier).markVisited(visitKey);
+                      }
+                    });
+                  }
                   final identityCard = AmraustCard(
                     color: isDark ? semantic.card : semantic.tint,
                     radius: AmraustRadii.hero,
@@ -134,6 +194,13 @@ class ProfileScreen extends ConsumerWidget {
                     ),
                   );
 
+                  final cgpaCard = _ProfileCgpaCard(
+                    profile: profile,
+                    unlocked: cgpaUnlocked,
+                    onTap: () => _onCgpaCardTap(context, ref, profile.id),
+                    onHide: () => ref.read(cgpaUnlockedProvider.notifier).state = false,
+                  );
+
                   final academicSection = Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -169,7 +236,7 @@ class ProfileScreen extends ConsumerWidget {
                             : 'Unlock in Results',
                         onTap: cgpaUnlocked
                             ? null
-                            : () => context.go('/results'),
+                            : () => context.push('/results'),
                       ),
                     ],
                   );
@@ -230,6 +297,8 @@ class ProfileScreen extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 identityCard,
+                                const SizedBox(height: 12),
+                                cgpaCard,
                                 academicSection,
                               ],
                             ),
@@ -262,6 +331,8 @@ class ProfileScreen extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           identityCard,
+                          const SizedBox(height: 12),
+                          cgpaCard,
                           academicSection,
                           contactSection,
                           signOutButton,
@@ -278,6 +349,8 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 }
+
+
 
 class _ProfileDetailRow extends StatelessWidget {
   const _ProfileDetailRow({
@@ -327,6 +400,126 @@ class _ProfileDetailRow extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(AmraustRadii.tile),
       child: row,
+    );
+  }
+}
+
+class _ProfileCgpaCard extends StatelessWidget {
+  const _ProfileCgpaCard({required this.profile, required this.unlocked, required this.onTap, required this.onHide});
+
+  final StudentProfile profile;
+  final bool unlocked;
+  final VoidCallback onTap;
+  final VoidCallback onHide;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final remaining = (profile.totalCredits - profile.completedCredits).clamp(0.0, double.infinity);
+    return AmraustCard(
+      key: const Key('profile_cgpa_card'),
+      color: AmraustPalette.fillLight,
+      radius: AmraustRadii.hero,
+      padding: const EdgeInsets.all(14),
+      margin: EdgeInsets.zero,
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('CGPA', style: AmraustText.style(size: 14, weight: FontWeight.w700, color: Colors.white)),
+                    if (unlocked)
+                      Text(
+                        profile.cgpa > 0 ? profile.cgpa.toStringAsFixed(2) : '—',
+                        style: AmraustText.style(size: 23, weight: FontWeight.w800, color: Colors.white),
+                      )
+                    else
+                      Semantics(
+                        key: const Key('profile_cgpa_hidden_dots'),
+                        label: 'CGPA hidden',
+                        excludeSemantics: true,
+                        child: const Text('••••', style: TextStyle(fontSize: 17, letterSpacing: 2, color: Colors.white)),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Tooltip(
+                message: unlocked ? 'Hide CGPA' : 'Unlock CGPA',
+                child: FilledButton(
+                  onPressed: unlocked ? onHide : onTap,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: AmraustPalette.inkLight,
+                    minimumSize: const Size(78, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    textStyle: AmraustText.style(size: 14, weight: FontWeight.w700),
+                  ),
+                  child: Text(unlocked ? 'Hide' : 'Unlock'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Semantics(
+            label: 'Credit progress',
+            value: '${(profile.creditCompletionRatio * 100).round()}%',
+            child: ExcludeSemantics(
+              child: Row(
+                children: [
+                  for (var i = 0; i < 8; i++) ...[
+                    if (i > 0) const SizedBox(width: 4),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          minHeight: 6,
+                          value: (profile.creditCompletionRatio * 8 - i).clamp(0.0, 1.0),
+                          backgroundColor: const Color(0x44FFFFFF),
+                          color: semantic.highlight,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${profile.completedCredits.toStringAsFixed(1)} of ${profile.totalCredits.toStringAsFixed(0)} credits done',
+                  style: AmraustText.style(size: 13, color: Colors.white),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  '${remaining.toStringAsFixed(1)} to go',
+                  textAlign: TextAlign.end,
+                  style: AmraustText.style(size: 12, color: semantic.onFillMuted),
+                ),
+              ),
+            ],
+          ),
+          if (unlocked) ...[
+            const SizedBox(height: 4),
+            Text(
+              'tab for details',
+              textAlign: TextAlign.end,
+              style: AmraustText.style(size: 12, weight: FontWeight.w600, color: semantic.onFillMuted),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

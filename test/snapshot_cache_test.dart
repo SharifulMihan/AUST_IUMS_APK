@@ -65,6 +65,7 @@ class _FakeRemoteRepository implements IumsRepository {
     this.routine,
     this.photo,
     this.throwOnFetch,
+    this.notices = const [],
   });
 
   StudentProfile? profile;
@@ -73,6 +74,8 @@ class _FakeRemoteRepository implements IumsRepository {
   List<RoutineClass>? routine;
   Uint8List? photo;
   Object? throwOnFetch;
+  List<NoticeItem> notices;
+  int noticeCalls = 0;
 
   int profileCalls = 0;
   int resultsCalls = 0;
@@ -123,10 +126,107 @@ class _FakeRemoteRepository implements IumsRepository {
       const <CourseAttendance>[];
 
   @override
-  Future<List<NoticeItem>> fetchNotices() async => const <NoticeItem>[];
+  Future<List<NoticeItem>> fetchNotices() async {
+    noticeCalls++;
+    return notices;
+  }
 }
 
 void main() {
+  test(
+    'notice reads triggered by a refresh do not fetch again during cooldown',
+    () async {
+      final notices = await const DemoIumsRepository().fetchNotices();
+      final remote = _FakeRemoteRepository(notices: notices);
+      var now = DateTime.utc(2027, 1, 1);
+      DateTime? lastSync;
+      late CachedIumsRepository repo;
+      const scope = CachedIumsRepository.scopeNotices;
+
+      CachedIumsRepository createRepository() => CachedIumsRepository(
+        remote: remote,
+        cache: SnapshotCache(),
+        hasLiveToken: () => false,
+        clock: () => now,
+        readCachedNotices: () => notices,
+        readNoticesSyncedAt: () => lastSync,
+        writeCachedNotices: (_, syncedAt) async => lastSync = syncedAt,
+        onBackgroundRefreshed: (_) => repo.fetchNotices(),
+      );
+
+      repo = createRepository();
+      await repo.fetchNotices();
+      await Future<void>.delayed(Duration.zero);
+      expect(remote.noticeCalls, 1);
+
+      repo = createRepository();
+      await repo.fetchNotices();
+      expect(remote.noticeCalls, 1);
+      now = now.add(const Duration(minutes: 15));
+      await repo.fetchNotices();
+      await Future<void>.delayed(Duration.zero);
+      expect(remote.noticeCalls, 2);
+
+      repo.requestForceRefresh([scope]);
+      await repo.fetchNotices();
+      expect(remote.noticeCalls, 3);
+    },
+  );
+
+  test('results and payments propagate a failed IUMS lookup', () async {
+    final client = IumsApiClient(
+      initialAccessToken: 'test-token',
+      dioOverride: Dio(
+        BaseOptions(
+          baseUrl: 'https://iums.aust.edu/',
+          validateStatus: (_) => true,
+        ),
+      )..httpClientAdapter = _FixedStatusAdapter(503),
+    );
+    final remote = LiveIumsRepository(client);
+    final unavailable = isA<ServerFailure>().having(
+      (error) => error.statusCode,
+      'statusCode',
+      503,
+    );
+    await expectLater(remote.fetchResults(), throwsA(unavailable));
+    await expectLater(remote.fetchPayments(), throwsA(unavailable));
+  });
+
+  test('an empty refresh preserves populated results and payments', () async {
+    const demo = DemoIumsRepository();
+    final results = await demo.fetchResults();
+    final payments = await demo.fetchPayments();
+    final cache = SnapshotCache();
+    final savedAt = DateTime.utc(2027, 1, 1);
+    await cache.writeResults(results, syncedAt: savedAt);
+    await cache.writePayments(payments, syncedAt: savedAt);
+    final remote = _FakeRemoteRepository(
+      results: const AcademicResults(
+        cgpa: 0,
+        completedCredits: 0,
+        totalCredits: 160,
+        standing: '',
+        semesters: [],
+      ),
+      payments: const PaymentSummary(
+        totalDueBdt: 0,
+        totalPaidThisYearBdt: 0,
+        nextDeadlineLabel: null,
+        records: [],
+      ),
+    );
+    final repo = CachedIumsRepository(
+      remote: remote,
+      cache: cache,
+      hasLiveToken: () => true,
+    )..requestForceRefresh();
+    expect((await repo.fetchResults()).cgpa, results.cgpa);
+    expect((await repo.fetchPayments()).totalDueBdt, payments.totalDueBdt);
+    expect((await cache.readResults())?.syncedAt, savedAt);
+    expect((await cache.readPayments())?.syncedAt, savedAt);
+  });
+
   late Directory tempDir;
 
   setUp(() async {

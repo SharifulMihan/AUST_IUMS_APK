@@ -41,6 +41,7 @@ class CachedIumsRepository implements IumsRepository {
     this._onSessionExpired,
     this._onBackgroundRefreshed,
     this._readCachedNotices,
+    this._readNoticesSyncedAt,
     this._writeCachedNotices,
     DateTime Function()? clock,
     this._backgroundRefreshCooldown = const Duration(seconds: 60),
@@ -66,7 +67,11 @@ class CachedIumsRepository implements IumsRepository {
   final void Function()? _onSessionExpired;
   final void Function(String scope)? _onBackgroundRefreshed;
   final List<NoticeItem> Function()? _readCachedNotices;
-  final Future<void> Function(List<NoticeItem> notices)? _writeCachedNotices;
+  final DateTime? Function()? _readNoticesSyncedAt;
+  final Future<void> Function(List<NoticeItem> notices, DateTime syncedAt)?
+  _writeCachedNotices;
+  static const _noticeRefreshCooldown = Duration(minutes: 15);
+  Future<List<NoticeItem>>? _noticeRefresh;
   final DateTime Function() _clock;
   final Duration _backgroundRefreshCooldown;
 
@@ -128,10 +133,14 @@ class CachedIumsRepository implements IumsRepository {
     required Future<CachedSnapshot<T>?> Function() readCache,
     required Future<T> Function() fetchRemote,
     required Future<void> Function(T data, DateTime syncedAt) writeCache,
-    bool Function(T data)? shouldCache,
+    bool Function(T data, T previous)? shouldReplace,
   }) async {
     final force = _consumeForceRefresh(scope);
+    final revision = _readSessionRevision?.call();
     final cached = await readCache();
+    if (_readSessionRevision?.call() != revision) {
+      throw const SessionExpiredFailure();
+    }
 
     if (cached != null && !force) {
       _onSynced?.call(cached.syncedAt);
@@ -140,7 +149,8 @@ class CachedIumsRepository implements IumsRepository {
           scope: scope,
           fetchRemote: fetchRemote,
           writeCache: writeCache,
-          shouldCache: shouldCache,
+          shouldCache: (fresh) =>
+              shouldReplace?.call(fresh, cached.data) ?? true,
         );
       }
       return cached.data;
@@ -159,13 +169,19 @@ class CachedIumsRepository implements IumsRepository {
 
     try {
       final fresh = await fetchRemote();
-      final now = _clock().toUtc();
-      if (shouldCache == null || shouldCache(fresh)) {
-        await writeCache(fresh, now);
+      if (_readSessionRevision?.call() != revision) {
+        throw const SessionExpiredFailure();
       }
+      final now = _clock().toUtc();
+      if (cached != null && shouldReplace?.call(fresh, cached.data) == false) {
+        _onSynced?.call(cached.syncedAt);
+        return cached.data;
+      }
+      await writeCache(fresh, now);
       _onSynced?.call(now);
       return fresh;
     } on SessionExpiredFailure {
+      if (_readSessionRevision?.call() != revision) rethrow;
       _onSessionExpired?.call();
       if (cached != null) {
         _onSynced?.call(cached.syncedAt);
@@ -173,6 +189,7 @@ class CachedIumsRepository implements IumsRepository {
       }
       rethrow;
     } catch (_) {
+      if (_readSessionRevision?.call() != revision) rethrow;
       if (cached != null) {
         _onSynced?.call(cached.syncedAt);
         return cached.data;
@@ -264,27 +281,41 @@ class CachedIumsRepository implements IumsRepository {
 
   @override
   Future<AcademicResults> fetchResults() => _fetchWithCache<AcademicResults>(
-        scope: scopeResults,
-        readCache: () => _cache.readResults(studentId: _activeStudentId()),
-        fetchRemote: _remote.fetchResults,
-        writeCache: (data, syncedAt) => _cache.writeResults(
-          data,
-          syncedAt: syncedAt,
-          studentId: _activeStudentId(),
-        ),
-      );
+    scope: scopeResults,
+    readCache: () => _cache.readResults(studentId: _activeStudentId()),
+    fetchRemote: _remote.fetchResults,
+    shouldReplace: (fresh, previous) =>
+        fresh.semesters.isNotEmpty ||
+        fresh.completedCredits > 0 ||
+        fresh.cgpa > 0 ||
+        (previous.semesters.isEmpty &&
+            previous.completedCredits == 0 &&
+            previous.cgpa == 0),
+    writeCache: (data, syncedAt) => _cache.writeResults(
+      data,
+      syncedAt: syncedAt,
+      studentId: _activeStudentId(),
+    ),
+  );
 
   @override
   Future<PaymentSummary> fetchPayments() => _fetchWithCache<PaymentSummary>(
-        scope: scopePayments,
-        readCache: () => _cache.readPayments(studentId: _activeStudentId()),
-        fetchRemote: _remote.fetchPayments,
-        writeCache: (data, syncedAt) => _cache.writePayments(
-          data,
-          syncedAt: syncedAt,
-          studentId: _activeStudentId(),
-        ),
-      );
+    scope: scopePayments,
+    readCache: () => _cache.readPayments(studentId: _activeStudentId()),
+    fetchRemote: _remote.fetchPayments,
+    shouldReplace: (fresh, previous) =>
+        fresh.records.isNotEmpty ||
+        fresh.totalDueBdt != 0 ||
+        fresh.totalPaidThisYearBdt != 0 ||
+        (previous.records.isEmpty &&
+            previous.totalDueBdt == 0 &&
+            previous.totalPaidThisYearBdt == 0),
+    writeCache: (data, syncedAt) => _cache.writePayments(
+      data,
+      syncedAt: syncedAt,
+      studentId: _activeStudentId(),
+    ),
+  );
 
   @override
   Future<List<RoutineClass>> fetchRoutine() async {
@@ -437,31 +468,45 @@ class CachedIumsRepository implements IumsRepository {
     final force = _consumeForceRefresh(scopeNotices);
     final cached = _readCachedNotices?.call() ?? const <NoticeItem>[];
     if (cached.isNotEmpty && !force) {
-      if (_inFlight.add(scopeNotices)) {
-        final startRevision = _readSessionRevision?.call();
-        unawaited(() async {
-          try {
-            final fresh = await _remote.fetchNotices();
-            if (fresh.isNotEmpty &&
-                (_readSessionRevision == null ||
-                    _readSessionRevision() == startRevision)) {
-              await _writeCachedNotices?.call(fresh);
-              _onBackgroundRefreshed?.call(scopeNotices);
-            }
-          } catch (_) {
-            // Keep cached notices on offline/network failure.
-          } finally {
-            _inFlight.remove(scopeNotices);
-          }
-        }());
+      final now = _clock().toUtc();
+      final lastAttempt = _lastBackgroundRefreshAt[scopeNotices];
+      final lastSync = _readNoticesSyncedAt?.call();
+      if ((lastAttempt == null ||
+              now.difference(lastAttempt) >= _noticeRefreshCooldown) &&
+          (lastSync == null ||
+              now.difference(lastSync) >= _noticeRefreshCooldown)) {
+        unawaited(_refreshNotices(cached, background: true));
       }
       return cached;
     }
+    return _refreshNotices(cached, background: false);
+  }
 
+  Future<List<NoticeItem>> _refreshNotices(
+    List<NoticeItem> cached, {
+    required bool background,
+  }) {
+    return _noticeRefresh ??= _fetchAndCacheNotices(
+      cached,
+      background,
+    ).whenComplete(() => _noticeRefresh = null);
+  }
+
+  Future<List<NoticeItem>> _fetchAndCacheNotices(
+    List<NoticeItem> cached,
+    bool background,
+  ) async {
+    final revision = _readSessionRevision?.call();
+    _lastBackgroundRefreshAt[scopeNotices] = _clock().toUtc();
     try {
       final fresh = await _remote.fetchNotices();
+      if (_readSessionRevision?.call() != revision) return const [];
+      if (fresh.isEmpty && cached.isNotEmpty) return cached;
       if (fresh.isNotEmpty) {
-        await _writeCachedNotices?.call(fresh);
+        await _writeCachedNotices?.call(fresh, _clock().toUtc());
+        if (background && _readSessionRevision?.call() == revision) {
+          _onBackgroundRefreshed?.call(scopeNotices);
+        }
       }
       return fresh;
     } catch (_) {

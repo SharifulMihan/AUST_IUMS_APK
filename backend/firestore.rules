@@ -94,13 +94,8 @@ service cloud.firestore {
         'firebase' in request.auth.token &&
         'sign_in_provider' in request.auth.token.firebase &&
         request.auth.token.firebase.sign_in_provider != 'anonymous' &&
-        (
-          ('admin' in request.auth.token && request.auth.token.admin == true) ||
-          (
-            exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
-          )
-        );
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
     }
 
     function isValidSectionKey(key) {
@@ -353,6 +348,7 @@ service cloud.firestore {
         isValidQuizBase(next) &&
         next.createdByUid == prev.createdByUid &&
         next.createdAt == prev.createdAt &&
+        next.reportCount == prev.reportCount &&
         (
           (next.status == 'active' && (!('withdrawnAt' in next) || next.withdrawnAt == null)) ||
           (next.status == 'withdrawn' && next.withdrawnAt is timestamp)
@@ -404,7 +400,8 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isAdmin() && isValidSectionKey(sectionKey);
+      // The Worker removes the quiz, its reports, and its ownership record together.
+      allow delete: if false;
 
       match /reports/{uid} {
         allow read: if isAdmin() || (isOwner(uid) && userBelongsToSection(sectionKey));
@@ -416,8 +413,19 @@ service cloud.firestore {
           get(quizDocPath(sectionKey, quizId)).data.status == 'active' &&
           get(quizDocPath(sectionKey, quizId)).data.createdByUid != request.auth.uid;
         allow update: if false;
-        allow delete: if isAdmin() && isValidSectionKey(sectionKey);
+        allow delete: if false;
       }
+    }
+
+    // Server-managed feedback submissions and immutable administrative audit events.
+    match /feedback/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /adminAuditLogs/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // ── Amraust Clubs Rules (all writes server-managed by Cloudflare Worker) ──
@@ -468,6 +476,10 @@ service cloud.firestore {
     }
 
     // Default deny everything else.
+    match /privateCgpaPins/{student} {
+      allow read, write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

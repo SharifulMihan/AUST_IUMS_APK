@@ -20,8 +20,7 @@ Students' apps fetch `manifest.json` (at most once every 6 hours, or immediately
    git push -u origin main
    ```
 3. In GitHub → **Settings → Pages**:
-   - **Source:** Deploy from a branch
-   - **Branch:** `main` / `/ (root)` → **Save**.
+   - **Source:** GitHub Actions. The publish workflow deploys the validated datasets directly.
 4. After Phase 4.3 (Cloudflare Worker deployment), add two repo secrets under **Settings → Secrets and variables → Actions**:
    - `WORKER_URL` — e.g. `https://aust-iums-worker.<your-subdomain>.workers.dev`
    - `ADMIN_PUSH_KEY` — the same 32-byte random secret configured on the Cloudflare Worker.
@@ -42,7 +41,7 @@ Students' apps fetch `manifest.json` (at most once every 6 hours, or immediately
    - Update `manifest.json` → `syncWindows` with the upcoming result-publication and semester-start date ranges (`YYYY-MM-DD`) so students' apps refresh CGPA and dues automatically during those periods.
 4. **Validate & Push:**
    - Optional local check: `node tools/update_manifest.mjs`
-   - Commit and push to `main`. GitHub Actions (`publish.yml`) validates every JSON file against `schemas/`, recomputes SHA-256 digests, bumps `version`, commits `manifest.json`, and pings the Cloudflare Worker to trigger silent `data_updated` refreshes on devices.
+   - Commit and push to `main`. GitHub Actions (`publish.yml`) validates every JSON file against `schemas/`, recomputes SHA-256 digests, bumps `version`, commits `manifest.json`, deploys Pages, verifies the published bytes, and pings the Cloudflare Worker to trigger silent `data_updated` refreshes on devices.
 
 ---
 

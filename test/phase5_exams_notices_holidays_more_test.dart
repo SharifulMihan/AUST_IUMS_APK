@@ -208,7 +208,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Quiz'));
+      await tester.tap(find.text('Add a quiz'));
       await tester.pumpAndSettle();
       if (find.text('Other').evaluate().isNotEmpty) {
         await tester.tap(find.text('Other'));
@@ -489,7 +489,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('More omits Clubs until Phase 9 and opens every route', (tester) async {
+    testWidgets('More opens every route and switches to the Clubs tab', (tester) async {
       final prefs = await _makePrefs();
       final catalog = RoutineCatalog.fromJsonString(
         File('assets/data/aust_routines.json').readAsStringSync(),

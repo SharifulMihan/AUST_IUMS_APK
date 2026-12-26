@@ -11,11 +11,11 @@ abstract final class AmraustPalette {
   static const Color surfaceDark = Color(0xFF161616);
 
   /// Quiet cards.
-  static const Color cardLight = Color(0xFFF0F8F3);
+  static const Color cardLight = Color(0xFFEDF7F1);
   static const Color cardDark = Color(0xFF161616);
 
   /// Lead tiles, unselected chips, secondary buttons.
-  static const Color tintLight = Color(0xFFE1F3E7);
+  static const Color tintLight = Color(0xFFDBF1E2);
   static const Color tintDark = Color(0xFF1C1C1C);
 
   /// Main text.
@@ -29,6 +29,8 @@ abstract final class AmraustPalette {
   /// Main buttons, "now" card, selected chip, switch on. Text on it is white.
   static const Color fillLight = Color(0xFF0F7039);
   static const Color fillDark = Color(0xFF127A41);
+  static const Color widgetFillLight = Color(0xFF0C5A2E);
+  static const Color widgetFillDark = Color(0xFF0E6234);
 
   /// Green text links and green icons.
   static const Color actionLight = Color(0xFF0E6B37);
@@ -51,7 +53,7 @@ abstract final class AmraustPalette {
   static const Color dangerTintDark = Color(0xFF331417);
 
   /// Progress track in light mode (soft green).
-  static const Color progressTrackLight = Color(0xFFBDE3CA);
+  static const Color progressTrackLight = Color(0xFFB0DDBF);
 
   /// Lab blocks/banners (calm matte slate-blue distinguishing labs from theory).
   static const Color labLight = Color(0xFFEAF0F7);

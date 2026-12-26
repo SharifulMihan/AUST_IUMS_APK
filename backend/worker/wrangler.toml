@@ -6,10 +6,29 @@ compatibility_date = "2026-12-01"
 binding = "STATE"
 id = "609dbb7860ba46f488755d75e860ef71"
 
+# Wrangler 3 exposes Worker rate limiters under unsafe.bindings.
+[[unsafe.bindings]]
+name = "FEEDBACK_RATE_LIMIT"
+type = "ratelimit"
+namespace_id = "200101"
+simple = { limit = 30, period = 60 }
+
+[[unsafe.bindings]]
+name = "QUIZ_NOTIFY_RATE_LIMIT"
+type = "ratelimit"
+namespace_id = "200102"
+simple = { limit = 120, period = 60 }
+
+[[unsafe.bindings]]
+name = "CGPA_PIN_RESET_LIMIT"
+type = "ratelimit"
+namespace_id = "200103"
+simple = { limit = 2, period = 60 }
+
 [triggers]
 # Every 6 hours: scrape aust.edu/notice and push new notices
-# Daily at 03:00 UTC (09:00 Asia/Dhaka): clean up expired Firestore quizzes (>2 days old)
-crons = ["0 */6 * * *", "0 3 * * *"]
+# Hourly: prune expired quizzes at :15 and resume club deletions at :30
+crons = ["0 */6 * * *", "15 * * * *", "30 * * * *"]
 
 [observability]
 enabled = true

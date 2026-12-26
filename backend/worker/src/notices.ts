@@ -40,55 +40,66 @@ function parseCachedNoticesPayload(raw: string | null): CachedNoticesPayload | n
  * Returns official AUST notices cached in KV (`15m` fresh, `7d` stale fallback)
  * so mobile clients blocked by carrier/TLS/WAF issues can fetch via the edge.
  */
-export async function getOfficialNotices(env: Env): Promise<CachedNoticesPayload> {
-  const cached = parseCachedNoticesPayload(await env.STATE.get(KV_CACHED_NOTICES));
-  if (cached && cached.notices.length > 0) {
-    return cached;
+export async function getOfficialNotices(
+  env: Env,
+  { force = false } = {},
+): Promise<CachedNoticesPayload> {
+  if (!force) {
+    const cached = parseCachedNoticesPayload(await env.STATE.get(KV_CACHED_NOTICES));
+    if (cached && cached.notices.length > 0) return cached;
   }
 
   let fetchError: unknown = null;
   try {
-    const res = await fetch(NOTICE_URL, {
-      headers: {
-        Accept: 'text/html,application/xhtml+xml,*/*',
-        'Accept-Language': 'en-US,en;q=0.9',
-        'User-Agent': BROWSER_USER_AGENT,
-      },
-    });
-    if (!res.ok) {
-      throw new Error(`aust.edu/notice returned HTTP ${res.status}`);
-    }
-    const html = await res.text();
-    const notices = parseNoticeListHtml(html).slice(0, MAX_CACHED_NOTICES);
-    if (notices.length > 0) {
-      const payload: CachedNoticesPayload = {
-        fetchedAtMs: Date.now(),
-        notices,
-      };
-      const serialized = JSON.stringify(payload);
-      await Promise.all([
-        env.STATE.put(KV_CACHED_NOTICES, serialized, {
-          expirationTtl: NOTICES_CACHE_TTL_SEC,
-        }),
-        env.STATE.put(KV_STALE_NOTICES, serialized, {
-          expirationTtl: NOTICES_STALE_TTL_SEC,
-        }),
-      ]);
-      return payload;
-    }
+    const notices = await fetchNoticeList();
+    if (notices.length > 0) return await cacheNoticeList(env, notices);
     fetchError = new Error('No notices parsed from aust.edu/notice');
   } catch (err) {
     fetchError = err;
   }
 
   const stale = parseCachedNoticesPayload(await env.STATE.get(KV_STALE_NOTICES));
-  if (stale && stale.notices.length > 0) {
+  if (!force && stale && stale.notices.length > 0) {
     return stale;
   }
 
   throw fetchError instanceof Error
     ? fetchError
     : new Error('Unable to fetch AUST notices');
+}
+
+async function fetchNoticeList(): Promise<ScrapedNotice[]> {
+  const res = await fetch(NOTICE_URL, {
+    headers: {
+      Accept: 'text/html,application/xhtml+xml,*/*',
+      'Accept-Language': 'en-US,en;q=0.9',
+      'User-Agent': BROWSER_USER_AGENT,
+    },
+  });
+  if (!res.ok) {
+    throw new Error('aust.edu/notice returned HTTP ' + res.status);
+  }
+  return parseNoticeListHtml(await res.text());
+}
+
+async function cacheNoticeList(
+  env: Env,
+  notices: ScrapedNotice[],
+): Promise<CachedNoticesPayload> {
+  const payload = {
+    fetchedAtMs: Date.now(),
+    notices: notices.slice(0, MAX_CACHED_NOTICES),
+  };
+  const serialized = JSON.stringify(payload);
+  await Promise.all([
+    env.STATE.put(KV_CACHED_NOTICES, serialized, {
+      expirationTtl: NOTICES_CACHE_TTL_SEC,
+    }),
+    env.STATE.put(KV_STALE_NOTICES, serialized, {
+      expirationTtl: NOTICES_STALE_TTL_SEC,
+    }),
+  ]);
+  return payload;
 }
 
 export interface ScrapedNotice {
@@ -227,21 +238,11 @@ export async function checkAndPushNewNotices(env: Env): Promise<{
   seeded: boolean;
   pushed: number;
 }> {
-  const res = await fetch(NOTICE_URL, {
-    headers: {
-      Accept: 'text/html,application/xhtml+xml,*/*',
-      'User-Agent': 'AUST-IUMS-Worker/2.0',
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`aust.edu/notice returned HTTP ${res.status}`);
-  }
-
-  const html = await res.text();
-  const parsed = parseNoticeListHtml(html);
+  const parsed = await fetchNoticeList();
   if (parsed.length === 0) {
     return { seeded: false, pushed: 0 };
   }
+  await cacheNoticeList(env, parsed);
 
   const windowParsed = parsed.slice(0, MAX_PARSED_NOTICES);
   const latestIds = windowParsed.map((n) => n.id);
@@ -280,7 +281,6 @@ export async function checkAndPushNewNotices(env: Env): Promise<{
         topic: 'all_users',
         title: 'New AUST Notice',
         body: notice.title,
-        channelId: 'notices',
         data: {
           type: 'notice',
           noticeId: notice.id,
@@ -295,7 +295,6 @@ export async function checkAndPushNewNotices(env: Env): Promise<{
       topic: 'all_users',
       title: `${fresh.length} New AUST Notices`,
       body: fresh[0].title,
-      channelId: 'notices',
       data: {
         type: 'notice',
         noticeId: fresh[0].id,

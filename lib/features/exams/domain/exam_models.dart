@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:timezone/data/latest_10y.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
+
 enum ExamStatus { upcoming, ongoing, completed }
 
 /// An official major exam or academic calendar milestone from AUST Office Order
@@ -15,6 +18,46 @@ class AcademicExamEvent {
     required this.endDate,
     required this.isMajorExam,
   });
+
+  static final tz.Location _dhaka = _loadDhaka();
+  static final _explicitZone = RegExp(
+    r'[Tt ].*(?:[zZ]|[+-][0-9]{2}(?::?[0-9]{2})?)$',
+  );
+
+  static tz.Location _loadDhaka() {
+    tz_data.initializeTimeZones();
+    return tz.getLocation('Asia/Dhaka');
+  }
+
+  static tz.TZDateTime? _parseDate(String raw) {
+    final value = raw.trim();
+    if (_explicitZone.hasMatch(value)) {
+      final instant = DateTime.tryParse(value);
+      return instant == null ? null : tz.TZDateTime.from(instant, _dhaka);
+    }
+    final wallTime = DateTime.tryParse(
+      value.contains('T') || value.contains('t') || value.contains(' ')
+          ? '${value}Z'
+          : '${value}T00:00:00Z',
+    );
+    if (wallTime == null) return null;
+    return tz.TZDateTime(
+      _dhaka,
+      wallTime.year,
+      wallTime.month,
+      wallTime.day,
+      wallTime.hour,
+      wallTime.minute,
+      wallTime.second,
+      wallTime.millisecond,
+      wallTime.microsecond,
+    );
+  }
+
+  static DateTime _calendarDay(DateTime date) {
+    final local = tz.TZDateTime.from(date, _dhaka);
+    return DateTime.utc(local.year, local.month, local.day);
+  }
 
   final String id;
   final String title;
@@ -37,14 +80,14 @@ class AcademicExamEvent {
   }
 
   int currentOngoingDay(DateTime now) {
-    final startDay = DateTime(startDate.year, startDate.month, startDate.day);
-    final today = DateTime(now.year, now.month, now.day);
+    final startDay = _calendarDay(startDate);
+    final today = _calendarDay(now);
     return today.difference(startDay).inDays + 1;
   }
 
   int get totalSpanDays {
-    final startDay = DateTime(startDate.year, startDate.month, startDate.day);
-    final endDay = DateTime(endDate.year, endDate.month, endDate.day);
+    final startDay = _calendarDay(startDate);
+    final endDay = _calendarDay(endDate);
     return endDay.difference(startDay).inDays + 1;
   }
 
@@ -60,8 +103,8 @@ class AcademicExamEvent {
       };
 
   factory AcademicExamEvent.fromJson(Map<String, dynamic> json) {
-    final start = DateTime.tryParse((json['startDate'] ?? '').toString());
-    final end = DateTime.tryParse((json['endDate'] ?? '').toString());
+    final start = _parseDate((json['startDate'] ?? '').toString());
+    final end = _parseDate((json['endDate'] ?? '').toString());
     if (start == null || end == null) {
       throw const FormatException('Invalid AcademicExamEvent date');
     }

@@ -1,5 +1,6 @@
 import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/design/components/amraust_components.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/features/payments/presentation/payments_screen.dart';
@@ -24,6 +25,7 @@ Future<Widget> _buildTestApp({
     overrides: [
       appPreferencesProvider.overrideWithValue(prefs),
       iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+      cgpaPinStoreProvider.overrideWithValue(CgpaPinStore(useMemoryFallbackForTest: true)),
       if (resultsUnlocked) cgpaUnlockedProvider.overrideWith((_) => true),
     ],
     child: MaterialApp(

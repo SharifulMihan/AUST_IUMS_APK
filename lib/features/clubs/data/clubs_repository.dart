@@ -203,6 +203,31 @@ class FirestoreClubsRepository implements ClubsRepository {
     );
   }
 
+  /// A denied or unavailable server read cannot confirm removal.
+  Future<ClubPostFetchResult?> confirmReminderPost(
+    String clubId,
+    String postId,
+  ) async {
+    final db = _resolveDb();
+    if (db == null) return null;
+    try {
+      if (!await _ensureAuthenticated()) return null;
+      final doc = await db
+          .collection('clubs')
+          .doc(clubId)
+          .collection('posts')
+          .doc(postId)
+          .get(const GetOptions(source: Source.server));
+      final post = doc.exists ? ClubPost.fromFirestore(doc) : null;
+      return ClubPostFetchResult(
+        post: post,
+        wasRemoved: post == null || post.isRemoved,
+      );
+    } on FirebaseException {
+      return null;
+    }
+  }
+
   @override
   Future<ClubPostFetchResult> fetchPost(String clubId, String postId) async {
     final db = _resolveDb();

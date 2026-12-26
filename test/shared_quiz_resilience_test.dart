@@ -84,6 +84,32 @@ void main() {
   });
 
   group('SharedQuizRepository.resilientWatch', () {
+    test(
+      'caps permission retries even when cached snapshots arrive first',
+      () async {
+        var listeners = 0;
+        final stream = SharedQuizRepository.resilientWatch<int>(
+          sectionKey: 'spring2026_cse_3-2_a',
+          ensureUser: (_) async {},
+          openStream: () async* {
+            listeners++;
+            yield 0;
+            throw FirebaseException(
+              plugin: 'cloud_firestore',
+              code: 'permission-denied',
+            );
+          },
+          isStale: () => false,
+          backoffBuilder: (_, _) => Duration.zero,
+        );
+        await expectLater(
+          stream.drain<void>(),
+          throwsA(isA<FirebaseException>()),
+        );
+        expect(listeners, 7);
+      },
+    );
+
     test('recovers from initial ensureUser failure and permission-denied stream errors', () async {
       var ensureCalls = 0;
       var openCalls = 0;

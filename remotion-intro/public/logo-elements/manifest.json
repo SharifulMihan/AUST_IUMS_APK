@@ -1,0 +1,98 @@
+{
+    "canvasWidth":  2066,
+    "canvasHeight":  388,
+    "source":  "assets/logo/logo-on-green.png",
+    "elements":  [
+                     {
+                         "id":  "matra",
+                         "file":  "matra.png",
+                         "x":  0,
+                         "y":  0,
+                         "width":  1025,
+                         "height":  71,
+                         "label":  "Matra (bar)"
+                     },
+                     {
+                         "id":  "char_a1",
+                         "file":  "char_a1.png",
+                         "x":  21,
+                         "y":  68,
+                         "width":  237,
+                         "height":  252,
+                         "label":  "a (amর)"
+                     },
+                     {
+                         "id":  "char_m",
+                         "file":  "char_m.png",
+                         "x":  300,
+                         "y":  68,
+                         "width":  387,
+                         "height":  246,
+                         "label":  "m (amর)"
+                     },
+                     {
+                         "id":  "char_ro",
+                         "file":  "char_ro.png",
+                         "x":  718,
+                         "y":  68,
+                         "width":  256,
+                         "height":  248,
+                         "label":  "র (body)"
+                     },
+                     {
+                         "id":  "dot_nukta",
+                         "file":  "dot_nukta.png",
+                         "x":  749,
+                         "y":  303,
+                         "width":  85,
+                         "height":  85,
+                         "label":  "র (nukta dot)"
+                     },
+                     {
+                         "id":  "char_a2_bowl",
+                         "file":  "char_a2_bowl.png",
+                         "x":  1047,
+                         "y":  63,
+                         "width":  255,
+                         "height":  255,
+                         "label":  "a (bowl ring)"
+                     },
+                     {
+                         "id":  "pencil",
+                         "file":  "pencil.png",
+                         "svgFile":  "pencil.svg",
+                         "x":  1261,
+                         "y":  63,
+                         "width":  86,
+                         "height":  325,
+                         "label":  "Pencil"
+                     },
+                     {
+                         "id":  "char_u",
+                         "file":  "char_u.png",
+                         "x":  1381,
+                         "y":  74,
+                         "width":  240,
+                         "height":  246,
+                         "label":  "u (aust)"
+                     },
+                     {
+                         "id":  "char_s",
+                         "file":  "char_s.png",
+                         "x":  1652,
+                         "y":  68,
+                         "width":  213,
+                         "height":  253,
+                         "label":  "s (aust)"
+                     },
+                     {
+                         "id":  "char_t",
+                         "file":  "char_t.png",
+                         "x":  1872,
+                         "y":  12,
+                         "width":  194,
+                         "height":  308,
+                         "label":  "t (aust)"
+                     }
+                 ]
+}

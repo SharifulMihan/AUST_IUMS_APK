@@ -1,0 +1,33 @@
+name: Validate bundled datasets
+
+on:
+  push:
+    paths:
+      - 'assets/data/**'
+      - 'aust-iums-data/schemas/**'
+      - '.github/workflows/validate-data.yml'
+  pull_request:
+    paths:
+      - 'assets/data/**'
+      - 'aust-iums-data/schemas/**'
+      - '.github/workflows/validate-data.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          cd "$RUNNER_TEMP"
+          npm install --no-save --ignore-scripts ajv-cli@5.0.0
+          ajv="$RUNNER_TEMP/node_modules/.bin/ajv"
+          cd "$GITHUB_WORKSPACE"
+          "$ajv" validate -s aust-iums-data/schemas/routine.schema.json -d assets/data/aust_routines.json
+          "$ajv" validate -s aust-iums-data/schemas/calendar.schema.json -d assets/data/calendar_fallback.json
+          "$ajv" validate -s aust-iums-data/schemas/holidays.schema.json -d assets/data/holidays_fallback.json

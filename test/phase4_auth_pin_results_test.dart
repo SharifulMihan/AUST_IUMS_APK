@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:aust_iums/app/providers.dart';
@@ -19,8 +20,10 @@ import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
 import 'package:aust_iums/features/shared/domain/models/result_models.dart';
 import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'package:aust_iums/features/splash/presentation/amraust_intro_animation.dart';
 import 'package:aust_iums/features/splash/presentation/splash_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -64,8 +67,96 @@ Future<AppPreferences> _makePrefs() async {
 }
 
 void main() {
+  test('migrates the current PIN and restores it on a fresh install', () async {
+    FlutterSecureStorage.setMockInitialValues(const {});
+    final pins = <String, String>{};
+    var offline = true;
+    var revision = 'initial';
+    Map<String, String>? legacy;
+    final localPrefs = (await _makePrefs()).rawPreferences;
+    await CgpaPinStore(prefs: localPrefs).savePin('student-a', '0427');
+
+    CgpaPinStore onlineStore(SharedPreferences prefs) => CgpaPinStore(
+          prefs: prefs,
+          onlineRequest: (id, operation, fields) async {
+            int status;
+            if (offline) {
+              status = 404;
+            } else if (operation == 'status') {
+              status = 200;
+            } else if (operation == 'migrate' && !pins.containsKey(id)) {
+              expect(fields.keys.toSet(), {'legacySalt', 'legacyDigest'});
+              expect(fields['legacySalt'], matches(RegExp(r'^[0-9a-f]{32}$')));
+              expect(fields['legacyDigest'], matches(RegExp(r'^[0-9a-f]{64}$')));
+              legacy = Map<String, String>.of(fields);
+              pins[id] = '0427';
+              status = 200;
+            } else if (operation == 'create' && !pins.containsKey(id)) {
+              pins[id] = fields['pin']!;
+              status = 200;
+            } else if (operation == 'change' &&
+                (legacy != null ? legacy!['legacyDigest'] == fields['legacyDigest'] : pins[id] == fields['pin'])) {
+              pins[id] = fields['next']!;
+              legacy = null;
+              revision = 'changed';
+              status = 200;
+            } else if (operation == 'verify') {
+              if (legacy != null && fields['legacySalt'] == null ||
+                  legacy == null && fields['legacySalt'] != null) {
+                return (status: 409, data: <String, dynamic>{
+                  'proofChanged': true,
+                  'legacySalt': legacy?['legacySalt'],
+                });
+              }
+              status = !pins.containsKey(id)
+                  ? 404
+                  : (legacy != null
+                      ? legacy!['legacyDigest'] == fields['legacyDigest']
+                      : pins[id] == fields['pin']) ? 200 : 422;
+            } else {
+              status = 409;
+            }
+            return (
+              status: status,
+              data: <String, dynamic>{
+                'exists': pins.containsKey(id),
+                'revision': pins.containsKey(id) ? revision : null,
+                if (pins.containsKey(id) && legacy != null) 'legacySalt': legacy!['legacySalt'],
+              },
+            );
+          },
+        );
+
+    final upgraded = onlineStore(localPrefs);
+    expect(await shouldSetUpCgpaPin(upgraded, 'student-a'), isFalse);
+    expect(await upgraded.verifyPin('student-a', '0000'), isFalse);
+    expect(pins, isEmpty);
+    expect(await upgraded.verifyPin('student-a', '0427'), isTrue);
+    await upgraded.setBiometricEnabled('student-a', true);
+    expect(await upgraded.isBiometricEnabled('student-a'), isTrue);
+    await upgraded.syncExistingPin('student-a');
+    offline = false;
+    await upgraded.syncExistingPin('student-a');
+    expect(pins, {'student-a': '0427'});
+
+    final reinstall = onlineStore((await _makePrefs()).rawPreferences);
+    expect(await shouldSetUpCgpaPin(reinstall, 'student-a'), isFalse);
+    expect(await reinstall.isBiometricEnabled('student-a'), isFalse);
+    expect(await shouldSetUpCgpaPin(reinstall, 'student-b'), isTrue);
+    expect(await reinstall.verifyPin('student-a', '0427'), isTrue);
+    offline = true;
+    expect(await shouldSetUpCgpaPin(reinstall, 'student-a'), isFalse);
+    expect(await reinstall.verifyPin('student-a', '0427'), isTrue);
+    offline = false;
+    await reinstall.savePin('student-a', '2468', currentPin: '0427');
+    expect(await upgraded.verifyPin('student-a', '0427'), isFalse);
+    expect(await upgraded.isBiometricEnabled('student-a'), isFalse);
+  });
+
   group('SplashScreen theme colors', () {
-    testWidgets('uses green fill in light mode and true black in dark mode', (tester) async {
+    testWidgets('uses green fill in light mode and true black in dark mode', (
+      tester,
+    ) async {
       final prefs = await _makePrefs();
       for (final (themeMode, expectedBg) in <(ThemeMode, Color)>[
         (ThemeMode.light, AmraustPalette.fillLight),
@@ -99,11 +190,108 @@ void main() {
           tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
           expectedBg,
         );
-        await tester.pump(const Duration(milliseconds: 800));
+        final animFinder = find.byType(AmraustIntroAnimation);
+        for (var i = 0; i < 30; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          if (animFinder.evaluate().isNotEmpty &&
+              tester.widget<AmraustIntroAnimation>(animFinder).progress.value >
+                  0.0) {
+            break;
+          }
+        }
+        final elapsedMs = (tester
+                    .widget<AmraustIntroAnimation>(animFinder)
+                    .progress
+                    .value *
+                SplashScreen.introDuration.inMilliseconds)
+            .round();
+        await tester.pump(
+          Duration(
+            milliseconds:
+                SplashScreen.introDuration.inMilliseconds - elapsedMs - 1,
+          ),
+        );
+        expect(find.byType(SplashScreen), findsOneWidget);
+        expect(find.text('Login dest'), findsNothing);
+        await tester.pump(const Duration(milliseconds: 1));
         await tester.pumpAndSettle();
         expect(find.text('Login dest'), findsOneWidget);
       }
     });
+  });
+
+  group('Authenticated splash routing', () {
+    for (final scenario in ['returning', 'new', 'slow']) {
+      testWidgets('$scenario student leaves splash at 2.5 seconds', (tester) async {
+        final prefs = await _makePrefs();
+        await prefs.setLastStudentId('20230104088');
+        final pending = Completer<({int status, Map<String, dynamic> data})>();
+        var checking = false;
+        final store = CgpaPinStore(
+          useMemoryFallbackForTest: true,
+          onlineRequest: (id, operation, fields) {
+            expect(id, '20230104088');
+            expect(operation, 'status');
+            checking = true;
+            return pending.future;
+          },
+        );
+        final router = GoRouter(
+          initialLocation: '/splash',
+          routes: [
+            GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
+            GoRoute(path: '/home', builder: (_, _) => const Scaffold(body: Text('Home'))),
+            GoRoute(path: '/setup-pin', builder: (_, _) => const Scaffold(body: Text('Setup'))),
+          ],
+        );
+        addTearDown(router.dispose);
+        await tester.pumpWidget(ProviderScope(
+          overrides: [
+            appPreferencesProvider.overrideWithValue(prefs),
+            initialAccessTokenProvider.overrideWithValue('test-session'),
+            onlineCgpaPinStoreProvider.overrideWithValue(store),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ));
+        expect(checking, isTrue);
+        if (scenario != 'slow') {
+          pending.complete((status: 200, data: {'exists': scenario == 'returning'}));
+          await tester.pump();
+        }
+        final animFinder = find.byType(AmraustIntroAnimation);
+        for (var i = 0; i < 30; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+          if (animFinder.evaluate().isNotEmpty &&
+              tester.widget<AmraustIntroAnimation>(animFinder).progress.value >
+                  0.0) {
+            break;
+          }
+        }
+        final elapsedMs = (tester
+                    .widget<AmraustIntroAnimation>(animFinder)
+                    .progress
+                    .value *
+                SplashScreen.introDuration.inMilliseconds)
+            .round();
+        await tester.pump(
+          Duration(
+            milliseconds:
+                SplashScreen.introDuration.inMilliseconds - elapsedMs - 1,
+          ),
+        );
+        expect(find.byType(SplashScreen), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 1));
+        await tester.pumpAndSettle();
+        expect(find.text(scenario == 'new' ? 'Setup' : 'Home'), findsOneWidget);
+
+        if (scenario == 'slow') {
+          pending.complete((status: 200, data: {'exists': false}));
+          await tester.pumpAndSettle();
+          expect(find.text('Home'), findsOneWidget);
+          expect(find.text('Setup'), findsNothing);
+        }
+      });
+    }
   });
 
   group('AmraustPinFlowView tablet split & reset sheet', () {

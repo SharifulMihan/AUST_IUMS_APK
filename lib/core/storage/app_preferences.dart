@@ -107,6 +107,7 @@ class AppPreferences {
   static const String _keyNotifSync = 'notif_sync_enabled_v1';
   static const String _keyNotifClubs = 'notif_clubs_enabled_v1';
   static const String _keyNotifAppUpdates = 'notif_app_updates_enabled_v1';
+  static const String _keyDesiredSectionTopic = 'desired_section_topic_v1';
   static const String _keySubscribedSectionTopic =
       'fcm_subscribed_section_topic_v1';
   static const String _keySubscribedClubTopics =
@@ -127,6 +128,7 @@ class AppPreferences {
   static const String _keyCachedClubs = 'cached_clubs_v1';
   static const String _keyCachedClubPosts = 'cached_club_posts_v1';
   static const String _keyCachedNotices = 'cached_notices_v1';
+  static const String _keyNoticesSyncedAt = 'notices_synced_ms_v1';
 
   static const Set<String> defaultFollowedClubIds = <String>{
     'austpic',
@@ -200,6 +202,28 @@ class AppPreferences {
     await _prefs.remove(_keyLastStudentId);
     await _prefs.remove(_keyAppIdentity);
     await _prefs.remove(_keyCoordinatorRecoveredKey);
+    await clearAccountNotificationData();
+  }
+
+  Future<void> clearAccountNotificationData() async {
+    final keys = <String>[
+      _keyDesiredSectionTopic,
+      _keyFollowedClubIds,
+      _keyHasUserCustomizedClubs,
+      _keySeenClubPostIds,
+      _keyClubRemindersJson,
+      _keyVisitedMoreSections,
+      _keyCachedClubs,
+      _keyCachedClubPosts,
+      _keyCachedNotices,
+      _keyNoticesSyncedAt,
+      ..._prefs.getKeys().where(
+        (key) => key.startsWith(_cachedSharedQuizKeyPrefix),
+      ),
+    ];
+    for (final key in keys) {
+      await _prefs.remove(key);
+    }
   }
 
   static String _sanitizeAccount(String studentId) {
@@ -378,7 +402,11 @@ class AppPreferences {
     return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
   }
 
-  Future<void> setLastManifestFetchAt(DateTime at) async {
+  Future<void> setLastManifestFetchAt(DateTime? at) async {
+    if (at == null) {
+      await _prefs.remove(_keyLastManifestFetchMs);
+      return;
+    }
     await _prefs.setInt(
       _keyLastManifestFetchMs,
       at.toUtc().millisecondsSinceEpoch,
@@ -428,6 +456,16 @@ class AppPreferences {
     await _prefs.setBool(_keyNotifSync, value.syncUpdatesEnabled);
     await _prefs.setBool(_keyNotifClubs, value.clubsEnabled);
     await _prefs.setBool(_keyNotifAppUpdates, value.appUpdatesEnabled);
+  }
+
+  String? get desiredSectionTopic => _prefs.getString(_keyDesiredSectionTopic);
+
+  Future<void> setDesiredSectionTopic(String? topic) async {
+    if (topic == null) {
+      await _prefs.remove(_keyDesiredSectionTopic);
+    } else {
+      await _prefs.setString(_keyDesiredSectionTopic, topic);
+    }
   }
 
   String? get subscribedSectionTopic {
@@ -653,8 +691,26 @@ class AppPreferences {
   List<NoticeItem> getCachedNotices() =>
       NoticeItem.decodeList(_prefs.getString(_keyCachedNotices));
 
-  Future<void> saveCachedNotices(List<NoticeItem> notices) async {
+  DateTime? get noticesSyncedAt {
+    final ms = _prefs.getInt(_keyNoticesSyncedAt);
+    return ms == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+  }
+
+  Future<void> saveCachedNotices(
+    List<NoticeItem> notices, {
+    DateTime? syncedAt,
+  }) async {
     final trimmed = notices.length > 40 ? notices.sublist(0, 40) : notices;
-    await _prefs.setString(_keyCachedNotices, NoticeItem.encodeList(trimmed));
+    if (await _prefs.setString(
+      _keyCachedNotices,
+      NoticeItem.encodeList(trimmed),
+    )) {
+      await _prefs.setInt(
+        _keyNoticesSyncedAt,
+        (syncedAt ?? DateTime.now()).millisecondsSinceEpoch,
+      );
+    }
   }
 }

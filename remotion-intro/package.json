@@ -1,0 +1,22 @@
+{
+  "name": "amraust-remotion-intro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Amraust 2.5-second app intro motion graphics in Remotion",
+  "scripts": {
+    "studio": "remotion studio --port 3000",
+    "render": "remotion render AmraustIntro out/amraust-intro.mp4",
+    "render:landscape": "remotion render AmraustIntroLandscape out/amraust-intro-landscape.mp4",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.551",
+    "@remotion/renderer": "^4.0.551",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.551",
+    "typescript": "^7.1.2"
+  }
+}

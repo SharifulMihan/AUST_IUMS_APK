@@ -97,7 +97,9 @@ class IumsApiClient {
   final SilentLoginAuthFailureHandler? onSilentLoginAuthFailed;
 
   String? _accessToken;
-  bool _silentLoginInFlight = false;
+  int _sessionGeneration = 0;
+  int? _silentLoginGeneration;
+  Future<bool>? _recoveryInFlight;
   bool _silentLoginPaused = false;
 
   Dio get dio => _dio;
@@ -107,6 +109,8 @@ class IumsApiClient {
   bool get hasToken => _accessToken != null && _accessToken!.trim().isNotEmpty;
 
   void setAccessToken(String? token) {
+    _sessionGeneration++;
+    _recoveryInFlight = null;
     _accessToken = token?.trim().isEmpty ?? true ? null : token!.trim();
     if (_accessToken != null) {
       _silentLoginPaused = false;
@@ -118,6 +122,8 @@ class IumsApiClient {
     Map<String, dynamic>? queryParameters,
     bool allowRefresh = true,
   }) async {
+    final requestToken = _accessToken;
+    final generation = _sessionGeneration;
     try {
       final response = await _dio.get<dynamic>(
         path,
@@ -126,7 +132,7 @@ class IumsApiClient {
       if (allowRefresh &&
           (response.statusCode == 401 || response.statusCode == 403) &&
           !_isAuthEndpoint(path)) {
-        final recovered = await _recoverSession();
+        final recovered = await _recoverSession(requestToken, generation);
         if (recovered) {
           return await getJson(
             path,
@@ -143,10 +149,9 @@ class IumsApiClient {
 
   /// Fetches binary bytes (such as `profilePicture/0` or
   /// `academic/userImage/<studentId>`) securely.
-  Future<Uint8List?> getBytes(
-    String path, {
-    bool allowRefresh = true,
-  }) async {
+  Future<Uint8List?> getBytes(String path, {bool allowRefresh = true}) async {
+    final requestToken = _accessToken;
+    final generation = _sessionGeneration;
     try {
       final response = await _dio.get<List<int>>(
         path,
@@ -157,7 +162,7 @@ class IumsApiClient {
       );
       if (allowRefresh &&
           (response.statusCode == 401 || response.statusCode == 403)) {
-        final recovered = await _recoverSession();
+        final recovered = await _recoverSession(requestToken, generation);
         if (recovered) {
           return await getBytes(path, allowRefresh: false);
         }
@@ -253,7 +258,7 @@ class IumsApiClient {
       if (status == 200) {
         final parsed = _extractAccessToken(loginRes.data);
         if (parsed != null) {
-          _accessToken = parsed.accessToken;
+          setAccessToken(parsed.accessToken);
           _silentLoginPaused = false;
           await onTokenRefreshed?.call(parsed.accessToken, parsed.rawJson);
           return IumsLoginResult(
@@ -346,21 +351,24 @@ class IumsApiClient {
     String? password,
     bool ignorePaused = false,
   }) async {
-    if (_silentLoginInFlight) return false;
+    final generation = _sessionGeneration;
+    if (_silentLoginGeneration == generation) return false;
     if (_silentLoginPaused && !ignorePaused) return false;
 
-    String? id = studentId?.trim();
-    String? pw = password;
-    if (id == null || id.isEmpty || pw == null || pw.isEmpty) {
-      final saved = await readSavedCredentials?.call();
-      if (saved == null) return false;
-      id = saved.studentId.trim();
-      pw = saved.password;
-    }
-    if (id.isEmpty || pw.isEmpty) return false;
-
-    _silentLoginInFlight = true;
+    _silentLoginGeneration = generation;
     try {
+      String? id = studentId?.trim();
+      String? pw = password;
+      if (id == null || id.isEmpty || pw == null || pw.isEmpty) {
+        final saved = await readSavedCredentials?.call();
+        if (saved == null) return false;
+        id = saved.studentId.trim();
+        pw = saved.password;
+      }
+      if (id.isEmpty || pw.isEmpty || generation != _sessionGeneration) {
+        return false;
+      }
+
       // Pre-flight attempt-count check to avoid triggering reCAPTCHA (>3).
       final attemptRes = await _dio.get<dynamic>(
         IumsEndpoints.loginAttemptCount,
@@ -370,7 +378,9 @@ class IumsApiClient {
           headers: const <String, String>{'Accept': 'application/json'},
         ),
       );
-      if (attemptRes.statusCode != 200) return false;
+      if (attemptRes.statusCode != 200 || generation != _sessionGeneration) {
+        return false;
+      }
       final attemptCount = _parseAttemptCount(attemptRes.data);
       if (attemptCount == null || attemptCount > maxSafeAttemptCount) {
         return false;
@@ -392,6 +402,7 @@ class IumsApiClient {
         ),
       );
 
+      if (generation != _sessionGeneration) return false;
       final status = loginRes.statusCode ?? 0;
       if (status == 401 || status == 403) {
         _silentLoginPaused = true;
@@ -410,15 +421,30 @@ class IumsApiClient {
     } catch (_) {
       return false;
     } finally {
-      _silentLoginInFlight = false;
+      if (_silentLoginGeneration == generation) _silentLoginGeneration = null;
     }
   }
 
-  Future<bool> _recoverSession() async {
-    if (hasToken) {
-      final refreshed = await _tryRefreshToken();
-      if (refreshed) return true;
+  Future<bool> _recoverSession(String? requestToken, int generation) async {
+    if (generation != _sessionGeneration) return false;
+    final inFlight = _recoveryInFlight;
+    if (inFlight != null) {
+      return await inFlight && generation == _sessionGeneration;
     }
+    if (hasToken && requestToken != _accessToken) return true;
+
+    final recovery = _refreshOrLogin(generation);
+    _recoveryInFlight = recovery;
+    try {
+      return await recovery && generation == _sessionGeneration;
+    } finally {
+      if (identical(_recoveryInFlight, recovery)) _recoveryInFlight = null;
+    }
+  }
+
+  Future<bool> _refreshOrLogin(int generation) async {
+    if (hasToken && await _tryRefreshToken(generation)) return true;
+    if (generation != _sessionGeneration) return false;
     return silentLogin();
   }
 
@@ -435,10 +461,12 @@ class IumsApiClient {
     return null;
   }
 
-  Future<bool> _tryRefreshToken() async {
+  Future<bool> _tryRefreshToken(int generation) async {
     try {
       final response = await _dio.get<dynamic>(IumsEndpoints.refreshToken);
-      if (response.statusCode != 200) return false;
+      if (response.statusCode != 200 || generation != _sessionGeneration) {
+        return false;
+      }
       final parsed = _extractAccessToken(response.data);
       if (parsed == null) return false;
       _accessToken = parsed.accessToken;
@@ -472,7 +500,7 @@ class IumsApiClient {
   }
 
   Future<void> clearCookies() async {
-    _accessToken = null;
+    setAccessToken(null);
     _silentLoginPaused = false;
     await _cookieJar.deleteAll();
   }

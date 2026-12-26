@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:aust_iums/app/app.dart';
 import 'package:aust_iums/app/providers.dart';
+import 'package:aust_iums/app/router.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/security/biometric_auth_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
@@ -21,6 +23,8 @@ import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
 import 'package:aust_iums/features/shared/domain/models/result_models.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'package:aust_iums/features/splash/presentation/amraust_intro_animation.dart';
+import 'package:aust_iums/features/splash/presentation/splash_screen.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -79,9 +83,41 @@ Future<void> _tapPinDigits(WidgetTester tester, String digits) async {
   await tester.pump(const Duration(milliseconds: 220));
 }
 
+void _openResults(WidgetTester tester) {
+  final container = ProviderScope.containerOf(tester.element(find.byType(IumsApp)));
+  unawaited(container.read(routerProvider).push<void>('/results'));
+}
+
+Future<void> _openProfileForCgpa(WidgetTester tester) async {
+  if (find.byType(ProfileScreen).evaluate().isNotEmpty) return;
+  await tester.tap(find.byTooltip('Your profile'));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
 void main() {
+  testWidgets('Quiz opens in the footer and keeps tab navigation available', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Results'), findsNothing);
+    await tester.tap(find.text('Quiz'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExamsScreen), findsOneWidget);
+    expect(find.byTooltip('Back'), findsNothing);
+    await tester.tap(find.text('Home'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExamsScreen), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
-      'SplashScreen displays Amraust wordmark and transitions quickly to LoginScreen',
+      'SplashScreen displays animated Amraust wordmark for 2.5 seconds before LoginScreen',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -89,14 +125,35 @@ void main() {
     final app = await _buildApp(skipSplash: false);
     await tester.pumpWidget(app);
 
-    expect(find.byType(Image), findsOneWidget);
-    expect(find.text('Made by students, for AUST students'), findsOneWidget);
+    expect(find.byType(AmraustIntroAnimation), findsOneWidget);
+    expect(find.text('Made by students, for AUST students'), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 400));
+    // Allow precache + endOfFrame + settleDelay before counting the 2.5s intro.
+    final animFinder = find.byType(AmraustIntroAnimation);
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (animFinder.evaluate().isNotEmpty &&
+          tester.widget<AmraustIntroAnimation>(animFinder).progress.value >
+              0.0) {
+        break;
+      }
+    }
+    final elapsedMs = (tester
+                .widget<AmraustIntroAnimation>(animFinder)
+                .progress
+                .value *
+            SplashScreen.introDuration.inMilliseconds)
+        .round();
+    await tester.pump(
+      Duration(
+        milliseconds:
+            SplashScreen.introDuration.inMilliseconds - elapsedMs - 400,
+      ),
+    );
     expect(find.text('Sign in with your IUMS ID'), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 405));
     await tester.pumpAndSettle();
 
     expect(find.text('Sign in with your IUMS ID'), findsOneWidget);
@@ -122,8 +179,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Switch to Results tab -> inline PIN setup shown immediately (no fingerprint yet)
-    await tester.tap(find.text('Results'));
+    // Results can still show inline PIN setup when opened directly.
+    _openResults(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Choose a 4-digit PIN'), findsOneWidget);
@@ -152,22 +209,31 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // Results tab is now unlocked showing CGPA
+    // Results is now unlocked and shows CGPA.
     expect(find.text('CGPA'), findsOneWidget);
     expect(find.text('3.74'), findsOneWidget);
 
-    // Switching back to Home also shows unlocked CGPA
-    await tester.tap(find.text('Home'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
+    await _openProfileForCgpa(tester);
     expect(find.text('3.74'), findsAtLeastNWidgets(1));
+    await tester.ensureVisible(find.text('tab for details'));
+    expect(tester.widget<Text>(find.text('tab for details')).textAlign, TextAlign.end);
+    await tester.tap(find.text('tab for details'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ResultsScreen), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
 
     // Re-lock and reopen -> shows 4-digit PIN sheet WITH fingerprint key left of 0
     await tester.ensureVisible(find.byTooltip('Hide CGPA'));
     await tester.tap(find.byTooltip('Hide CGPA'));
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('3.74'), findsNothing);
+    expect(find.text('tab for details'), findsNothing);
 
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -205,12 +271,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // CGPA starts hidden on Home
-    expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
+    // Home points new users to their profile, where the PIN guard remains.
+    expect(find.byKey(const Key('home_profile_hint_dot')), findsOneWidget);
+    expect(find.text('CGPA'), findsNothing);
+    await _openProfileForCgpa(tester);
+    expect(find.byKey(const Key('profile_cgpa_hidden_dots')), findsOneWidget);
     expect(find.text('Unlock'), findsOneWidget);
     expect(find.text('3.74'), findsNothing);
 
     // 1st time tap opens 4-digit PIN setup with zero fingerprint UI
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -243,6 +313,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('3.74'), findsNothing);
 
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -258,6 +329,9 @@ void main() {
     await _tapPinDigits(tester, '1234');
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('3.74'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
 
     // Switch to Routine tab -> Amraust Day/Week views without Scheduled spam
     await tester.tap(find.text('Routine').first);
@@ -494,6 +568,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // First-time setup: PIN first, then enable fingerprint
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -512,11 +587,13 @@ void main() {
     await tester.pump();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
+    await _openProfileForCgpa(tester);
+    expect(find.byKey(const Key('profile_cgpa_hidden_dots')), findsOneWidget);
     expect(find.text('Unlock'), findsOneWidget);
     expect(find.text('3.74'), findsNothing);
 
     // Unlock sheet renders 4-digit PIN dots + fingerprint key with zero overflow
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -554,6 +631,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -572,6 +650,7 @@ void main() {
     await tester.ensureVisible(find.byTooltip('Hide CGPA'));
     await tester.tap(find.byTooltip('Hide CGPA'));
     await tester.pump(const Duration(milliseconds: 200));
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -604,6 +683,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -673,6 +753,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -696,8 +777,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
+    await _openProfileForCgpa(tester);
+    expect(find.byKey(const Key('profile_cgpa_hidden_dots')), findsOneWidget);
     expect(find.text('Unlock'), findsOneWidget);
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -718,6 +801,7 @@ void main() {
     await tester.ensureVisible(find.byTooltip('Hide CGPA'));
     await tester.tap(find.byTooltip('Hide CGPA'));
     await tester.pump(const Duration(milliseconds: 200));
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -774,6 +858,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -795,8 +880,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.byKey(const Key('home_cgpa_hidden_dots')), findsOneWidget);
+    await _openProfileForCgpa(tester);
+    expect(find.byKey(const Key('profile_cgpa_hidden_dots')), findsOneWidget);
     expect(find.text('Unlock'), findsOneWidget);
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -853,7 +940,7 @@ void main() {
     await tester.pump();
 
     // Go straight to Results before profileProvider completes
-    await tester.tap(find.text('Results'));
+    _openResults(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -874,10 +961,11 @@ void main() {
     // Re-lock and verify Home prompts unlock (not setup)
     await tester.tap(find.byTooltip('Lock Results'));
     await tester.pump(const Duration(milliseconds: 200));
-    await tester.tap(find.text('Home'));
+    await tester.tap(find.byTooltip('Back'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
 
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();
@@ -906,6 +994,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    await _openProfileForCgpa(tester);
     await tester.ensureVisible(find.text('CGPA'));
     await tester.tap(find.text('CGPA'));
     await tester.pump();

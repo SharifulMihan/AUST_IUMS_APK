@@ -64,10 +64,15 @@ export async function readQuizDocument(
 /**
  * Checks whether `admins/{uid}` exists and has `active == true`.
  */
-export async function isAdminUser(env: Env, uid: string): Promise<boolean> {
-  const token = await getGoogleAccessToken(env);
+export async function isAdminUser(
+  env: Env,
+  uid: string,
+  baseUrl = 'https://firestore.googleapis.com/v1',
+  getToken = getGoogleAccessToken,
+): Promise<boolean> {
+  const token = await getToken(env);
   const url =
-    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}` +
+    `${baseUrl}/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}` +
     `/databases/(default)/documents/admins/${encodeURIComponent(uid)}`;
 
   const res = await fetch(url, {
@@ -82,85 +87,6 @@ export async function isAdminUser(env: Env, uid: string): Promise<boolean> {
   return doc.fields?.active?.booleanValue === true;
 }
 
-/**
- * Deletes documents inside a quiz's `reports` subcollection so expired quiz
- * removal does not leave orphaned report docs behind.
- */
-async function deleteQuizReportsSubcollection(
-  docName: string,
-  token: string,
-): Promise<void> {
-  const listUrl = `https://firestore.googleapis.com/v1/${docName}/reports?pageSize=300`;
-  const listRes = await fetch(listUrl, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!listRes.ok) return;
-  const body = (await listRes.json()) as {
-    documents?: Array<{ name?: string }>;
-  };
-  const docs = body.documents ?? [];
-  for (const reportDoc of docs) {
-    if (!reportDoc.name) continue;
-    await fetch(`https://firestore.googleapis.com/v1/${reportDoc.name}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-  }
-}
-
-/**
- * Daily cron (`0 3 * * *`): deletes quiz documents whose `dateTime` is more
- * than 2 days in the past, including any attached `reports` subcollection docs.
- */
-export async function cleanupExpiredQuizzes(env: Env): Promise<number> {
-  const token = await getGoogleAccessToken(env);
-  const cutoffIso = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
-  const queryUrl =
-    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}` +
-    `/databases/(default)/documents:runQuery`;
-
-  const res = await fetch(queryUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      structuredQuery: {
-        from: [{ collectionId: 'quizzes', allDescendants: true }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: 'dateTime' },
-            op: 'LESS_THAN',
-            value: { timestampValue: cutoffIso },
-          },
-        },
-        limit: 100,
-      },
-    }),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Firestore cleanup query failed: HTTP ${res.status}`);
-  }
-
-  const rows = (await res.json()) as Array<{ document?: { name?: string } }>;
-  let deleted = 0;
-
-  for (const row of rows) {
-    const docName = row.document?.name;
-    if (!docName) continue;
-    await deleteQuizReportsSubcollection(docName, token);
-    const delRes = await fetch(`https://firestore.googleapis.com/v1/${docName}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (delRes.ok) deleted++;
-  }
-
-  return deleted;
-}
-
 export interface QuizOwnerDoc {
   sectionKey: string;
   ownerHash: string;
@@ -172,6 +98,37 @@ function documentsRoot(env: Env): string {
     `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}` +
     `/databases/(default)/documents`
   );
+}
+
+export async function createAdminRecord(
+  env: Env,
+  collection: 'feedback' | 'adminAuditLogs',
+  fields: Record<string, FirestoreField>,
+  accessToken?: string,
+  root = documentsRoot(env),
+): Promise<void> {
+  const token = accessToken ?? await getGoogleAccessToken(env);
+  const response = await fetch(`${root}/${collection}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ fields }),
+  });
+  if (!response.ok) {
+    throw new Error(`Firestore ${collection} write failed: ${response.status}`);
+  }
+}
+
+export async function readFeedbackDevice(
+  env: Env, uid: string, token: string, root = documentsRoot(env),
+) {
+  const response = await fetch(`${root}/users/${encodeURIComponent(uid)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) return {};
+  return ((await response.json()) as FirestoreDocResponse).fields ?? {};
 }
 
 /**

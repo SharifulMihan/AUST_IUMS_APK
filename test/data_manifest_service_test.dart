@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:aust_iums/core/remote_config/data_manifest_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -28,6 +29,7 @@ class _FakeDataAdapter implements HttpClientAdapter {
   _FakeDataAdapter(this._responses);
   final Map<String, ({int status, List<int> bytes})> _responses;
   final List<String> requestedPaths = <String>[];
+  final List<RequestOptions> requests = [];
 
   @override
   Future<ResponseBody> fetch(
@@ -37,6 +39,7 @@ class _FakeDataAdapter implements HttpClientAdapter {
   ) async {
     final path = options.path;
     requestedPaths.add(path);
+    requests.add(options);
     final res = _responses[path];
     if (res == null) {
       return ResponseBody.fromString('Not found', 404);
@@ -250,12 +253,46 @@ void main() {
     final res = await service.refresh(force: true);
     expect(res.fetched, isTrue);
     expect(res.updatedKeys, isEmpty);
+    expect(prefs.lastManifestFetchAt, isNull);
+    expect(adapter.requests.first.queryParameters['t'], isNotNull);
+    expect(adapter.requests.first.headers['Cache-Control'], 'no-cache');
+    expect(adapter.requests[1].queryParameters['sha256'], isNotNull);
+
+    adapter.requests.clear();
+    await service.refresh();
+    expect(adapter.requests.first.queryParameters['t'], isNotNull);
     expect(await service.readCachedJson(DataManifestService.keyHolidays), isNull);
     expect(await service.readCachedJson(DataManifestService.keyCalendar), isNull);
 
     // Fallback bundled assets still resolve cleanly.
     expect((await service.loadAcademicCalendar()).majorExams.length, 2);
     expect((await service.loadHolidayCalendar()).holidays.length, 20);
+  });
+
+  test('calendar dates and day counters use Dhaka time', () {
+    final exam = AcademicExamEvent.fromJson({
+      'id': 'midterm',
+      'title': 'Midterm',
+      'startDate': '2027-01-31T00:00:00',
+      'endDate': '2027-02-06T23:59:59+06:00',
+    });
+    expect(exam.startDate.toUtc(), DateTime.utc(2027, 1, 30, 18));
+    expect(exam.endDate.toUtc(), DateTime.utc(2027, 2, 6, 17, 59, 59));
+    expect(exam.totalSpanDays, 7);
+    expect(exam.currentOngoingDay(DateTime.utc(2027, 1, 31, 18)), 2);
+  });
+
+  test('calendar dates and day counters use Dhaka time', () {
+    final exam = AcademicExamEvent.fromJson({
+      'id': 'midterm',
+      'title': 'Midterm',
+      'startDate': '2027-01-31T00:00:00',
+      'endDate': '2027-02-06T23:59:59+06:00',
+    });
+    expect(exam.startDate.toUtc(), DateTime.utc(2027, 1, 30, 18));
+    expect(exam.endDate.toUtc(), DateTime.utc(2027, 2, 6, 17, 59, 59));
+    expect(exam.totalSpanDays, 7);
+    expect(exam.currentOngoingDay(DateTime.utc(2027, 1, 31, 18)), 2);
   });
 
   test('falls back to empty calendars when both cache and bundled asset are unavailable',

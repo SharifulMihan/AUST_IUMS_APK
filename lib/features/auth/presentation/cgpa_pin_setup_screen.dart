@@ -20,10 +20,7 @@ class CgpaPinSetupScreen extends ConsumerStatefulWidget {
 }
 
 class _CgpaPinSetupScreenState extends ConsumerState<CgpaPinSetupScreen> {
-  ({
-    String studentId,
-    bool hasBiometrics,
-  })? _state;
+  ({String studentId, bool hasBiometrics})? _state;
 
   @override
   void initState() {
@@ -37,13 +34,11 @@ class _CgpaPinSetupScreenState extends ConsumerState<CgpaPinSetupScreen> {
     final studentId = await resolveCgpaAccountId(ref);
     if (!mounted) return;
 
-    var hasPin = false;
-    try {
-      hasPin = await store.hasPin(studentId);
-    } catch (_) {}
+    final needsSetup = ref.read(needsCgpaPinSetupProvider) ||
+        await shouldSetUpCgpaPin(store, studentId);
     if (!mounted) return;
 
-    if (hasPin) {
+    if (!needsSetup) {
       _completeAndGoHome();
       return;
     }
@@ -55,10 +50,7 @@ class _CgpaPinSetupScreenState extends ConsumerState<CgpaPinSetupScreen> {
     if (!mounted) return;
 
     setState(() {
-      _state = (
-        studentId: studentId,
-        hasBiometrics: hasBiometrics,
-      );
+      _state = (studentId: studentId, hasBiometrics: hasBiometrics);
     });
   }
 
@@ -67,10 +59,10 @@ class _CgpaPinSetupScreenState extends ConsumerState<CgpaPinSetupScreen> {
     ref.read(needsCgpaPinSetupProvider.notifier).state = false;
     if (!mounted) return;
     final pendingRoute = ref.read(pendingDeepLinkRouteProvider);
-    context.go('/home');
+    context.go(pendingRoute == '/quizzes' ? '/quizzes' : '/home');
     if (pendingRoute != null && pendingRoute.isNotEmpty) {
       ref.read(pendingDeepLinkRouteProvider.notifier).state = null;
-      if (pendingRoute != '/home') {
+      if (pendingRoute != '/home' && pendingRoute != '/quizzes') {
         context.push(pendingRoute);
       }
     }
@@ -110,8 +102,9 @@ class _CgpaPinSetupScreenState extends ConsumerState<CgpaPinSetupScreen> {
                             ),
                             decoration: BoxDecoration(
                               color: semantic.tint,
-                              borderRadius:
-                                  BorderRadius.circular(AmraustRadii.pill),
+                              borderRadius: BorderRadius.circular(
+                                AmraustRadii.pill,
+                              ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,

@@ -23,14 +23,30 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     }
   } catch (_) {}
 
-  final type = (message.data['type'] ?? '').toString().trim().toLowerCase();
-  if (type == PushMessageTypes.dataUpdated) {
-    try {
-      final sp = await SharedPreferences.getInstance();
-      final prefs = AppPreferences(sp);
+  try {
+    final sp = await SharedPreferences.getInstance();
+    // Background isolates otherwise retain old session and preferences.
+    await sp.reload();
+    final prefs = AppPreferences(sp);
+    final type = (message.data['type'] ?? '').toString().trim().toLowerCase();
+    if (type == PushMessageTypes.dataUpdated) {
       await DataManifestService(prefs: prefs).refresh(force: true);
-    } catch (_) {}
-  }
+      return;
+    }
+    // Older Worker payloads are still displayed by Play Services.
+    if (message.notification != null) return;
+    final uid = PushService._defaultCurrentUid();
+    if (type == PushMessageTypes.quizNew && uid == null) return;
+    final decision = PushService.evaluateForegroundMessage(
+      data: message.data,
+      prefs: prefs.notificationPreferences,
+      currentUid: uid,
+      canDisplay: PushService._matchesActiveSession(prefs, message.data),
+    );
+    if (decision.shouldDisplay) {
+      await PushService._display(ExamNotificationService(), message, decision);
+    }
+  } catch (_) {}
 }
 
 /// Abstract topic subscriber so unit tests can verify subscribe/unsubscribe
@@ -91,6 +107,7 @@ class PushService {
     required this._notificationService,
     this._prefs,
     this._transport,
+    this._canSubscribe,
     String? Function()? currentUidProvider,
     this._onNavigateRoute,
     this._onDataUpdated,
@@ -100,6 +117,9 @@ class PushService {
   final ExamNotificationService _notificationService;
   final AppPreferences? _prefs;
   PushTopicTransport? _transport;
+  final bool Function()? _canSubscribe;
+  Future<void> _topicQueue = Future<void>.value();
+  bool _subscribedAllUsers = false;
   final String? Function() _currentUidProvider;
   void Function(String route)? _onNavigateRoute;
   Future<void> Function()? _onDataUpdated;
@@ -156,6 +176,7 @@ class PushService {
     String? notificationTitle,
     String? notificationBody,
     String? currentUid,
+    bool canDisplay = true,
   }) {
     final type = (data['type'] ?? '').toString().trim().toLowerCase();
     final channelId = PushDeepLink.channelForType(type);
@@ -170,7 +191,7 @@ class PushService {
       );
     }
 
-    if (type == PushMessageTypes.quizWithdrawn) {
+    if (!canDisplay || type == PushMessageTypes.quizWithdrawn) {
       return ForegroundPushDecision(
         shouldDisplay: false,
         shouldRefreshData: false,
@@ -251,8 +272,7 @@ class PushService {
     );
   }
 
-  /// Initializes FCM listeners, local notification tap routing, and subscribes
-  /// to `all_users` even when logged out.
+  /// Initializes FCM listeners, notification taps, and public data updates.
   Future<void> initialize({
     String? initialSectionKey,
     Set<String>? initialFollowedClubIds,
@@ -262,7 +282,9 @@ class PushService {
 
     _notificationService.setNotificationTapHandler((payload) {
       final route = PushDeepLink.resolveFromLocalPayload(payload);
-      if (route != null) {
+      if (route != null &&
+          _prefs?.isSignedIn == true &&
+          _prefs?.isDemoMode == false) {
         _onNavigateRoute?.call(route);
       }
     });
@@ -310,12 +332,25 @@ class PushService {
       final initial = await messaging.getInitialMessage();
       if (initial != null) {
         _handleNotificationTap(initial);
+      } else {
+        final launch = await _notificationService.plugin
+            .getNotificationAppLaunchDetails();
+        if (launch?.didNotificationLaunchApp == true &&
+            _prefs?.isSignedIn == true &&
+            _prefs?.isDemoMode == false) {
+          final route = PushDeepLink.resolveFromLocalPayload(
+            launch?.notificationResponse?.payload,
+          );
+          if (route != null) _onNavigateRoute?.call(route);
+        }
       }
     } catch (_) {}
 
     await syncTopics(
-      sectionKey: initialSectionKey,
-      followedClubIds: initialFollowedClubIds ??
+      sectionKey: _lastPrefs == null ? initialSectionKey : _lastSectionKey,
+      followedClubIds:
+          _lastFollowedClubIds ??
+          initialFollowedClubIds ??
           _prefs?.followedClubIds ??
           AppPreferences.defaultFollowedClubIds,
       prefs: _prefs?.notificationPreferences ??
@@ -324,116 +359,156 @@ class PushService {
     );
   }
 
-  /// Keeps `all_users`, `sec_<sectionKey>`, and `club_<clubId>` topics
-  /// synchronized with the student's section, followed clubs, and toggles.
+  /// Keeps public data updates subscribed and serializes changes to private topics.
   Future<void> syncTopics({
     required NotificationPreferences prefs,
     String? sectionKey,
     Set<String>? followedClubIds,
     bool forceResubscribe = false,
-  }) async {
+  }) {
     _lastPrefs = prefs;
     _lastSectionKey = sectionKey;
     if (followedClubIds != null) {
-      _lastFollowedClubIds = Set<String>.from(followedClubIds);
+      _lastFollowedClubIds = Set<String>.of(followedClubIds);
     }
+    final followed = _lastFollowedClubIds;
+    final next = _topicQueue.then(
+      (_) => _applyTopics(
+        prefs: prefs,
+        sectionKey: sectionKey,
+        followedClubIds: followed,
+        forceResubscribe: forceResubscribe,
+      ),
+    );
+    _topicQueue = next.catchError((Object _) {});
+    return _topicQueue;
+  }
+
+  Future<void> _applyTopics({
+    required NotificationPreferences prefs,
+    required String? sectionKey,
+    required Set<String>? followedClubIds,
+    required bool forceResubscribe,
+  }) async {
+    final signedIn = _canSubscribe?.call() ?? true;
+    final desiredSection = signedIn && prefs.quizzesEnabled
+        ? TopicNames.forSection(sectionKey)
+        : null;
+    await _prefs?.setDesiredSectionTopic(desiredSection);
+
     final transport = _resolveTransport();
     if (transport == null) return;
-
-    // Keep `all_users` subscribed even when logged out for notices & silent
-    // `data_updated` refreshes (muted categories are suppressed locally).
-    try {
-      await transport.subscribeToTopic(TopicNames.allUsers);
-    } catch (_) {}
-
-    final desiredSectionTopic =
-        prefs.quizzesEnabled ? TopicNames.forSection(sectionKey) : null;
-    final previousSectionTopic = _prefs?.subscribedSectionTopic;
-
-    if (previousSectionTopic != null &&
-        previousSectionTopic != desiredSectionTopic) {
-      try {
-        await transport.unsubscribeFromTopic(previousSectionTopic);
-      } catch (_) {}
-      await _prefs?.setSubscribedSectionTopic(null);
+    if (!_subscribedAllUsers || forceResubscribe) {
+      _subscribedAllUsers = await _changeTopic(
+        TopicNames.allUsers,
+        transport.subscribeToTopic,
+      );
     }
 
-    if (desiredSectionTopic != null &&
-        (forceResubscribe || desiredSectionTopic != previousSectionTopic)) {
-      try {
-        await transport.subscribeToTopic(desiredSectionTopic);
-        await _prefs?.setSubscribedSectionTopic(desiredSectionTopic);
-      } catch (_) {}
+    final previousSection = _prefs?.subscribedSectionTopic;
+    final removedOldSection =
+        previousSection == null ||
+        previousSection == desiredSection ||
+        await _changeTopic(previousSection, transport.unsubscribeFromTopic);
+    if (removedOldSection) {
+      if (previousSection != null && previousSection != desiredSection) {
+        await _prefs?.setSubscribedSectionTopic(null);
+      }
+      if (desiredSection != null &&
+          (forceResubscribe || desiredSection != previousSection) &&
+          await _changeTopic(desiredSection, transport.subscribeToTopic)) {
+        await _prefs?.setSubscribedSectionTopic(desiredSection);
+      }
     }
 
-    final activeFollowedClubs = _lastFollowedClubIds;
-    if (activeFollowedClubs != null) {
-      final desiredClubTopics = prefs.clubsEnabled
-          ? activeFollowedClubs
+    if (followedClubIds == null && signedIn) return;
+    final desiredClubs = signedIn && prefs.clubsEnabled
+        ? (followedClubIds ?? const <String>{})
               .map(TopicNames.forClub)
               .whereType<String>()
               .toSet()
-          : const <String>{};
-      final previousClubTopics =
-          _prefs?.subscribedClubTopics ?? const <String>{};
-
-      for (final oldTopic in previousClubTopics) {
-        if (!desiredClubTopics.contains(oldTopic)) {
-          try {
-            await transport.unsubscribeFromTopic(oldTopic);
-          } catch (_) {}
-        }
+        : const <String>{};
+    final subscribedClubs = _prefs?.subscribedClubTopics ?? <String>{};
+    for (final old in subscribedClubs.difference(desiredClubs)) {
+      if (await _changeTopic(old, transport.unsubscribeFromTopic)) {
+        subscribedClubs.remove(old);
       }
-
-      for (final topic in desiredClubTopics) {
-        if (forceResubscribe || !previousClubTopics.contains(topic)) {
-          try {
-            await transport.subscribeToTopic(topic);
-          } catch (_) {}
-        }
+    }
+    for (final topic in desiredClubs) {
+      if ((forceResubscribe || !subscribedClubs.contains(topic)) &&
+          await _changeTopic(topic, transport.subscribeToTopic)) {
+        subscribedClubs.add(topic);
       }
+    }
+    await _prefs?.setSubscribedClubTopics(subscribedClubs);
+  }
 
-      await _prefs?.setSubscribedClubTopics(desiredClubTopics);
+  Future<bool> _changeTopic(
+    String topic,
+    Future<void> Function(String) change,
+  ) async {
+    try {
+      await change(topic);
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
-  /// Unsubscribes the active section topic on explicit sign-out while keeping
-  /// `all_users` active for public notices.
-  Future<void> unsubscribeSectionTopic() async {
-    _lastSectionKey = null;
-    final transport = _resolveTransport();
-    final previous = _prefs?.subscribedSectionTopic;
-    if (previous != null && transport != null) {
-      try {
-        await transport.unsubscribeFromTopic(previous);
-      } catch (_) {}
+  /// Drops account-specific topics when signing out or switching accounts.
+  Future<void> unsubscribeSectionTopic() => syncTopics(
+    prefs:
+        _lastPrefs ??
+        _prefs?.notificationPreferences ??
+        const NotificationPreferences.defaults(),
+    followedClubIds: const <String>{},
+  );
+
+  static bool _matchesActiveSession(
+    AppPreferences? prefs,
+    Map<String, dynamic> data,
+  ) {
+    if (prefs == null || !prefs.isSignedIn || prefs.isDemoMode) return false;
+    final type = (data['type'] ?? '').toString().trim().toLowerCase();
+    if (type == PushMessageTypes.quizNew) {
+      final incoming = TopicNames.forSection(data['sectionKey']?.toString());
+      return incoming != null && incoming == prefs.desiredSectionTopic;
     }
-    await _prefs?.setSubscribedSectionTopic(null);
+    if (type == PushMessageTypes.clubPost) {
+      final clubId = data['clubId']?.toString().trim().toLowerCase();
+      return prefs.followedClubIds.contains(clubId);
+    }
+    return true;
   }
 
   Future<void> _handleForeground(RemoteMessage message) async {
-    final prefs = _prefs?.notificationPreferences ??
-        const NotificationPreferences.defaults();
     final decision = evaluateForegroundMessage(
       data: message.data,
-      prefs: prefs,
+      prefs:
+          _prefs?.notificationPreferences ??
+          const NotificationPreferences.defaults(),
       notificationTitle: message.notification?.title,
       notificationBody: message.notification?.body,
       currentUid: _currentUidProvider(),
+      canDisplay: _matchesActiveSession(_prefs, message.data),
     );
-
     if (decision.shouldRefreshData) {
       await _onDataUpdated?.call();
-      return;
+    } else if (decision.shouldDisplay) {
+      await _display(_notificationService, message, decision);
     }
+  }
 
-    if (!decision.shouldDisplay) return;
-
-    final notifId =
+  static Future<void> _display(
+    ExamNotificationService service,
+    RemoteMessage message,
+    ForegroundPushDecision decision,
+  ) {
+    final id =
         (message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch) &
-            0x7FFFFFFF;
-    await _notificationService.showImmediate(
-      id: notifId,
+        0x7FFFFFFF;
+    return service.showImmediate(
+      id: id,
       channelId: decision.channelId,
       title: decision.title,
       body: decision.body,
@@ -444,6 +519,7 @@ class PushService {
   }
 
   void _handleNotificationTap(RemoteMessage message) {
+    if (!_matchesActiveSession(_prefs, message.data)) return;
     final route = PushDeepLink.resolveFromData(message.data);
     if (route != null) {
       _onNavigateRoute?.call(route);

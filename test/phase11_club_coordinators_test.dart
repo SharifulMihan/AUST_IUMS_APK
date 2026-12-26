@@ -452,6 +452,38 @@ void main() {
       );
     });
 
+    test('join verifies the student with a refreshed IUMS session', () async {
+      var iumsToken = 'expired';
+      final seen = <String>[];
+      final dio = Dio(BaseOptions(validateStatus: (_) => true))
+        ..httpClientAdapter = _StubAdapter((options) async {
+          expect(options.path, endsWith('/club/join'));
+          expect(options.data, isNot(contains('studentId')));
+          seen.add(options.headers['X-IUMS-Token'] as String);
+          final expired = iumsToken == 'expired';
+          return ResponseBody.fromString(
+            jsonEncode(expired
+                ? {'code': 'iums_token_invalid'}
+                : {'club': {'id': 'austpic', 'name': 'AUST PIC'}}),
+            expired ? 401 : 200,
+            headers: {'content-type': ['application/json']},
+          );
+        });
+      final api = WorkerClubCoordinatorApi(
+        dio: dio,
+        workerBaseUrl: 'https://worker.test',
+        idTokenProvider: () async => 'firebase',
+        iumsTokenReader: () => iumsToken,
+        silentLogin: () async {
+          iumsToken = 'fresh';
+          return true;
+        },
+      );
+      final result = await api.joinClub('ABC123', studentId: 'client-supplied');
+      expect(result.club.id, 'austpic');
+      expect(seen, ['expired', 'fresh']);
+    });
+
     test('recoverCoordinatorAccess sends X-IUMS-Token and retries once after silentLogin on 401 iums_token_invalid', () async {
       final seenIumsTokens = <String>[];
       var currentToken = 'old_iums_tok';

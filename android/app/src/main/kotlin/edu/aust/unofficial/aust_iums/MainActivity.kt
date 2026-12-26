@@ -24,6 +24,7 @@ class MainActivity : FlutterFragmentActivity() {
         private const val UPDATE_CHANNEL = "edu.aust.unofficial.aust_iums/app_updater"
         private const val SECURITY_CHANNEL = "edu.aust.unofficial.aust_iums/security"
         private const val UPDATES_SUBDIR = "apk_updates"
+        private const val UPDATE_FILE_MAX_AGE_MS = 24L * 60 * 60 * 1000
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -83,9 +84,12 @@ class MainActivity : FlutterFragmentActivity() {
                 Thread {
                     try {
                         val updatesDir = getUpdatesDirectory()
+                        val staleBefore = System.currentTimeMillis() - UPDATE_FILE_MAX_AGE_MS
                         updatesDir.listFiles()?.forEach { file ->
                             val lower = file.name.lowercase(Locale.US)
-                            if (file.isFile && (lower.endsWith(".apk") || lower.endsWith(".part"))) {
+                            if (file.isFile && file.lastModified() in 1L until staleBefore &&
+                                (lower.endsWith(".apk") || lower.endsWith(".part"))
+                            ) {
                                 file.delete()
                             }
                         }
@@ -302,7 +306,13 @@ class MainActivity : FlutterFragmentActivity() {
             )
         } else {
             @Suppress("DEPRECATION")
-            packageManager.getPackageArchiveInfo(apkPath, flags)
+            val info = packageManager.getPackageArchiveInfo(apkPath, flags)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info?.signingInfo == null) {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+            } else {
+                info
+            }
         }
     }
 
@@ -319,12 +329,17 @@ class MainActivity : FlutterFragmentActivity() {
         val digests = mutableSetOf<String>()
         val md = MessageDigest.getInstance("SHA-256")
         val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val signingInfo = info.signingInfo ?: return emptySet()
-            val currentSigners = signingInfo.apkContentsSigners
+            val signingInfo = info.signingInfo
+            val currentSigners = signingInfo?.apkContentsSigners
             if (!currentSigners.isNullOrEmpty()) {
                 currentSigners
-            } else {
+            } else if (signingInfo != null) {
                 signingInfo.signingCertificateHistory
+            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                @Suppress("DEPRECATION")
+                info.signatures
+            } else {
+                null
             }
         } else {
             @Suppress("DEPRECATION")
