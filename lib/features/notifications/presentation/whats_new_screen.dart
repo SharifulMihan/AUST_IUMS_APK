@@ -41,7 +41,7 @@ class _WhatsNewScreenState extends ConsumerState<WhatsNewScreen> {
     final isLargeTablet = context.isLargeTablet;
     final availableUpdate = ref.watch(availableAppUpdateProvider);
     final installedVersion =
-        ref.watch(installedAppVersionProvider).valueOrNull ?? '3.1.0';
+        ref.watch(installedAppVersionProvider).valueOrNull ?? '3.2.0';
     final release = availableUpdate != null
         ? WhatsNewCatalog.fromRemoteUpdate(availableUpdate)
         : WhatsNewCatalog.forInstalledVersion(installedVersion);

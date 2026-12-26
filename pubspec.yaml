@@ -2,7 +2,7 @@ name: aust_iums
 description: "Amraust — unofficial AUST student companion app built with Flutter."
 publish_to: 'none'
 
-version: 3.1.0+14
+version: 3.2.0+15
 
 environment:
   sdk: ^3.14.0

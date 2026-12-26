@@ -6,12 +6,12 @@ import '../../clubs/presentation/clubs_providers.dart';
 final installedAppVersionProvider = FutureProvider<String>((ref) async {
   try {
     final platform = ref.watch(appUpdatePlatformProvider);
-    if (!platform.isSupported) return '3.1.0';
+    if (!platform.isSupported) return '3.2.0';
     final env = await platform.getEnvironment();
     final v = env.appVersion;
     return '${v.major}.${v.minor}.${v.patch}';
   } catch (_) {
-    return '3.1.0';
+    return '3.2.0';
   }
 });
 
@@ -41,7 +41,7 @@ final activeWhatsNewVersionKeyProvider = Provider<String>((ref) {
     final v = availableUpdate.version;
     return '${v.major}.${v.minor}.${v.patch}';
   }
-  return ref.watch(installedAppVersionProvider).valueOrNull ?? '3.1.0';
+  return ref.watch(installedAppVersionProvider).valueOrNull ?? '3.2.0';
 });
 
 final hasUnreadWhatsNewProvider = Provider<bool>((ref) {

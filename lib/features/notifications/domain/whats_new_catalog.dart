@@ -31,7 +31,7 @@ class WhatsNewRelease {
 /// Real release highlights shown inside `15-whats-new`.
 abstract final class WhatsNewCatalog {
   static WhatsNewRelease forInstalledVersion(String version) {
-    final clean = version.trim().isEmpty ? '3.1.0' : version.trim();
+    final clean = version.trim().isEmpty ? '3.2.0' : version.trim();
     return WhatsNewRelease(
       version: clean,
       headline: 'Your clubs are\nnow in Amraust',
