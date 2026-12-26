@@ -10,11 +10,12 @@ import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 import '../domain/club_models.dart';
+import '../domain/coordinator_models.dart';
 import 'club_widgets.dart';
 import 'clubs_providers.dart';
+import 'coordinator_providers.dart';
 
-/// Student Clubs feed (`26-clubs`).
-/// Coordinator join card is intentionally omitted until Phase 11.
+/// Student Clubs feed (`26-clubs`) and coordinator state (`33-clubs-admin`).
 class ClubsScreen extends ConsumerStatefulWidget {
   const ClubsScreen({super.key});
 
@@ -33,6 +34,10 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
     final postsAsync = ref.watch(clubPostsProvider);
     final clubsMap = ref.watch(clubsMapProvider);
     final followedIds = ref.watch(followedClubIdsProvider);
+    final coordinated =
+        ref.watch(myCoordinatedClubsProvider).valueOrNull ??
+            const <CoordinatedClub>[];
+    final isCoordinator = coordinated.isNotEmpty;
     final now = ref.watch(routineClockProvider)();
     final clubs = clubsAsync.valueOrNull ?? ClubInfo.defaults;
 
@@ -76,14 +81,27 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          ClubFollowPill(
-            following: true,
-            labelOverride: 'Following',
-            onTap: () => context.push('/clubs/follow'),
-          ),
+          if (isCoordinator)
+            _HeaderPrimaryPill(
+              label: '+ Post',
+              onTap: () => context.push('/clubs/post/new'),
+            )
+          else
+            ClubFollowPill(
+              following: true,
+              labelOverride: 'Following',
+              onTap: () => context.push('/clubs/follow'),
+            ),
         ],
       ),
     );
+
+    final coordinatorBanner = isCoordinator
+        ? _CoordinatorBannerCard(
+            clubs: coordinated,
+            onTap: () => context.push('/clubs/coordinator'),
+          )
+        : null;
 
     final filterStrip = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -106,9 +124,23 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
               onTap: () => setState(() => _selectedClubId = club.id),
             ),
           ],
+          if (isCoordinator) ...[
+            const SizedBox(width: 8),
+            AmraustChip(
+              label: 'Follow',
+              selected: false,
+              onTap: () => context.push('/clubs/follow'),
+            ),
+          ],
         ],
       ),
     );
+
+    final joinCard = !isCoordinator
+        ? _JoinCoordinatorCard(
+            onTap: () => context.push('/clubs/join'),
+          )
+        : null;
 
     return Scaffold(
       body: SafeArea(
@@ -116,15 +148,40 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             header,
+            if (coordinatorBanner != null) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AmraustSpacing.pageSide,
+                  0,
+                  AmraustSpacing.pageSide,
+                  10,
+                ),
+                child: coordinatorBanner,
+              ),
+            ],
             filterStrip,
             const SizedBox(height: 12),
             Expanded(
               child: postsAsync.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (err, _) => ErrorStateView(
-                  title: 'Could not load club posts',
-                  message: err.toString(),
-                  onRetry: () => ref.invalidate(clubPostsProvider),
+                error: (err, _) => ListView(
+                  padding: const EdgeInsets.fromLTRB(
+                    AmraustSpacing.pageSide,
+                    12,
+                    AmraustSpacing.pageSide,
+                    28,
+                  ),
+                  children: [
+                    ErrorStateView(
+                      title: 'Could not load club posts',
+                      message: err.toString(),
+                      onRetry: () => ref.invalidate(clubPostsProvider),
+                    ),
+                    if (joinCard != null) ...[
+                      const SizedBox(height: 20),
+                      joinCard,
+                    ],
+                  ],
                 ),
                 data: (allPosts) {
                   final filtered = allPosts.where((post) {
@@ -136,23 +193,39 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
                   }).toList(growable: false);
 
                   if (filtered.isEmpty) {
-                    if (_selectedClubId == null && followedIds.isEmpty) {
-                      return EmptyStateView(
-                        icon: Icons.flag_outlined,
-                        title: 'You are not following any clubs',
-                        message:
-                            'Follow AUSTPIC, AUSTIDC or AUSTRC to see posters and updates here.',
-                        actionLabel: 'Follow clubs',
-                        onAction: () => context.push('/clubs/follow'),
-                      );
-                    }
-                    return EmptyStateView(
-                      icon: Icons.flag_outlined,
-                      title: 'No club posts yet',
-                      message:
-                          'New posters and event announcements will show up here.',
-                      actionLabel: 'Follow clubs',
-                      onAction: () => context.push('/clubs/follow'),
+                    final emptyWidget =
+                        (_selectedClubId == null && followedIds.isEmpty)
+                            ? EmptyStateView(
+                                icon: Icons.flag_outlined,
+                                title: 'You are not following any clubs',
+                                message:
+                                    'Follow AUSTPIC, AUSTIDC or AUSTRC to see posters and updates here.',
+                                actionLabel: 'Follow clubs',
+                                onAction: () => context.push('/clubs/follow'),
+                              )
+                            : EmptyStateView(
+                                icon: Icons.flag_outlined,
+                                title: 'No club posts yet',
+                                message:
+                                    'New posters and event announcements will show up here.',
+                                actionLabel: 'Follow clubs',
+                                onAction: () => context.push('/clubs/follow'),
+                              );
+
+                    return ListView(
+                      padding: const EdgeInsets.fromLTRB(
+                        AmraustSpacing.pageSide,
+                        12,
+                        AmraustSpacing.pageSide,
+                        28,
+                      ),
+                      children: [
+                        emptyWidget,
+                        if (joinCard != null) ...[
+                          const SizedBox(height: 12),
+                          joinCard,
+                        ],
+                      ],
                     );
                   }
 
@@ -172,6 +245,7 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
                       final left = filtered[i];
                       final right =
                           i + 1 < filtered.length ? filtered[i + 1] : null;
+                      final showJoinRight = right == null && joinCard != null;
                       rows.add(
                         Padding(
                           padding: const EdgeInsets.only(bottom: 24),
@@ -199,9 +273,22 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
                                         now: now,
                                         onTap: () => openPost(right),
                                       )
-                                    : const SizedBox.shrink(),
+                                    : (showJoinRight
+                                        ? joinCard
+                                        : const SizedBox.shrink()),
                               ),
                             ],
+                          ),
+                        ),
+                      );
+                    }
+                    if (joinCard != null && filtered.length.isEven) {
+                      rows.add(
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 460),
+                            child: joinCard,
                           ),
                         ),
                       );
@@ -224,9 +311,12 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
                       AmraustSpacing.pageSide,
                       28,
                     ),
-                    itemCount: filtered.length,
+                    itemCount: filtered.length + (joinCard != null ? 1 : 0),
                     separatorBuilder: (_, _) => const SizedBox(height: 24),
                     itemBuilder: (context, index) {
+                      if (joinCard != null && index == filtered.length) {
+                        return joinCard;
+                      }
                       final post = filtered[index];
                       return ClubPostCard(
                         post: post,
@@ -242,6 +332,173 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _HeaderPrimaryPill extends StatelessWidget {
+  const _HeaderPrimaryPill({
+    required this.label,
+    required this.onTap,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    return Material(
+      color: semantic.fill,
+      borderRadius: BorderRadius.circular(AmraustRadii.pill),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AmraustRadii.pill),
+        child: Container(
+          height: AmraustSizes.smallButtonHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            style: AmraustText.chip(color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CoordinatorBannerCard extends StatelessWidget {
+  const _CoordinatorBannerCard({
+    required this.clubs,
+    required this.onTap,
+  });
+
+  final List<CoordinatedClub> clubs;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final count = clubs.length;
+    final title = count == 1
+        ? 'You coordinate ${clubs.first.club.name}'
+        : 'You coordinate $count clubs';
+    final names = clubs.map((c) => c.club.name).toList(growable: false);
+    final subtitle = names.length <= 2
+        ? names.join(' and ')
+        : '${names.take(names.length - 1).join(', ')} and ${names.last}';
+
+    return AmraustCard(
+      color: semantic.card,
+      radius: AmraustRadii.card,
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onTap: onTap,
+      child: Row(
+        children: [
+          SizedBox(
+            width: clubs.length > 1 ? 66 : 42,
+            height: 42,
+            child: Stack(
+              children: [
+                for (var i = 0; i < clubs.length.clamp(0, 2); i++)
+                  Positioned(
+                    left: i * 24.0,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: semantic.card, width: 2),
+                      ),
+                      child: ClubBrandIconTile(
+                        club: clubs[i].club,
+                        size: 38,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AmraustText.rowTitle(color: semantic.ink),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+                ),
+              ],
+            ),
+          ),
+          AmraustIcon('chevron-right', size: 22, color: semantic.inkMuted),
+        ],
+      ),
+    );
+  }
+}
+
+class _JoinCoordinatorCard extends StatelessWidget {
+  const _JoinCoordinatorCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    final isDark = context.isDarkMode;
+    return AmraustCard(
+      color: semantic.card,
+      radius: AmraustRadii.card,
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              AmraustIconTile(
+                iconName: 'announcement',
+                backgroundColor:
+                    isDark ? semantic.raisedTile : semantic.surface,
+                iconColor: semantic.ink,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Do you run a club?',
+                      style: AmraustText.rowTitle(color: semantic.ink),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Post its news and posters here.',
+                      style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          AmraustButton(
+            label: 'Join as club coordinator',
+            onPressed: onTap,
+          ),
+        ],
       ),
     );
   }

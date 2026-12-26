@@ -7,7 +7,10 @@ import '../features/auth/presentation/login_screen.dart';
 import '../features/clubs/domain/club_models.dart';
 import '../features/clubs/presentation/club_post_detail_screen.dart';
 import '../features/clubs/presentation/clubs_screen.dart';
+import '../features/clubs/presentation/coordinator_hub_screen.dart';
 import '../features/clubs/presentation/follow_clubs_screen.dart';
+import '../features/clubs/presentation/join_coordinator_screen.dart';
+import '../features/clubs/presentation/post_composer_screen.dart';
 import '../features/exams/presentation/exams_screen.dart';
 import '../features/feedback/presentation/feedback_screen.dart';
 import '../features/holidays/presentation/holidays_screen.dart';
@@ -140,6 +143,28 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/clubs/follow',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const FollowClubsScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/join',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const JoinCoordinatorScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/coordinator',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const CoordinatorHubScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/post/new',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const PostComposerScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/post/edit',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => PostComposerScreen(
+          editingPost: state.extra is ClubPost ? state.extra! as ClubPost : null,
+        ),
       ),
       GoRoute(
         path: '/clubs/:clubId/posts/:postId',

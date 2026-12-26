@@ -179,7 +179,7 @@ void main() {
         expect(prefs.followedClubIds, <String>{'austpic', 'austidc', 'austrc'});
         expect(find.text('Software Engineering in the AI Era'), findsWidgets);
         expect(find.text('MindSparks 2027'), findsWidgets);
-        expect(find.text('Join as club coordinator'), findsNothing);
+        expect(find.text('Join as club coordinator'), findsOneWidget);
 
         await tester.tap(find.widgetWithText(AmraustChip, 'AUSTIDC'));
         await tester.pumpAndSettle();
