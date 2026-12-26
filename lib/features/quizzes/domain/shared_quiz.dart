@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../../exams/domain/exam_models.dart';
@@ -70,6 +72,64 @@ class SharedQuizDoc {
       isPendingUpload: hasPendingWrites,
       wasRemovedByPoster: false,
     );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'sectionKey': sectionKey,
+        'subjectName': subjectName,
+        'topic': topic,
+        'dateTime': dateTime.toUtc().toIso8601String(),
+        'createdByUid': createdByUid,
+        'status': status,
+        'reportCount': reportCount,
+        'createdAt': createdAt?.toUtc().toIso8601String(),
+        'withdrawnAt': withdrawnAt?.toUtc().toIso8601String(),
+      };
+
+  static SharedQuizDoc? fromJson(Map<String, dynamic> json) {
+    final id = (json['id'] ?? '').toString().trim();
+    final sectionKey = (json['sectionKey'] ?? '').toString().trim().toLowerCase();
+    final subjectName = (json['subjectName'] ?? '').toString().trim();
+    final dtRaw = (json['dateTime'] ?? '').toString().trim();
+    final dt = DateTime.tryParse(dtRaw)?.toLocal();
+    if (id.isEmpty || sectionKey.isEmpty || subjectName.isEmpty || dt == null) {
+      return null;
+    }
+    return SharedQuizDoc(
+      id: id,
+      sectionKey: sectionKey,
+      subjectName: subjectName,
+      topic: (json['topic'] ?? '').toString().trim(),
+      dateTime: dt,
+      createdByUid: (json['createdByUid'] ?? '').toString().trim(),
+      status: (json['status'] ?? 'active').toString().trim(),
+      reportCount: json['reportCount'] is int ? json['reportCount'] as int : 0,
+      createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString())?.toLocal(),
+      withdrawnAt:
+          DateTime.tryParse((json['withdrawnAt'] ?? '').toString())?.toLocal(),
+    );
+  }
+
+  static String encodeList(List<SharedQuizDoc> items) =>
+      jsonEncode(items.map((e) => e.toJson()).toList(growable: false));
+
+  static List<SharedQuizDoc> decodeList(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const <SharedQuizDoc>[];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <SharedQuizDoc>[];
+      final out = <SharedQuizDoc>[];
+      for (final item in decoded) {
+        if (item is Map) {
+          final parsed = SharedQuizDoc.fromJson(Map<String, dynamic>.from(item));
+          if (parsed != null) out.add(parsed);
+        }
+      }
+      return out;
+    } catch (_) {
+      return const <SharedQuizDoc>[];
+    }
   }
 }
 

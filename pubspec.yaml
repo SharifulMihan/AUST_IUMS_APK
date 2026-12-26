@@ -1,8 +1,8 @@
 name: aust_iums
-description: "Unofficial AUST IUMS student companion app built with Flutter."
+description: "Amraust — unofficial AUST student companion app built with Flutter."
 publish_to: 'none'
 
-version: 3.0.0+13
+version: 3.2.0+15
 
 environment:
   sdk: ^3.14.0
@@ -19,7 +19,6 @@ dependencies:
   flutter_secure_storage: ^9.2.2
   shared_preferences: ^2.3.3
   webview_flutter: ^4.10.0
-  fl_chart: ^0.70.1
   intl: ^0.20.2
   html: ^0.15.5
   flutter_local_notifications: ^18.0.1
@@ -34,6 +33,9 @@ dependencies:
   workmanager: ^0.10.10
   path_provider: ^2.1.7
   uuid: ^4.7.0
+  flutter_svg: ^2.0.17
+  image_picker: ^1.1.2
+  image: ^4.3.0
 
 dev_dependencies:
   flutter_test:
@@ -44,6 +46,13 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/app_logo.png
+    - assets/icons/
+    - assets/logo/
+    - assets/app-icon/
     - assets/data/aust_routines.json
     - assets/data/calendar_fallback.json
     - assets/data/holidays_fallback.json
+  fonts:
+    - family: Anek Bangla
+      fonts:
+        - asset: assets/fonts/AnekBangla-VariableFont_wdth,wght.ttf

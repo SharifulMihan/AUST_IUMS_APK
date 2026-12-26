@@ -7,13 +7,12 @@ import '../core/background/background_tasks.dart';
 import '../core/identity/section_key.dart';
 import '../core/remote_config/data_manifest_service.dart';
 import '../design/theme/app_theme.dart';
+import '../features/clubs/domain/club_models.dart';
+import '../features/clubs/presentation/clubs_providers.dart';
+import '../features/clubs/presentation/coordinator_providers.dart';
 import 'providers.dart';
 import 'router.dart';
 
-<<<<<<< Updated upstream
-=======
-//Newtone more naiiiii......
-// aj theke ami ei repo te kamla dibo
 
 >>>>>>> Stashed changes
 class IumsApp extends ConsumerStatefulWidget {
@@ -25,6 +24,8 @@ class IumsApp extends ConsumerStatefulWidget {
 
 class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   bool _pushInitialized = false;
+  bool _whatsNewChecked = false;
+  String? _lastOwnershipRecoveryKey;
   String? _appVersion;
 
   @override
@@ -50,6 +51,25 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     } catch (_) {}
     if (!mounted) return;
     _recordStudentPresence();
+    _maybeOpenWhatsNewOnce();
+  }
+
+  void _maybeOpenWhatsNewOnce() {
+    if (_whatsNewChecked || _appVersion == null) return;
+    final session = ref.read(appSessionProvider);
+    final prefs = ref.read(appPreferencesProvider);
+    if (!session.isAuthenticated || prefs == null) return;
+    final seen = prefs.seenWhatsNewVersion;
+    // Only auto-open once after an actual version upgrade (not fresh installs
+    // or widget tests that leave seenWhatsNewVersion null).
+    if (seen == null || seen == _appVersion) return;
+    _whatsNewChecked = true;
+    final router = ref.read(routerProvider);
+    if (router.routerDelegate.currentConfiguration.uri.path == '/splash') {
+      ref.read(pendingDeepLinkRouteProvider.notifier).state = '/whats-new';
+    } else {
+      router.push('/whats-new');
+    }
   }
 
   void _recordStudentPresence({bool force = false}) {
@@ -65,6 +85,45 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
             force: force,
           ),
     );
+    unawaited(
+      ref
+          .read(clubCoordinatorApiProvider)
+          .syncFollowedClubs(ref.read(followedClubIdsProvider)),
+    );
+    unawaited(_recoverOwnedQuizzesIfNeeded(sectionKey));
+    unawaited(ref.read(myCoordinatedClubsProvider.notifier).recoverIfNeeded());
+    // Warm up common feeds and poster/logo disk caches right after login/open.
+    ref.read(clubsListProvider);
+    ref.read(clubPostsProvider);
+    ref.read(sectionSharedQuizzesProvider);
+    ref.read(noticesProvider);
+  }
+
+  Future<void> _recoverOwnedQuizzesIfNeeded(String sectionKey) async {
+    final session = ref.read(appSessionProvider);
+    if (!session.isAuthenticated || session.isDemo) return;
+    final studentId = ref.read(appIdentityProvider)?.studentId ??
+        session.studentId ??
+        ref.read(appPreferencesProvider)?.lastStudentId;
+    if (studentId == null || studentId.trim().isEmpty) return;
+    final recoveryKey = '$studentId|$sectionKey';
+    if (_lastOwnershipRecoveryKey == recoveryKey) return;
+    final sharedRepo = ref.read(sharedQuizRepositoryProvider);
+    if (sharedRepo == null) return;
+    _lastOwnershipRecoveryKey = recoveryKey;
+    try {
+      final ownedIds = await sharedRepo.fetchMyOwnedQuizIds(
+        sectionKey: sectionKey,
+        studentId: studentId,
+      );
+      if (ownedIds.isNotEmpty && mounted) {
+        await ref
+            .read(localQuizPersonalProvider.notifier)
+            .recordCreatedQuizzes(ownedIds);
+      }
+    } catch (_) {
+      _lastOwnershipRecoveryKey = null;
+    }
   }
 
   Future<void> _initPushService() async {
@@ -72,7 +131,14 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     push.configureHandlers(
       onNavigateRoute: (route) {
         if (!mounted) return;
+        final session = ref.read(appSessionProvider);
         final router = ref.read(routerProvider);
+        final currentPath =
+            router.routerDelegate.currentConfiguration.uri.path;
+        if (!session.isAuthenticated || currentPath == '/splash') {
+          ref.read(pendingDeepLinkRouteProvider.notifier).state = route;
+          return;
+        }
         if (route.startsWith('/home')) {
           router.go(route);
         } else {
@@ -111,7 +177,10 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
         unawaited(BackgroundTasks.enableNoticeFallbackPolling());
       },
     );
-    await push.initialize(initialSectionKey: ref.read(sectionKeyProvider));
+    await push.initialize(
+      initialSectionKey: ref.read(sectionKeyProvider),
+      initialFollowedClubIds: ref.read(followedClubIdsProvider),
+    );
   }
 
   @override
@@ -136,6 +205,12 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
           ref.read(userSectionCoordinatorProvider).clearServerConfirmation();
           ref.invalidate(sectionSharedQuizzesProvider);
         }
+        if (ref.read(clubsListProvider).hasError) {
+          ref.invalidate(clubsListProvider);
+        }
+        if (ref.read(clubPostsProvider).hasError) {
+          ref.invalidate(clubPostsProvider);
+        }
       }
     }
   }
@@ -143,6 +218,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
+    final themeMode = ref.watch(themeModeProvider);
 
     ref.listen<String?>(sectionKeyProvider, (prev, next) {
       if (prev == next) return;
@@ -159,12 +235,57 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       }
     });
 
+    ref.listen<Set<String>>(followedClubIdsProvider, (prev, next) {
+      if (prev == next) return;
+      unawaited(
+        ref.read(pushServiceProvider).syncTopics(
+              prefs: ref.read(notificationPrefsProvider),
+              sectionKey: ref.read(sectionKeyProvider),
+              followedClubIds: next,
+            ),
+      );
+    });
+
+    ref.listen<IumsSessionState>(iumsSessionStateProvider, (prev, next) {
+      if (prev == next || next != IumsSessionState.active) return;
+      final session = ref.read(appSessionProvider);
+      if (!session.isAuthenticated || session.isDemo) return;
+      unawaited(
+        ref
+            .read(myCoordinatedClubsProvider.notifier)
+            .recoverIfNeeded(forceRefresh: true),
+      );
+    });
+
+    ref.listen<AsyncValue<List<ClubPost>>>(clubPostsProvider, (_, next) {
+      final posts = next.valueOrNull;
+      if (posts == null) return;
+      unawaited(
+        ref
+            .read(clubRemindersProvider.notifier)
+            .reconcileWithActivePosts(posts),
+      );
+    });
+
+    ref.listen<AsyncValue<List<ClubInfo>>>(clubsListProvider, (_, next) {
+      final clubs = next.valueOrNull;
+      final session = ref.read(appSessionProvider);
+      if (clubs == null || !session.isAuthenticated || session.isDemo) return;
+      final dept = ref.read(appIdentityProvider)?.departmentCode;
+      unawaited(
+        ref.read(followedClubIdsProvider.notifier).applyDepartmentDefaultsIfUnset(
+              clubs: clubs,
+              departmentCode: dept,
+            ),
+      );
+    });
+
     return MaterialApp.router(
       title: 'amraust',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
-      themeMode: ThemeMode.light,
+      themeMode: themeMode,
       routerConfig: router,
     );
   }

@@ -8,9 +8,10 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/network/iums_endpoints.dart';
+import '../../../design/components/amraust_components.dart';
 import '../../../design/components/state_views.dart';
 import '../../../design/theme/app_semantic_colors.dart';
-
+import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 
 /// Opens [IumsPortalScreen] inside a modal bottom sheet so a student with a
@@ -19,13 +20,19 @@ Future<bool> showReauthModalSheet(
   BuildContext context, {
   String? studentId,
 }) async {
+  final semantic = context.semantic;
+  final isDark = context.isDarkMode;
   final result = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     enableDrag: false,
+    backgroundColor: semantic.surface,
+    barrierColor: semantic.scrim.withValues(alpha: isDark ? 0.72 : 0.65),
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(AmraustRadii.sheetTop),
+      ),
     ),
     clipBehavior: Clip.antiAlias,
     builder: (ctx) => FractionallySizedBox(
@@ -40,7 +47,8 @@ Future<bool> showReauthModalSheet(
   return result == true;
 }
 
-/// Safe in-app WebView restricted to AUST HTTPS domains (`iums.aust.edu`, `aust.edu`).
+/// Safe in-app WebView restricted to AUST HTTPS domains (`iums.aust.edu`,
+/// `aust.edu`), styled to match `43-portal`.
 class IumsPortalScreen extends ConsumerStatefulWidget {
   const IumsPortalScreen({
     super.key,
@@ -267,12 +275,15 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
               rawTokenJson: parsed.rawJson,
               studentId: tokenStudentId,
               clearCachedDataIfIdentityUnknown: tokenStudentId == null,
+              isReauth: widget.returnToCaller,
             );
         if (!mounted) return;
         if (widget.returnToCaller) {
           Navigator.of(context).pop(true);
         } else {
-          context.go('/home');
+          context.go(
+            ref.read(needsCgpaPinSetupProvider) ? '/setup-pin' : '/home',
+          );
         }
       } else {
         ref.read(iumsApiClientProvider).setAccessToken(parsed.accessToken);
@@ -344,60 +355,221 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
     _controller.reload();
   }
 
+  void _close() {
+    if (widget.returnToCaller) {
+      Navigator.of(context).maybePop(false);
+    } else if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/home');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
-    final barTitle = widget.captureSessionMode
-        ? 'AUST IUMS Sign In'
-        : (widget.customTitle ?? 'iums.aust.edu');
+    final isDark = context.isDarkMode;
+    final initialUri = IumsPortalScreen.resolveInitialUri(
+      captureSessionMode: widget.captureSessionMode,
+      initialUrl: widget.initialUrl,
+    );
+    final barLabel = widget.captureSessionMode
+        ? 'iums.aust.edu'
+        : (widget.customTitle ?? initialUri.host);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Row(
+      body: SafeArea(
+        child: Column(
           children: [
-            Icon(Icons.lock_rounded, size: 16, color: semantic.success),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                barTitle,
-                overflow: TextOverflow.ellipsis,
+            // Top bar with close, rounded lock/URL pill, and reload
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+              child: Row(
+                children: [
+                  Semantics(
+                    button: true,
+                    label: 'Close',
+                    child: Tooltip(
+                      message: 'Close',
+                      child: InkWell(
+                        onTap: _close,
+                        customBorder: const CircleBorder(),
+                        child: SizedBox(
+                          width: AmraustSizes.touchMin,
+                          height: AmraustSizes.touchMin,
+                          child: Center(
+                            child: AmraustIcon(
+                              'close',
+                              size: 22,
+                              color: semantic.ink,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Container(
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: isDark ? semantic.card : semantic.tint,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          AmraustIcon(
+                            'lock',
+                            size: 16,
+                            color: semantic.action,
+                          ),
+                          const SizedBox(width: 7),
+                          Flexible(
+                            child: Text(
+                              barLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AmraustText.style(
+                                size: 15.5,
+                                weight: FontWeight.w600,
+                                height: 1.2,
+                                color: semantic.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Semantics(
+                    button: true,
+                    label: 'Reload',
+                    child: Tooltip(
+                      message: 'Reload',
+                      child: InkWell(
+                        onTap: _reload,
+                        customBorder: const CircleBorder(),
+                        child: SizedBox(
+                          width: AmraustSizes.touchMin,
+                          height: AmraustSizes.touchMin,
+                          child: Center(
+                            child: AmraustIcon(
+                              'sync',
+                              size: 21,
+                              color: semantic.ink,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
+            if (_progress > 0 && _progress < 100)
+              SizedBox(
+                height: 3,
+                child: LinearProgressIndicator(
+                  value: _progress / 100,
+                  backgroundColor: semantic.progressTrack,
+                  valueColor: AlwaysStoppedAnimation<Color>(semantic.fill),
+                ),
+              ),
+            Expanded(
+              child: _errorDescription != null
+                  ? ErrorStateView(
+                      title: 'Unable to load page',
+                      message: _errorDescription!,
+                      onRetry: _reload,
+                    )
+                  : WebViewWidget(controller: _controller),
+            ),
+            if (!widget.captureSessionMode)
+              Container(
+                decoration: BoxDecoration(
+                  color: semantic.surface,
+                  border: Border(
+                    top: BorderSide(color: semantic.hairline, width: 1),
+                  ),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Row(
+                  children: [
+                    Semantics(
+                      button: true,
+                      enabled: _canGoBack,
+                      label: 'Back',
+                      child: Tooltip(
+                        message: 'Back',
+                        child: InkWell(
+                          onTap: _canGoBack
+                              ? () => _controller.goBack()
+                              : null,
+                          customBorder: const CircleBorder(),
+                          child: SizedBox(
+                            width: AmraustSizes.touchMin,
+                            height: AmraustSizes.touchMin,
+                            child: Center(
+                              child: AmraustIcon(
+                                'back',
+                                size: 22,
+                                color: _canGoBack
+                                    ? semantic.ink
+                                    : semantic.inkMuted.withValues(alpha: 0.45),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Semantics(
+                      button: true,
+                      enabled: _canGoForward,
+                      label: 'Forward',
+                      child: Tooltip(
+                        message: 'Forward',
+                        child: InkWell(
+                          onTap: _canGoForward
+                              ? () => _controller.goForward()
+                              : null,
+                          customBorder: const CircleBorder(),
+                          child: SizedBox(
+                            width: AmraustSizes.touchMin,
+                            height: AmraustSizes.touchMin,
+                            child: Center(
+                              child: AmraustIcon(
+                                'forward',
+                                size: 22,
+                                color: _canGoForward
+                                    ? semantic.ink
+                                    : semantic.inkMuted.withValues(alpha: 0.45),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    AmraustButton(
+                      label: 'Back to amraust',
+                      variant: AmraustButtonVariant.text,
+                      compact: true,
+                      expanded: false,
+                      onPressed: _close,
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
-        actions: [
-          if (!widget.captureSessionMode) ...[
-            IconButton(
-              tooltip: 'Back',
-              onPressed: _canGoBack ? () => _controller.goBack() : null,
-              icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
-            ),
-            IconButton(
-              tooltip: 'Forward',
-              onPressed: _canGoForward ? () => _controller.goForward() : null,
-              icon: const Icon(Icons.arrow_forward_ios_rounded, size: 18),
-            ),
-          ],
-          IconButton(
-            tooltip: 'Reload',
-            onPressed: _reload,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-        bottom: _progress > 0 && _progress < 100
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(3),
-                child: LinearProgressIndicator(value: _progress / 100),
-              )
-            : null,
       ),
-      body: _errorDescription != null
-          ? ErrorStateView(
-              title: 'Unable to load page',
-              message: _errorDescription!,
-              onRetry: _reload,
-            )
-          : WebViewWidget(controller: _controller),
     );
   }
 }

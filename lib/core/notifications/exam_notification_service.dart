@@ -1,11 +1,10 @@
-import 'dart:ui' show Color;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
 import 'package:timezone/data/latest_10y.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../design/tokens/app_tokens.dart';
 import '../../features/exams/domain/exam_models.dart';
 import 'notification_channels.dart';
 
@@ -239,7 +238,7 @@ class ExamNotificationService {
             channelDescription: channel.description,
             importance: channel.importance,
             priority: priority,
-            color: const Color(0xFF047857),
+            color: AmraustPalette.fillLight,
             icon: smallIconName,
           );
           await _plugin.show(
@@ -361,7 +360,7 @@ class ExamNotificationService {
             channelDescription: NotificationChannels.exams.description,
             importance: Importance.high,
             priority: Priority.high,
-            color: const Color(0xFF047857),
+            color: AmraustPalette.fillLight,
             icon: smallIconName,
           );
           final details = NotificationDetails(android: androidDetails);
@@ -384,6 +383,74 @@ class ExamNotificationService {
         } catch (_) {
           // Never crash app flows if OS notification scheduling is unavailable.
         }
+      });
+
+  static int clubReminderNotificationId(String postId) {
+    // Disjoint from exam/quiz IDs [1000..999999] and immediate quiz confirmations [2000000..2899999].
+    return 3000000 + (ExamNotificationPlanner._stableQuizHash(postId) % 900000);
+  }
+
+  /// Schedules a local 1-hour-before reminder for a club event post that has a
+  /// concrete start time. Returns `false` if the reminder time already passed.
+  Future<bool> scheduleClubEventReminder({
+    required String clubId,
+    required String clubName,
+    required String postId,
+    required String title,
+    required DateTime eventAt,
+    String place = '',
+    DateTime? now,
+  }) async {
+    final triggerAt = eventAt.subtract(const Duration(hours: 1));
+    final current = now ?? DateTime.now();
+    if (!triggerAt.isAfter(current)) return false;
+
+    final timeFmt = DateFormat('EEE, d MMM · h:mm a');
+    final cleanPlace = place.trim();
+    final body = cleanPlace.isNotEmpty
+        ? '${timeFmt.format(eventAt)} · $cleanPlace'
+        : timeFmt.format(eventAt);
+
+    await _enqueue(() async {
+      if (kIsWeb) return;
+      try {
+        if (!_initialized) await initialize();
+        if (!_initialized) return;
+
+        final androidDetails = AndroidNotificationDetails(
+          NotificationChannels.clubs.id,
+          NotificationChannels.clubs.name,
+          channelDescription: NotificationChannels.clubs.description,
+          importance: Importance.high,
+          priority: Priority.high,
+          color: AmraustPalette.fillLight,
+          icon: smallIconName,
+        );
+        final tzTime = tz.TZDateTime.from(triggerAt.toUtc(), tz.UTC);
+        await _plugin.zonedSchedule(
+          clubReminderNotificationId(postId),
+          '$clubName in 1 hour: $title',
+          body,
+          tzTime,
+          NotificationDetails(android: androidDetails),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: 'club_post:$clubId:$postId',
+        );
+      } catch (_) {}
+    });
+    return true;
+  }
+
+  /// Cancels any local 1-hour-before reminder scheduled for a club post.
+  Future<void> cancelClubEventReminder(String postId) => _enqueue(() async {
+        if (kIsWeb) return;
+        try {
+          if (!_initialized) await initialize();
+          if (!_initialized) return;
+          await _plugin.cancel(clubReminderNotificationId(postId));
+        } catch (_) {}
       });
 
   Future<void> clearAll() => _enqueue(() async {

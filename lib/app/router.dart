@@ -2,13 +2,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/about/presentation/about_screen.dart';
+import '../features/auth/presentation/cgpa_pin_setup_screen.dart';
 import '../features/auth/presentation/login_screen.dart';
+import '../features/clubs/domain/club_models.dart';
+import '../features/clubs/presentation/club_post_detail_screen.dart';
+import '../features/clubs/presentation/clubs_screen.dart';
+import '../features/clubs/presentation/coordinator_hub_screen.dart';
+import '../features/clubs/presentation/follow_clubs_screen.dart';
+import '../features/clubs/presentation/join_coordinator_screen.dart';
+import '../features/clubs/presentation/post_composer_screen.dart';
 import '../features/exams/presentation/exams_screen.dart';
 import '../features/feedback/presentation/feedback_screen.dart';
 import '../features/holidays/presentation/holidays_screen.dart';
 import '../features/home/presentation/home_screen.dart';
 import '../features/more/presentation/more_screen.dart';
 import '../features/notices/presentation/notices_screen.dart';
+import '../features/notifications/presentation/notifications_screen.dart';
+import '../features/notifications/presentation/whats_new_screen.dart';
 import '../features/payments/presentation/payments_screen.dart';
 import '../features/portal/presentation/iums_portal_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
@@ -32,14 +43,24 @@ class _SessionRefreshListenable extends ChangeNotifier {
         }
       },
     );
+    _pinSub = ref.listen<bool>(
+      needsCgpaPinSetupProvider,
+      (prev, next) {
+        if (prev != next) {
+          notifyListeners();
+        }
+      },
+    );
   }
 
   final Ref ref;
   late final ProviderSubscription<AppSessionState> _sub;
+  late final ProviderSubscription<bool> _pinSub;
 
   @override
   void dispose() {
     _sub.close();
+    _pinSub.close();
     super.dispose();
   }
 }
@@ -55,6 +76,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refreshListenable,
     redirect: (context, state) {
       final isAuthenticated = ref.read(appSessionProvider).isAuthenticated;
+      final needsPinSetup = ref.read(needsCgpaPinSetupProvider);
       final location = state.matchedLocation;
 
       if (location == '/splash') return null;
@@ -64,7 +86,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (!isAuthenticated && !isPublicRoute) {
         return '/login';
       }
-      if (isAuthenticated && isPublicRoute) {
+      if (isAuthenticated && needsPinSetup) {
+        return location == '/setup-pin' ? null : '/setup-pin';
+      }
+      if (isAuthenticated &&
+          !needsPinSetup &&
+          (isPublicRoute || location == '/setup-pin')) {
         return '/home';
       }
       return null;
@@ -82,6 +109,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           transitionsBuilder: (context, animation, _, child) =>
               FadeTransition(opacity: animation, child: child),
         ),
+      ),
+      GoRoute(
+        path: '/setup-pin',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const CgpaPinSetupScreen(),
       ),
       GoRoute(
         path: '/signin',
@@ -115,6 +147,57 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const NoticesScreen(),
       ),
       GoRoute(
+        path: '/notifications',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const NotificationsScreen(),
+      ),
+      GoRoute(
+        path: '/whats-new',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const WhatsNewScreen(),
+      ),
+      GoRoute(
+        path: '/clubs',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const ClubsScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/follow',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const FollowClubsScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/join',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const JoinCoordinatorScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/coordinator',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const CoordinatorHubScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/post/new',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const PostComposerScreen(),
+      ),
+      GoRoute(
+        path: '/clubs/post/edit',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => PostComposerScreen(
+          editingPost: state.extra is ClubPost ? state.extra! as ClubPost : null,
+        ),
+      ),
+      GoRoute(
+        path: '/clubs/:clubId/posts/:postId',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => ClubPostDetailScreen(
+          clubId: state.pathParameters['clubId'] ?? '',
+          postId: state.pathParameters['postId'] ?? '',
+          initialPost: state.extra is ClubPost ? state.extra! as ClubPost : null,
+        ),
+      ),
+      GoRoute(
         path: '/feedback',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const FeedbackScreen(),
@@ -138,6 +221,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/settings',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/about',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const AboutScreen(),
       ),
       StatefulShellRoute(
         builder: (context, state, navigationShell) {

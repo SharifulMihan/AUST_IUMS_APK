@@ -30,7 +30,7 @@ export async function sendFcmTopicMessage(
         ? {
             notification: {
               channel_id: payload.channelId,
-              color: '#047857',
+              color: '#0F7039',
             },
           }
         : {}),
@@ -39,7 +39,7 @@ export async function sendFcmTopicMessage(
 
   if (payload.title || payload.body) {
     message.notification = {
-      title: payload.title ?? 'AUST IUMS',
+      title: payload.title ?? 'Amraust',
       body: payload.body ?? '',
     };
   }

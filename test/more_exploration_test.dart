@@ -28,6 +28,7 @@ void main() {
             '/exams',
             '/payments',
             '/notices',
+            '/clubs',
             '/portal',
             '/settings',
             '/feedback',
@@ -66,9 +67,11 @@ void main() {
         expect(dot, findsOneWidget, reason: 'Expected red dot for $id');
       }
 
-      // Scroll back to top and tap Upcoming Holidays -> dot disappears.
-      final holidaysTile = find.text('Upcoming Holidays');
+      // Scroll back to top and tap Holidays -> dot disappears.
+      final holidaysTile = find.text('Holidays');
       await tester.scrollUntilVisible(holidaysTile, -200);
+      await tester.ensureVisible(holidaysTile);
+      await tester.pumpAndSettle();
       await tester.tap(holidaysTile);
       await tester.pumpAndSettle();
       expect(find.text('Visited /holidays'), findsOneWidget);

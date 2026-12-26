@@ -1,14 +1,59 @@
 import { verifyBearerSecret, verifyFirebaseIdToken } from './auth';
+import { handleClubRoute, type ClubHandlerDeps } from './clubs';
 import { sendFcmTopicMessage } from './fcm';
-import { cleanupExpiredQuizzes, isAdminUser, readQuizDocument } from './firestore';
+import {
+  batchReadQuizOwnerHashes,
+  cleanupExpiredQuizzes,
+  isAdminUser,
+  listActiveSectionQuizIds,
+  markQuizWithdrawn,
+  readQuizDocument,
+  readQuizOwnerDoc,
+  writeQuizOwnerHash,
+} from './firestore';
 import { checkAndPushNewNotices, getOfficialNotices } from './notices';
 import type { Env } from './types';
 
 const SECTION_KEY_RE = /^[a-z0-9_-]{5,40}$/;
 const QUIZ_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+const OWNER_KEY_RE = /^[a-f0-9]{64}$/i;
 const MAX_QUIZ_AGE_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_QUIZ_NOTIFIES_PER_DAY = 10;
 const MAX_FEEDBACK_PER_DAY = 5;
+
+async function deriveQuizOwnerHash(env: Env, ownerKey: string): Promise<string | null> {
+  const secret = (env.CLUB_CODE_SECRET ?? env.ADMIN_PUSH_KEY ?? '').trim();
+  if (!secret || !OWNER_KEY_RE.test(ownerKey)) return null;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = new Uint8Array(
+    await crypto.subtle.sign(
+      'HMAC',
+      key,
+      encoder.encode(`quiz-owner:v1:${ownerKey.toLowerCase()}`),
+    ),
+  );
+  let hex = '';
+  for (let i = 0; i < sig.length; i++) {
+    hex += sig[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function constantTimeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -45,15 +90,20 @@ async function handleQuizNotify(request: Request, env: Env): Promise<Response> {
     return json({ error: 'Invalid Firebase ID token' }, 401);
   }
 
-  let body: { sectionKey?: string; quizId?: string };
+  let body: { sectionKey?: string; quizId?: string; ownerKey?: string };
   try {
-    body = (await request.json()) as { sectionKey?: string; quizId?: string };
+    body = (await request.json()) as {
+      sectionKey?: string;
+      quizId?: string;
+      ownerKey?: string;
+    };
   } catch {
     return json({ error: 'Invalid JSON body' }, 400);
   }
 
   const sectionKey = (body.sectionKey ?? '').trim().toLowerCase();
   const quizId = (body.quizId ?? '').trim();
+  const ownerKey = (body.ownerKey ?? '').trim().toLowerCase();
   if (!SECTION_KEY_RE.test(sectionKey) || !QUIZ_ID_RE.test(quizId)) {
     return json({ error: 'Invalid sectionKey or quizId' }, 400);
   }
@@ -87,6 +137,22 @@ async function handleQuizNotify(request: Request, env: Env): Promise<Response> {
     return json({ error: 'Quiz creation window expired' }, 409);
   }
 
+  if (OWNER_KEY_RE.test(ownerKey)) {
+    try {
+      const ownerHash = await deriveQuizOwnerHash(env, ownerKey);
+      if (ownerHash) {
+        await writeQuizOwnerHash(env, {
+          quizId,
+          sectionKey,
+          ownerHash,
+          createdByUid: verified.uid,
+        });
+      }
+    } catch (err) {
+      console.error('Failed to record quiz owner hash', err);
+    }
+  }
+
   const when = formatDhakaDateTime(quiz.dateTimeIso);
   const title = `New quiz added: ${quiz.subjectName}`;
   const msgBody = `${quiz.subjectName} · ${when}. Added by a classmate.`;
@@ -118,6 +184,111 @@ async function handleQuizNotify(request: Request, env: Env): Promise<Response> {
     expirationTtl: 36 * 60 * 60,
   });
 
+  return json({ ok: true });
+}
+
+async function handleQuizMine(request: Request, env: Env): Promise<Response> {
+  const auth = request.headers.get('Authorization') ?? '';
+  if (!auth.startsWith('Bearer ')) {
+    return json({ error: 'Missing Firebase ID token' }, 401);
+  }
+  const verified = await verifyFirebaseIdToken(env, auth.slice(7).trim());
+  if (!verified) {
+    return json({ error: 'Invalid Firebase ID token' }, 401);
+  }
+
+  let body: { sectionKey?: string; ownerKey?: string };
+  try {
+    body = (await request.json()) as { sectionKey?: string; ownerKey?: string };
+  } catch {
+    return json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const sectionKey = (body.sectionKey ?? '').trim().toLowerCase();
+  const ownerKey = (body.ownerKey ?? '').trim().toLowerCase();
+  if (!SECTION_KEY_RE.test(sectionKey) || !OWNER_KEY_RE.test(ownerKey)) {
+    return json({ error: 'Invalid sectionKey or ownerKey' }, 400);
+  }
+
+  const expectedHash = await deriveQuizOwnerHash(env, ownerKey);
+  const quizzes = await listActiveSectionQuizIds(env, sectionKey);
+  const ownerMap = expectedHash
+    ? await batchReadQuizOwnerHashes(
+        env,
+        quizzes.map((q) => q.id),
+      )
+    : new Map<string, string>();
+
+  const quizIds: string[] = [];
+  for (const q of quizzes) {
+    const storedHash = ownerMap.get(q.id);
+    if (
+      q.createdByUid === verified.uid ||
+      (expectedHash !== null &&
+        storedHash !== undefined &&
+        constantTimeEqualHex(storedHash, expectedHash))
+    ) {
+      quizIds.push(q.id);
+    }
+  }
+
+  return json({ ok: true, quizIds });
+}
+
+async function handleQuizWithdraw(request: Request, env: Env): Promise<Response> {
+  const auth = request.headers.get('Authorization') ?? '';
+  if (!auth.startsWith('Bearer ')) {
+    return json({ error: 'Missing Firebase ID token' }, 401);
+  }
+  const verified = await verifyFirebaseIdToken(env, auth.slice(7).trim());
+  if (!verified) {
+    return json({ error: 'Invalid Firebase ID token' }, 401);
+  }
+
+  let body: { sectionKey?: string; quizId?: string; ownerKey?: string };
+  try {
+    body = (await request.json()) as {
+      sectionKey?: string;
+      quizId?: string;
+      ownerKey?: string;
+    };
+  } catch {
+    return json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const sectionKey = (body.sectionKey ?? '').trim().toLowerCase();
+  const quizId = (body.quizId ?? '').trim();
+  const ownerKey = (body.ownerKey ?? '').trim().toLowerCase();
+  if (!SECTION_KEY_RE.test(sectionKey) || !QUIZ_ID_RE.test(quizId)) {
+    return json({ error: 'Invalid sectionKey or quizId' }, 400);
+  }
+
+  const quiz = await readQuizDocument(env, sectionKey, quizId);
+  if (!quiz) {
+    return json({ error: 'Quiz not found' }, 404);
+  }
+  if (quiz.status === 'withdrawn') {
+    return json({ ok: true, alreadyWithdrawn: true });
+  }
+
+  let authorized = quiz.createdByUid === verified.uid;
+  if (!authorized && OWNER_KEY_RE.test(ownerKey)) {
+    const expectedHash = await deriveQuizOwnerHash(env, ownerKey);
+    const ownerDoc = await readQuizOwnerDoc(env, quizId);
+    if (
+      expectedHash !== null &&
+      ownerDoc !== null &&
+      ownerDoc.sectionKey === sectionKey &&
+      constantTimeEqualHex(ownerDoc.ownerHash, expectedHash)
+    ) {
+      authorized = true;
+    }
+  }
+  if (!authorized) {
+    return json({ error: 'Only the creator can withdraw this quiz' }, 403);
+  }
+
+  await markQuizWithdrawn(env, sectionKey, quizId);
   return json({ ok: true });
 }
 
@@ -249,16 +420,8 @@ function sanitizeAsciiHeader(input: string, maxLen = 100): string {
     .replace(/[\r\n]+/g, ' ')
     .replace(/[^\x20-\x7E]/g, '')
     .trim();
-  if (!cleaned) return 'AUST IUMS Student Feedback';
+  if (!cleaned) return 'amraust Feedback';
   return cleaned.length > maxLen ? cleaned.slice(0, maxLen) : cleaned;
-}
-
-function ntfyTagsForCategory(category: string): string {
-  const lower = category.toLowerCase();
-  if (lower.includes('bug')) return 'bug,mobile_phone';
-  if (lower.includes('feature') || lower.includes('idea')) return 'bulb,sparkles';
-  if (lower.includes('ui') || lower.includes('design')) return 'art,sparkles';
-  return 'speech_balloon,mortar_board';
 }
 
 async function handleFeedback(request: Request, env: Env): Promise<Response> {
@@ -315,18 +478,17 @@ async function handleFeedback(request: Request, env: Env): Promise<Response> {
     return json({ error: 'Daily feedback limit reached' }, 429);
   }
 
+  const cleanMessage = message.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n');
   const payload = [
     `Sender: ${senderName}`,
-    `Topic: ${category}`,
-    `Subject: ${subject}`,
-    '---',
-    message,
+    `Category: ${category}`,
+    '',
+    cleanMessage,
   ].join('\n');
 
   const headers: Record<string, string> = {
     'Content-Type': 'text/plain; charset=utf-8',
-    Title: sanitizeAsciiHeader(`[${category}] ${subject}`),
-    Tags: ntfyTagsForCategory(category),
+    Title: sanitizeAsciiHeader(`${category}: ${subject}`),
     Priority: 'default',
   };
   const ntfyToken = (env.NTFY_AUTH_TOKEN ?? '').trim();
@@ -351,50 +513,68 @@ async function handleFeedback(request: Request, env: Env): Promise<Response> {
   return json({ ok: true });
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    try {
-      const url = new URL(request.url);
-      const path = url.pathname.replace(/\/+$/, '') || '/';
+export async function handleRequest(
+  request: Request,
+  env: Env,
+  clubDeps?: ClubHandlerDeps,
+): Promise<Response> {
+  try {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
 
-      if (request.method === 'GET' && path === '/health') {
-        return json({ ok: true, service: 'aust-iums-worker' });
-      }
-      if (request.method === 'GET' && path === '/notices') {
-        try {
-          const payload = await getOfficialNotices(env);
-          return new Response(JSON.stringify(payload), {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/json; charset=utf-8',
-              'Cache-Control': 'public, max-age=300',
-            },
-          });
-        } catch (err) {
-          console.error('Failed to serve /notices', err);
-          return json({ error: 'Unable to fetch AUST notices' }, 502);
-        }
-      }
-      if (request.method === 'POST' && path === '/feedback') {
-        return await handleFeedback(request, env);
-      }
-      if (request.method === 'POST' && path === '/quiz/notify') {
-        return await handleQuizNotify(request, env);
-      }
-      if (request.method === 'POST' && path === '/admin/quiz/notify') {
-        return await handleAdminQuizNotify(request, env);
-      }
-      if (request.method === 'POST' && path === '/admin/data-updated') {
-        return await handleAdminDataUpdated(request, env);
-      }
-      if (request.method === 'POST' && path === '/admin/test-notice') {
-        return await handleAdminTestNotice(request, env);
-      }
-      return json({ error: 'Not found' }, 404);
-    } catch (err) {
-      console.error('Unhandled worker error', err);
-      return json({ error: 'Internal server error' }, 500);
+    if (request.method === 'GET' && path === '/health') {
+      return json({ ok: true, service: 'aust-iums-worker' });
     }
+    if (request.method === 'GET' && path === '/notices') {
+      try {
+        const payload = await getOfficialNotices(env);
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+          },
+        });
+      } catch (err) {
+        console.error('Failed to serve /notices', err);
+        return json({ error: 'Unable to fetch AUST notices' }, 502);
+      }
+    }
+    if (request.method === 'POST' && path === '/feedback') {
+      return await handleFeedback(request, env);
+    }
+    if (request.method === 'POST' && path === '/quiz/notify') {
+      return await handleQuizNotify(request, env);
+    }
+    if (request.method === 'POST' && path === '/quiz/mine') {
+      return await handleQuizMine(request, env);
+    }
+    if (request.method === 'POST' && path === '/quiz/withdraw') {
+      return await handleQuizWithdraw(request, env);
+    }
+    if (request.method === 'POST' && path === '/admin/quiz/notify') {
+      return await handleAdminQuizNotify(request, env);
+    }
+    if (request.method === 'POST' && path === '/admin/data-updated') {
+      return await handleAdminDataUpdated(request, env);
+    }
+    if (request.method === 'POST' && path === '/admin/test-notice') {
+      return await handleAdminTestNotice(request, env);
+    }
+
+    const clubRes = await handleClubRoute(request, env, path, clubDeps);
+    if (clubRes) return clubRes;
+
+    return json({ error: 'Not found' }, 404);
+  } catch (err) {
+    console.error('Unhandled worker error', err);
+    return json({ error: 'Internal server error' }, 500);
+  }
+}
+
+export default {
+  fetch(request: Request, env: Env): Promise<Response> {
+    return handleRequest(request, env);
   },
 
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {

@@ -1,16 +1,25 @@
 import '../identity/section_key.dart';
 import '../notifications/notification_channels.dart';
 
-/// Canonical FCM topic names and push message types for AUST IUMS v2.0.
+/// Canonical FCM topic names and push message types for Amraust.
 abstract final class TopicNames {
   /// Subscribed on first launch even when logged out (notices, data updates, sync nudges).
   static const String allUsers = 'all_users';
+
+  static final RegExp _clubIdRe = RegExp(r'^[a-z0-9_-]{2,32}$');
 
   /// Per-section topic subscribed when identity is known (`sec_<sectionKey>`).
   static String? forSection(String? sectionKey) {
     final clean = sectionKey?.trim().toLowerCase() ?? '';
     if (!SectionKey.isValid(clean)) return null;
     return 'sec_$clean';
+  }
+
+  /// Per-club topic subscribed when the student follows a club (`club_<clubId>`).
+  static String? forClub(String? clubId) {
+    final clean = clubId?.trim().toLowerCase() ?? '';
+    if (!_clubIdRe.hasMatch(clean)) return null;
+    return 'club_$clean';
   }
 }
 
@@ -22,11 +31,19 @@ abstract final class PushMessageTypes {
   static const String dataUpdated = 'data_updated';
   static const String syncNudge = 'sync_nudge';
   static const String paymentDue = 'payment_due';
+  static const String clubPost = 'club_post';
+  static const String appUpdate = 'app_update';
 }
 
 /// Pure deep-link and channel routing logic for FCM payloads and local
 /// notification tap payloads.
 abstract final class PushDeepLink {
+  static final RegExp _clubIdRe = RegExp(r'^[a-z0-9_-]{2,32}$');
+  static final RegExp _postIdRe = RegExp(r'^[a-zA-Z0-9_-]{4,64}$');
+  static final RegExp _clubPostRouteRe = RegExp(
+    r'^/clubs/[a-z0-9_-]{2,32}/posts/[a-zA-Z0-9_-]{4,64}$',
+  );
+
   static String channelForType(String type) {
     return switch (type) {
       PushMessageTypes.notice => NotificationChannels.noticesId,
@@ -34,8 +51,10 @@ abstract final class PushDeepLink {
       PushMessageTypes.quizWithdrawn =>
         NotificationChannels.quizzesId,
       PushMessageTypes.paymentDue => NotificationChannels.paymentsId,
+      PushMessageTypes.clubPost => NotificationChannels.clubsId,
       PushMessageTypes.syncNudge ||
-      PushMessageTypes.dataUpdated =>
+      PushMessageTypes.dataUpdated ||
+      PushMessageTypes.appUpdate =>
         NotificationChannels.syncId,
       _ => NotificationChannels.noticesId,
     };
@@ -49,6 +68,10 @@ abstract final class PushDeepLink {
     '/results',
     '/payments',
     '/notices',
+    '/clubs',
+    '/clubs/follow',
+    '/notifications',
+    '/whats-new',
     '/profile',
     '/settings',
     '/holidays',
@@ -60,8 +83,11 @@ abstract final class PushDeepLink {
     if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return null;
     final uri = Uri.tryParse(trimmed);
     if (uri == null || uri.hasScheme || uri.hasAuthority) return null;
-    if (!_allowedExplicitRoutes.contains(uri.path)) return null;
-    return trimmed;
+    if (_allowedExplicitRoutes.contains(uri.path) ||
+        _clubPostRouteRe.hasMatch(uri.path)) {
+      return trimmed;
+    }
+    return null;
   }
 
   /// Resolves a GoRouter destination path from an FCM `data` map, or `null`
@@ -80,6 +106,15 @@ abstract final class PushDeepLink {
         return '/home';
       case PushMessageTypes.paymentDue:
         return '/payments';
+      case PushMessageTypes.clubPost:
+        final clubId = (data['clubId'] ?? '').toString().trim().toLowerCase();
+        final postId = (data['postId'] ?? '').toString().trim();
+        if (_clubIdRe.hasMatch(clubId) && _postIdRe.hasMatch(postId)) {
+          return '/clubs/$clubId/posts/$postId';
+        }
+        return '/clubs';
+      case PushMessageTypes.appUpdate:
+        return '/whats-new';
       case PushMessageTypes.syncNudge:
         return '/home';
       case PushMessageTypes.dataUpdated:
@@ -92,14 +127,25 @@ abstract final class PushDeepLink {
 
   /// Resolves a GoRouter destination path from a local notification string
   /// payload (e.g. `route:/notices`, `quiz:q123`, `exam:spring26_midterm`,
-  /// `payment:due_1`).
+  /// `payment:due_1`, `club_post:austpic:p123`).
   static String? resolveFromLocalPayload(String? payload) {
     final raw = payload?.trim() ?? '';
     if (raw.isEmpty) return null;
-    if (raw.startsWith('/')) return raw;
+    if (raw.startsWith('/')) return _sanitizeExplicitRoute(raw);
     if (raw.startsWith('route:')) {
       final route = raw.substring('route:'.length).trim();
-      return route.startsWith('/') ? route : null;
+      return _sanitizeExplicitRoute(route);
+    }
+    if (raw.startsWith('club_post:')) {
+      final parts = raw.substring('club_post:'.length).split(':');
+      if (parts.length == 2) {
+        final clubId = parts[0].trim().toLowerCase();
+        final postId = parts[1].trim();
+        if (_clubIdRe.hasMatch(clubId) && _postIdRe.hasMatch(postId)) {
+          return '/clubs/$clubId/posts/$postId';
+        }
+      }
+      return '/clubs';
     }
     if (raw.startsWith('quiz:')) {
       final id = raw.substring('quiz:'.length).trim();

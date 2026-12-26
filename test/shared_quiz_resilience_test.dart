@@ -1,10 +1,17 @@
 import 'dart:async';
 
+import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/identity/user_section_coordinator.dart';
+import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/features/clubs/domain/club_models.dart';
+import 'package:aust_iums/features/clubs/presentation/clubs_providers.dart';
 import 'package:aust_iums/features/quizzes/data/shared_quiz_repository.dart';
 import 'package:aust_iums/features/quizzes/domain/shared_quiz.dart';
+import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('UserSectionCoordinator', () {
@@ -180,6 +187,118 @@ void main() {
       expect(merged, hasLength(1));
       expect(merged.first.isMine, isTrue);
       expect(merged.first.remoteId, 'quiz_me_1');
+    });
+
+    test('SharedQuizRepository.computeOwnerKey is deterministic and hides raw student ID', () {
+      final k1 = SharedQuizRepository.computeOwnerKey('20230104088');
+      final k2 = SharedQuizRepository.computeOwnerKey(' 20230104088 ');
+      expect(k1, isNotNull);
+      expect(k1!.length, 64);
+      expect(k1, k2);
+      expect(k1.contains('20230104088'), isFalse);
+      expect(SharedQuizRepository.computeOwnerKey('guest'), isNull);
+      expect(SharedQuizRepository.computeOwnerKey('N/A'), isNull);
+    });
+  });
+
+  group('Local feed caches & department default club follows', () {
+    test('AppPreferences round-trips shared quizzes, clubs, posts, and notices caches', () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+
+      final quiz = SharedQuizDoc(
+        id: 'q1',
+        sectionKey: 'spring2026_cse_3-2_a',
+        subjectName: 'CSE 3201',
+        topic: 'Agile',
+        dateTime: DateTime(2027, 1, 20, 10, 0),
+        createdByUid: 'uid1',
+        status: 'active',
+        reportCount: 0,
+      );
+      await prefs.saveCachedSharedQuizzes('spring2026_cse_3-2_a', [quiz]);
+      final loadedQuizzes = prefs.getCachedSharedQuizzes('spring2026_cse_3-2_a');
+      expect(loadedQuizzes, hasLength(1));
+      expect(loadedQuizzes.single.subjectName, 'CSE 3201');
+      await prefs.removeCachedSharedQuiz('spring2026_cse_3-2_a', 'q1');
+      expect(prefs.getCachedSharedQuizzes('spring2026_cse_3-2_a'), isEmpty);
+
+      const club = ClubInfo(
+        id: 'austpic',
+        name: 'AUSTPIC',
+        fullName: 'Programming Club',
+        colorHex: '#2456E6',
+        iconName: 'austpic-code',
+        defaultDepartments: ['cse', 'eee'],
+      );
+      await prefs.saveCachedClubs([club]);
+      final loadedClubs = prefs.getCachedClubs();
+      expect(loadedClubs.single.defaultDepartments, ['cse', 'eee']);
+
+      final post = ClubPost(
+        id: 'p1',
+        clubId: 'austpic',
+        kind: ClubPostKind.poster,
+        title: 'AI Era',
+        posterUrl: 'https://worker.test/media/club-posters/austpic/p1.jpg',
+        createdAt: DateTime(2026, 12, 27, 10, 0),
+        updatedAt: DateTime(2026, 12, 27, 10, 0),
+      );
+      await prefs.saveCachedClubPosts([post]);
+      expect(prefs.getCachedClubPosts().single.title, 'AI Era');
+
+      const notice = NoticeItem(
+        id: 'n1',
+        title: 'Winter Break',
+        summary: 'Closed',
+        body: 'Closed for break',
+        publishedAtLabel: '26 Dec 2026',
+        category: NoticeCategory.holiday,
+      );
+      await prefs.saveCachedNotices([notice]);
+      expect(prefs.getCachedNotices().single.title, 'Winter Break');
+    });
+
+    test('FollowedClubsNotifier applies department defaults once and respects manual changes', () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      final container = ProviderContainer(
+        overrides: [appPreferencesProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(container.dispose);
+
+      final clubs = <ClubInfo>[
+        const ClubInfo(
+          id: 'austpic',
+          name: 'AUSTPIC',
+          fullName: '',
+          colorHex: '#2456E6',
+          iconName: 'austpic-code',
+          defaultDepartments: ['cse'],
+        ),
+        const ClubInfo(
+          id: 'austidc',
+          name: 'AUSTIDC',
+          fullName: '',
+          colorHex: '#6B2149',
+          iconName: 'austidc-bulb',
+          defaultDepartments: ['eee'],
+        ),
+      ];
+
+      await container
+          .read(followedClubIdsProvider.notifier)
+          .applyDepartmentDefaultsIfUnset(clubs: clubs, departmentCode: 'CSE');
+      expect(container.read(followedClubIdsProvider), {'austpic'});
+      expect(prefs.hasUserCustomizedFollowedClubs, isFalse);
+
+      // User manually toggles austidc -> marked customized -> future defaults ignored.
+      await container.read(followedClubIdsProvider.notifier).toggle('austidc');
+      expect(prefs.hasUserCustomizedFollowedClubs, isTrue);
+      await container
+          .read(followedClubIdsProvider.notifier)
+          .applyDepartmentDefaultsIfUnset(clubs: clubs, departmentCode: 'EEE');
+      expect(container.read(followedClubIdsProvider), {'austpic', 'austidc'});
     });
   });
 }

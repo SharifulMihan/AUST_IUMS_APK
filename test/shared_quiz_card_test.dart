@@ -41,15 +41,15 @@ void main() {
       ),
     );
 
-    expect(find.text('Added by classmate'), findsOneWidget);
+    expect(find.textContaining('Added by a classmate'), findsOneWidget);
     expect(find.text('Added by a classmate from your section'), findsNothing);
 
     await tester.tap(find.byTooltip('Quiz options'));
     await tester.pumpAndSettle();
 
     expect(find.text('Pin'), findsOneWidget);
-    expect(find.text('Hide from my home'), findsOneWidget);
-    expect(find.text('Report…'), findsOneWidget);
+    expect(find.text('Hide from my Home'), findsOneWidget);
+    expect(find.text('Report as wrong'), findsOneWidget);
     expect(find.text('Remove for everyone'), findsNothing);
 
     await tester.tap(find.text('Pin'));
@@ -58,13 +58,13 @@ void main() {
 
     await tester.tap(find.byTooltip('Quiz options'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Hide from my home'));
+    await tester.tap(find.text('Hide from my Home'));
     await tester.pumpAndSettle();
     expect(hidden, isTrue);
 
     await tester.tap(find.byTooltip('Quiz options'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Report…'));
+    await tester.tap(find.text('Report as wrong'));
     await tester.pumpAndSettle();
     expect(reported, isTrue);
   });
@@ -97,14 +97,17 @@ void main() {
       ),
     );
 
-    expect(find.text('Added by you'), findsOneWidget);
-    expect(find.text('Pending upload'), findsOneWidget);
-    expect(find.text('Reported by classmates, please verify'), findsOneWidget);
+    expect(find.textContaining('Added by you'), findsOneWidget);
+    expect(find.textContaining('Pending upload'), findsOneWidget);
+    expect(
+      find.textContaining('Reported by classmates, please verify'),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byTooltip('Quiz options'));
     await tester.pumpAndSettle();
     expect(find.text('Remove for everyone'), findsOneWidget);
-    expect(find.text('Report…'), findsNothing);
+    expect(find.text('Report as wrong'), findsNothing);
 
     await tester.tap(find.text('Remove for everyone'));
     await tester.pumpAndSettle();
@@ -136,7 +139,9 @@ void main() {
     );
 
     expect(
-      find.text('Removed by the original poster · kept because you pinned it'),
+      find.textContaining(
+        'Removed by the original poster · kept because you pinned it',
+      ),
       findsOneWidget,
     );
   });

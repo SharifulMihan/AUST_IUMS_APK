@@ -1,42 +1,157 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
-import '../../../design/components/app_card.dart';
+import '../../../core/storage/cgpa_pin_store.dart';
+import '../../../design/components/amraust_components.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
+import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 
+/// Flat Amraust Settings screen matching `44-settings` and `45-auto-sync`.
+///
+/// Omits "Club announcements" and "App updates" switches until Phase 9.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Settings'),
+    final semantic = context.semantic;
+    final isLargeTablet = context.isLargeTablet;
+
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(
+        10,
+        isLargeTablet ? 20 : 10,
+        16,
+        isLargeTablet ? 14 : 10,
       ),
-      body: AdaptiveContent(
-        maxWidth: 780,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            AppSpacing.xs,
-            AppSpacing.md,
-            AppSpacing.xxl,
-          ),
-          children: const [
-            AppCard(
-              padding: EdgeInsets.zero,
-              child: Column(
-                children: [
-                  _AutoSyncTile(),
-                  Divider(),
-                  _NotificationSettingsTile(),
-                ],
+      child: Row(
+        children: [
+          Semantics(
+            button: true,
+            label: 'Back',
+            child: Tooltip(
+              message: 'Back',
+              child: InkWell(
+                onTap: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go('/more');
+                  }
+                },
+                customBorder: const CircleBorder(),
+                child: SizedBox(
+                  width: AmraustSizes.touchMin,
+                  height: AmraustSizes.touchMin,
+                  child: Center(
+                    child: AmraustIcon('back', size: 24, color: semantic.ink),
+                  ),
+                ),
               ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              'Settings',
+              style: AmraustText.pageTitle(
+                isTablet: isLargeTablet,
+                color: semantic.ink,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    const syncSection = _SyncSection();
+    const privacyLockSection = _PrivacyLockSection();
+    const appearanceSection = _AppearanceSection();
+    const notificationsSection = _NotificationsSection();
+
+    final batteryTip = Padding(
+      padding: const EdgeInsets.only(top: 22),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: AmraustIcon('info', size: 20, color: semantic.inkMuted),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              'Reminders late? Allow background activity for amraust in Android battery settings.',
+              style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            header,
+            Expanded(
+              child: isLargeTablet
+                  ? SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(
+                        AmraustSpacing.pageSide,
+                        4,
+                        AmraustSpacing.pageSide,
+                        32,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                syncSection,
+                                privacyLockSection,
+                                appearanceSection,
+                                batteryTip,
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 28),
+                          const Expanded(
+                            child: notificationsSection,
+                          ),
+                        ],
+                      ),
+                    )
+                  : SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(
+                        AmraustSpacing.pageSide,
+                        4,
+                        AmraustSpacing.pageSide,
+                        32,
+                      ),
+                      child: AdaptiveContent(
+                        maxWidth: 640,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            syncSection,
+                            notificationsSection,
+                            privacyLockSection,
+                            appearanceSection,
+                            batteryTip,
+                          ],
+                        ),
+                      ),
+                    ),
             ),
           ],
         ),
@@ -45,14 +160,14 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
-class _AutoSyncTile extends ConsumerStatefulWidget {
-  const _AutoSyncTile();
+class _SyncSection extends ConsumerStatefulWidget {
+  const _SyncSection();
 
   @override
-  ConsumerState<_AutoSyncTile> createState() => _AutoSyncTileState();
+  ConsumerState<_SyncSection> createState() => _SyncSectionState();
 }
 
-class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
+class _SyncSectionState extends ConsumerState<_SyncSection> {
   bool _busy = false;
   bool _confirmingDisable = false;
 
@@ -64,7 +179,7 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
       _confirmingDisable = true;
       final bool confirmed;
       try {
-        confirmed = await _showDisableConfirmationDialog();
+        confirmed = await _showDisableConfirmationSheet();
       } finally {
         _confirmingDisable = false;
       }
@@ -75,9 +190,7 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
         await ref.read(autoSyncEnabledProvider.notifier).setEnabled(false);
         if (mounted) {
           messenger.showSnackBar(
-            const SnackBar(
-              content: Text('Auto-sync disabled.'),
-            ),
+            const SnackBar(content: Text('Auto-sync disabled.')),
           );
         }
       } catch (_) {
@@ -94,7 +207,6 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
       return;
     }
 
-    // Gate enabling saved credentials behind device biometrics when available.
     setState(() => _busy = true);
     try {
       final biometrics = ref.read(biometricAuthServiceProvider);
@@ -124,7 +236,9 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
           '';
       final lockedId = normalizeStudentAccountId(defaultId);
 
-      final entered = await _showCredentialDialog(defaultStudentId: defaultId);
+      final entered = await _showEnableAutoSyncSheet(
+        defaultStudentId: defaultId,
+      );
       if (entered == null || !mounted) return;
 
       if (lockedId != null && entered.studentId != lockedId) {
@@ -166,9 +280,7 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
 
       if (mounted) {
         messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Auto-sync enabled.'),
-          ),
+          const SnackBar(content: Text('Auto-sync enabled.')),
         );
       }
     } finally {
@@ -176,7 +288,7 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
     }
   }
 
-  Future<({String studentId, String password})?> _showCredentialDialog({
+  Future<({String studentId, String password})?> _showEnableAutoSyncSheet({
     required String defaultStudentId,
   }) {
     final lockedId = normalizeStudentAccountId(defaultStudentId);
@@ -186,108 +298,138 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
     final pwController = TextEditingController();
     var obscure = true;
 
-    return showDialog<({String studentId, String password})>(
+    return showAmraustSheetOrDialog<({String studentId, String password})>(
       context: context,
+      title: 'Turn on auto-sync',
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Enable Auto-Sync'),
-          content: Column(
+        builder: (ctx, setSheetState) {
+          final semantic = ctx.semantic;
+          return Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Credentials stay encrypted on your device and are sent only to iums.aust.edu.',
-                style: ctx.textTheme.bodySmall,
+                'amraust signs in to IUMS for you once a day, so your CGPA and dues are always current.',
+                style: AmraustText.body(color: semantic.inkMuted),
               ),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
+              const SizedBox(height: 18),
+              AmraustTextField(
+                label: 'Student ID',
                 controller: idController,
                 readOnly: lockedId != null,
-                decoration: InputDecoration(
-                  labelText: 'IUMS Student ID',
-                  prefixIcon: const Icon(Icons.badge_outlined),
-                  helperText: lockedId != null
-                      ? 'Sign out first to use a different account'
-                      : null,
-                ),
+                autocorrect: false,
+                enableSuggestions: false,
+                helperText: lockedId != null
+                    ? 'Sign out first to use a different account.'
+                    : null,
+                suffixIcon: lockedId != null
+                    ? Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: AmraustIcon(
+                          'lock',
+                          size: 19,
+                          color: semantic.inkMuted,
+                        ),
+                      )
+                    : null,
               ),
-              const SizedBox(height: AppSpacing.sm),
-              TextField(
+              const SizedBox(height: 14),
+              AmraustTextField(
+                label: 'IUMS password',
                 controller: pwController,
+                hintText: 'Enter your password',
                 obscureText: obscure,
-                decoration: InputDecoration(
-                  labelText: 'IUMS Password',
-                  prefixIcon: const Icon(Icons.lock_outline_rounded),
-                  suffixIcon: IconButton(
-                    onPressed: () =>
-                        setDialogState(() => obscure = !obscure),
-                    icon: Icon(
-                      obscure
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
+                autocorrect: false,
+                enableSuggestions: false,
+                suffixIcon: Semantics(
+                  button: true,
+                  label: obscure ? 'Show password' : 'Hide password',
+                  child: InkWell(
+                    onTap: () => setSheetState(() => obscure = !obscure),
+                    customBorder: const CircleBorder(),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: AmraustIcon(
+                        obscure ? 'eye' : 'eye-off',
+                        size: 21,
+                        color: semantic.inkMuted,
+                      ),
                     ),
                   ),
                 ),
               ),
+              const SizedBox(height: 14),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: AmraustIcon(
+                      'lock',
+                      size: 18,
+                      color: semantic.inkMuted,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Your password is encrypted on this device and sent only to iums.aust.edu.',
+                      style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              AmraustButton(
+                label: 'Verify and turn on',
+                onPressed: () {
+                  final id = idController.text.trim();
+                  final pw = pwController.text;
+                  if (id.isEmpty || pw.isEmpty) return;
+                  Navigator.of(ctx).pop((studentId: id, password: pw));
+                },
+              ),
+              const SizedBox(height: 6),
+              AmraustButton(
+                label: 'Cancel',
+                variant: AmraustButtonVariant.text,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final id = idController.text.trim();
-                final pw = pwController.text;
-                if (id.isEmpty || pw.isEmpty) return;
-                Navigator.of(ctx).pop((studentId: id, password: pw));
-              },
-              child: const Text('Verify & Enable'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
-  Future<bool> _showDisableConfirmationDialog() async {
-    final confirmed = await showDialog<bool>(
+  Future<bool> _showDisableConfirmationSheet() async {
+    final confirmed = await showAmraustSheetOrDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        icon: Icon(
-          Icons.sync_disabled_rounded,
-          color: ctx.colors.error,
-          size: 28,
-        ),
-        title: const Text('Disable Auto-Sync?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Are you sure to disable auto sync with your IUMS account?',
-              style: ctx.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              'Your saved encrypted credentials will be removed from this device.',
-              style: ctx.textTheme.bodySmall,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+      title: 'Disable Auto-Sync?',
+      builder: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Are you sure to disable auto sync with your IUMS account?',
+            style: AmraustText.body(color: ctx.semantic.ink),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: ctx.colors.error,
-              foregroundColor: ctx.colors.onError,
-            ),
+          const SizedBox(height: 8),
+          Text(
+            'Your saved encrypted credentials will be removed from this device.',
+            style: AmraustText.rowSubtitle(color: ctx.semantic.inkMuted),
+          ),
+          const SizedBox(height: 22),
+          AmraustButton(
+            label: 'Sure',
+            variant: AmraustButtonVariant.danger,
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Sure'),
+          ),
+          const SizedBox(height: 6),
+          AmraustButton(
+            label: 'Cancel',
+            variant: AmraustButtonVariant.text,
+            onPressed: () => Navigator.of(ctx).pop(false),
           ),
         ],
       ),
@@ -298,184 +440,413 @@ class _AutoSyncTileState extends ConsumerState<_AutoSyncTile> {
   @override
   Widget build(BuildContext context) {
     final enabled = ref.watch(autoSyncEnabledProvider);
-    final primary = context.colors.primary;
+    final semantic = context.semantic;
 
-    return SwitchListTile(
-      secondary: _busy
-          ? const SizedBox(
-              width: 24,
-              height: 24,
-              child: Padding(
-                padding: EdgeInsets.all(2),
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            )
-          : Icon(Icons.sync_rounded, color: primary),
-      title: const Text('Auto-Sync'),
-      subtitle: const Text('Keep CGPA & dues up to date'),
-      value: enabled,
-      onChanged: _busy ? null : _onToggle,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const AmraustSectionTitle(
+          title: 'Sync',
+          topPadding: 4,
+          horizontalPadding: 0,
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'sync'),
+          title: 'Auto-sync',
+          subtitle: 'Keeps CGPA and dues up to date',
+          trailing: _busy
+              ? SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: semantic.action,
+                  ),
+                )
+              : Switch(
+                  key: const Key('settings_auto_sync_switch'),
+                  value: enabled,
+                  onChanged: _busy ? null : _onToggle,
+                ),
+        ),
+      ],
     );
   }
 }
 
-class _NotificationSettingsTile extends ConsumerWidget {
-  const _NotificationSettingsTile();
+class _NotificationsSection extends ConsumerWidget {
+  const _NotificationsSection();
 
-  void _openSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
-      ),
-      builder: (_) => const _NotificationSettingsSheet(),
-    );
+  void _toggleWithPermission(
+    WidgetRef ref,
+    bool value,
+    void Function() apply,
+  ) {
+    if (value) {
+      unawaited(ref.read(examNotificationServiceProvider).requestPermission());
+    }
+    apply();
   }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final prefs = ref.watch(notificationPrefsProvider);
-    final enabledCount = [
-      prefs.noticesEnabled,
-      prefs.quizzesEnabled,
-      prefs.paymentsEnabled,
-      prefs.syncUpdatesEnabled,
-    ].where((v) => v).length;
-    final primary = context.colors.primary;
-
-    return ListTile(
-      leading: Icon(Icons.notifications_outlined, color: primary),
-      title: const Text('Notifications'),
-      subtitle: Text('$enabledCount of 4 enabled'),
-      trailing: const Icon(Icons.chevron_right_rounded),
-      onTap: () => _openSheet(context),
-    );
-  }
-}
-
-class _NotificationSettingsSheet extends ConsumerWidget {
-  const _NotificationSettingsSheet();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final prefs = ref.watch(notificationPrefsProvider);
     final notifier = ref.read(notificationPrefsProvider.notifier);
-    final primary = context.colors.primary;
+    final isLargeTablet = context.isLargeTablet;
 
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md,
-          AppSpacing.xs,
-          AppSpacing.md,
-          AppSpacing.xl,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AmraustSectionTitle(
+          title: 'Notify me about',
+          topPadding: isLargeTablet ? 4 : AmraustSpacing.sectionTop,
+          horizontalPadding: 0,
         ),
-        child: Column(
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'announcement'),
+          title: 'AUST notices',
+          subtitle: 'New posts on aust.edu/notice',
+          trailing: Switch(
+            key: const Key('settings_notif_notices_switch'),
+            value: prefs.noticesEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(prefs.copyWith(noticesEnabled: v)),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'flag'),
+          title: 'Club announcements',
+          subtitle: 'From clubs you follow',
+          trailing: Switch(
+            key: const Key('settings_notif_clubs_switch'),
+            value: prefs.clubsEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(prefs.copyWith(clubsEnabled: v)),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'download'),
+          title: 'App updates',
+          subtitle: 'New features and versions',
+          trailing: Switch(
+            key: const Key('settings_notif_app_updates_switch'),
+            value: prefs.appUpdatesEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(prefs.copyWith(appUpdatesEnabled: v)),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'users'),
+          title: 'Section quizzes',
+          subtitle: 'Quizzes your classmates add',
+          trailing: Switch(
+            key: const Key('settings_notif_quizzes_switch'),
+            value: prefs.quizzesEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(prefs.copyWith(quizzesEnabled: v)),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'wallet'),
+          title: 'Payments due',
+          subtitle: '7, 3 and 1 day before',
+          trailing: Switch(
+            key: const Key('settings_notif_payments_switch'),
+            value: prefs.paymentsEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(prefs.copyWith(paymentsEnabled: v)),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'results-cap'),
+          title: 'Results and data',
+          subtitle: 'New results, new semester routine',
+          trailing: Switch(
+            key: const Key('settings_notif_sync_switch'),
+            value: prefs.syncUpdatesEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(prefs.copyWith(syncUpdatesEnabled: v)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PrivacyLockSection extends ConsumerStatefulWidget {
+  const _PrivacyLockSection();
+
+  @override
+  ConsumerState<_PrivacyLockSection> createState() =>
+      _PrivacyLockSectionState();
+}
+
+class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
+  String _studentId = CgpaPinStore.defaultAccountKey;
+  bool _hasPin = false;
+  bool _bioAvailable = false;
+  bool _bioEnabled = false;
+  bool _busyBio = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadState());
+  }
+
+  Future<void> _loadState() async {
+    final directId = normalizeStudentAccountId(
+          ref.read(profileProvider).valueOrNull?.id,
+        ) ??
+        normalizeStudentAccountId(ref.read(appSessionProvider).studentId) ??
+        normalizeStudentAccountId(
+          ref.read(appPreferencesProvider)?.lastStudentId,
+        ) ??
+        CgpaPinStore.defaultAccountKey;
+    final store = ref.read(cgpaPinStoreProvider);
+    final biometrics = ref.read(biometricAuthServiceProvider);
+
+    final hasPin = await store.hasPin(directId);
+    final bioEnabled = hasPin ? await store.isBiometricEnabled(directId) : false;
+    if (!mounted) return;
+    setState(() {
+      _studentId = directId;
+      _hasPin = hasPin;
+      _bioEnabled = bioEnabled;
+    });
+
+    // Non-blocking biometric hardware check so tests without overrides never stall.
+    final bioAvailable = await biometrics.hasEnrolledBiometrics();
+    if (!mounted) return;
+    setState(() => _bioAvailable = bioAvailable);
+  }
+
+  Future<void> _openChangePinSheet() async {
+    final store = ref.read(cgpaPinStoreProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    final currentCtrl = TextEditingController();
+    final nextCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? error;
+
+    final saved = await showAmraustSheetOrDialog<bool>(
+      context: context,
+      title: _hasPin ? 'Change PIN' : 'Set a 4-digit PIN',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              child: Text(
-                'Notifications',
-                style: context.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
+            if (_hasPin) ...[
+              AmraustTextField(
+                label: 'Current PIN',
+                controller: currentCtrl,
+                hintText: '4 digits',
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
               ),
+              const SizedBox(height: 12),
+            ],
+            AmraustTextField(
+              label: 'New PIN',
+              controller: nextCtrl,
+              hintText: '4 digits',
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              maxLength: 4,
             ),
-            const SizedBox(height: AppSpacing.sm),
-            SwitchListTile(
-              secondary: Icon(Icons.campaign_outlined, color: primary),
-              title: const Text('AUST Notices'),
-              subtitle: const Text('Official notices from aust.edu/notice'),
-              value: prefs.noticesEnabled,
-              onChanged: (v) {
-                if (v) {
-                  unawaited(
-                    ref.read(examNotificationServiceProvider).requestPermission(),
-                  );
+            const SizedBox(height: 12),
+            AmraustTextField(
+              label: 'Confirm new PIN',
+              controller: confirmCtrl,
+              hintText: '4 digits',
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              maxLength: 4,
+              errorText: error,
+            ),
+            const SizedBox(height: 20),
+            AmraustButton(
+              label: 'Save PIN',
+              onPressed: () async {
+                final next = nextCtrl.text.trim();
+                final confirm = confirmCtrl.text.trim();
+                if (!CgpaPinStore.isValidPin(next)) {
+                  setSheetState(() => error = 'Enter exactly 4 digits.');
+                  return;
                 }
-                notifier.update(prefs.copyWith(noticesEnabled: v));
+                if (next != confirm) {
+                  setSheetState(() => error = 'PINs do not match.');
+                  return;
+                }
+                if (_hasPin) {
+                  final ok = await store.verifyPin(
+                    _studentId,
+                    currentCtrl.text.trim(),
+                  );
+                  if (!ok) {
+                    setSheetState(() => error = 'Current PIN is incorrect.');
+                    return;
+                  }
+                }
+                try {
+                  await store.savePin(_studentId, next);
+                  if (ctx.mounted) Navigator.of(ctx).pop(true);
+                } on CgpaPinPersistenceException catch (e) {
+                  setSheetState(() => error = e.message);
+                }
               },
             ),
-            const Divider(),
-            SwitchListTile(
-              secondary: Icon(Icons.quiz_outlined, color: primary),
-              title: const Text('Section Quizzes'),
-              subtitle:
-                  const Text('Quizzes added by classmates in your section'),
-              value: prefs.quizzesEnabled,
-              onChanged: (v) {
-                if (v) {
-                  unawaited(
-                    ref.read(examNotificationServiceProvider).requestPermission(),
-                  );
-                }
-                notifier.update(prefs.copyWith(quizzesEnabled: v));
-              },
-            ),
-            const Divider(),
-            SwitchListTile(
-              secondary:
-                  Icon(Icons.account_balance_wallet_outlined, color: primary),
-              title: const Text('Payment Due Alerts'),
-              subtitle: const Text('New fee dues and D-7 / D-3 / D-1 reminders'),
-              value: prefs.paymentsEnabled,
-              onChanged: (v) {
-                if (v) {
-                  unawaited(
-                    ref.read(examNotificationServiceProvider).requestPermission(),
-                  );
-                }
-                notifier.update(prefs.copyWith(paymentsEnabled: v));
-              },
-            ),
-            const Divider(),
-            SwitchListTile(
-              secondary: Icon(Icons.sync_rounded, color: primary),
-              title: const Text('Sync & Data Updates'),
-              subtitle:
-                  const Text('Result publication & semester sync reminders'),
-              value: prefs.syncUpdatesEnabled,
-              onChanged: (v) {
-                if (v) {
-                  unawaited(
-                    ref.read(examNotificationServiceProvider).requestPermission(),
-                  );
-                }
-                notifier.update(prefs.copyWith(syncUpdatesEnabled: v));
-              },
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              decoration: BoxDecoration(
-                color: context.semantic.subtleSurface,
-                borderRadius: BorderRadius.circular(AppRadius.md),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.battery_saver_outlined,
-                    size: 18,
-                    color: primary,
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(
-                    child: Text(
-                      'Tip: Allow background activity in Android battery settings for reliable reminders.',
-                      style: context.textTheme.bodySmall,
-                    ),
-                  ),
-                ],
-              ),
+            const SizedBox(height: 6),
+            AmraustButton(
+              label: 'Cancel',
+              variant: AmraustButtonVariant.text,
+              onPressed: () => Navigator.of(ctx).pop(false),
             ),
           ],
         ),
       ),
+    );
+
+    if (saved == true && mounted) {
+      setState(() => _hasPin = true);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('CGPA PIN saved.')),
+      );
+    }
+  }
+
+  Future<void> _toggleFingerprint(bool next) async {
+    if (_busyBio) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!_hasPin) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Set a 4-digit PIN first.')),
+      );
+      return;
+    }
+    setState(() => _busyBio = true);
+    try {
+      final store = ref.read(cgpaPinStoreProvider);
+      if (next) {
+        final biometrics = ref.read(biometricAuthServiceProvider);
+        final ok = await biometrics.authenticate(
+          reason: 'Verify your fingerprint to unlock CGPA and results',
+        );
+        if (!ok) {
+          if (mounted) {
+            messenger.showSnackBar(
+              const SnackBar(content: Text('Fingerprint verification failed.')),
+            );
+          }
+          return;
+        }
+      }
+      await store.setBiometricEnabled(_studentId, next);
+      if (mounted) setState(() => _bioEnabled = next);
+    } finally {
+      if (mounted) setState(() => _busyBio = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final semantic = context.semantic;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const AmraustSectionTitle(
+          title: 'Privacy lock',
+          horizontalPadding: 0,
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'lock'),
+          title: _hasPin ? 'Change PIN' : 'Set PIN',
+          trailing: AmraustIcon(
+            'chevron-right',
+            size: 18,
+            color: semantic.inkMuted,
+          ),
+          onTap: _openChangePinSheet,
+        ),
+        if (_bioAvailable || _bioEnabled)
+          AmraustRow(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            leading: const AmraustIconTile(iconName: 'fingerprint'),
+            title: 'Unlock with fingerprint',
+            trailing: Switch(
+              key: const Key('settings_fingerprint_switch'),
+              value: _bioEnabled,
+              onChanged: _busyBio ? null : _toggleFingerprint,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _AppearanceSection extends ConsumerWidget {
+  const _AppearanceSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(themeModeProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const AmraustSectionTitle(
+          title: 'Appearance',
+          horizontalPadding: 0,
+        ),
+        const SizedBox(height: 6),
+        AmraustSegmentedSwitch<ThemeMode>(
+          height: 48,
+          value: mode,
+          onChanged: (next) =>
+              ref.read(themeModeProvider.notifier).setMode(next),
+          options: const <AmraustSwitchOption<ThemeMode>>[
+            AmraustSwitchOption<ThemeMode>(
+              value: ThemeMode.system,
+              label: 'Auto',
+            ),
+            AmraustSwitchOption<ThemeMode>(
+              value: ThemeMode.light,
+              label: 'Light',
+            ),
+            AmraustSwitchOption<ThemeMode>(
+              value: ThemeMode.dark,
+              label: 'Dark',
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

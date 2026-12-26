@@ -105,9 +105,12 @@ void main() {
     await tester.pumpWidget(harness.widget);
     await tester.pumpAndSettle();
 
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(
+      tester.widget<Switch>(find.byKey(const Key('settings_auto_sync_switch'))).value,
+      isTrue,
+    );
 
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byKey(const Key('settings_auto_sync_switch')));
     await tester.pumpAndSettle();
 
     expect(find.text('Disable Auto-Sync?'), findsOneWidget);
@@ -126,7 +129,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Disable Auto-Sync?'), findsNothing);
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(
+      tester.widget<Switch>(find.byKey(const Key('settings_auto_sync_switch'))).value,
+      isTrue,
+    );
     expect(harness.prefs.autoSyncEnabled, isTrue);
     expect(await harness.credentialStore.readCredentials(), isNotNull);
     expect(find.text('Auto-sync disabled.'), findsNothing);
@@ -140,7 +146,7 @@ void main() {
     await tester.pumpWidget(harness.widget);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byKey(const Key('settings_auto_sync_switch')));
     await tester.pumpAndSettle();
 
     expect(find.text('Disable Auto-Sync?'), findsOneWidget);
@@ -149,7 +155,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Disable Auto-Sync?'), findsNothing);
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(
+      tester.widget<Switch>(find.byKey(const Key('settings_auto_sync_switch'))).value,
+      isTrue,
+    );
     expect(harness.prefs.autoSyncEnabled, isTrue);
     expect(await harness.credentialStore.readCredentials(), isNotNull);
     expect(find.text('Auto-sync disabled.'), findsNothing);
@@ -166,7 +175,7 @@ void main() {
     await tester.pumpWidget(harness.widget);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byKey(const Key('settings_auto_sync_switch')));
     await tester.pumpAndSettle();
 
     expect(
@@ -178,7 +187,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Disable Auto-Sync?'), findsNothing);
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(
+      tester.widget<Switch>(find.byKey(const Key('settings_auto_sync_switch'))).value,
+      isFalse,
+    );
     expect(harness.prefs.autoSyncEnabled, isFalse);
     expect(await harness.credentialStore.readCredentials(), isNull);
     expect(find.text('Auto-sync disabled.'), findsOneWidget);

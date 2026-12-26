@@ -9,6 +9,7 @@ abstract final class NotificationChannels {
   static const String paymentsId = 'payments';
   static const String examsId = 'exams';
   static const String syncId = 'sync';
+  static const String clubsId = 'clubs';
 
   static const AndroidNotificationChannel notices = AndroidNotificationChannel(
     noticesId,
@@ -46,6 +47,13 @@ abstract final class NotificationChannels {
     importance: Importance.low,
   );
 
+  static const AndroidNotificationChannel clubs = AndroidNotificationChannel(
+    clubsId,
+    'Club announcements',
+    description: 'Posters, events, and updates from AUST clubs you follow.',
+    importance: Importance.high,
+  );
+
   static const List<AndroidNotificationChannel> all =
       <AndroidNotificationChannel>[
     notices,
@@ -53,6 +61,7 @@ abstract final class NotificationChannels {
     payments,
     exams,
     sync,
+    clubs,
   ];
 
   static AndroidNotificationChannel byId(String id) {
