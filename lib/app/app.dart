@@ -13,6 +13,8 @@ import '../features/clubs/presentation/coordinator_providers.dart';
 import 'providers.dart';
 import 'router.dart';
 
+
+>>>>>>> Stashed changes
 class IumsApp extends ConsumerStatefulWidget {
   const IumsApp({super.key});
 
