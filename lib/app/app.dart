@@ -10,10 +10,6 @@ import '../design/theme/app_theme.dart';
 import 'providers.dart';
 import 'router.dart';
 
-<<<<<<< Updated upstream
-=======
-//Newtone more naiiiii......
-// aj theke ami ei repo te kamla dibo
 
 >>>>>>> Stashed changes
 class IumsApp extends ConsumerStatefulWidget {
