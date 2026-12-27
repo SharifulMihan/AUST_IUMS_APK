@@ -14,6 +14,7 @@ class RoutineClass {
     required this.instructor,
     required this.classType,
     required this.colorIndex,
+    this.groupTag = '',
   });
 
   final int dayIndex;
@@ -25,6 +26,24 @@ class RoutineClass {
   final String instructor;
   final String classType;
   final int colorIndex;
+  final String groupTag;
+
+  String get subgroup {
+    final tag = groupTag.trim().toUpperCase();
+    return RegExp(r'^[A-Z][12]$').hasMatch(tag) ? tag : '';
+  }
+
+  String get track {
+    final tag = groupTag.trim();
+    if (tag.isEmpty ||
+        tag.contains('/') ||
+        RegExp(r'^[A-Za-z][12]?$').hasMatch(tag)) {
+      return '';
+    }
+    return tag
+        .replaceFirst(RegExp(r'_?Gr-\d+$', caseSensitive: false), '')
+        .replaceFirst(RegExp(r'^DWM [AB]$'), 'DWM');
+  }
 
   String get startTimeLabel => _formatMinutes(startMinutes);
   String get endTimeLabel => _formatMinutes(endMinutes);
@@ -227,6 +246,14 @@ class RoutineClass {
       startMinutes: startMinutes,
       endMinutes: endMinutes,
       courseCode: courseCode,
+      groupTag: JsonParse.asString(
+        json['groupTag'] ??
+            json['labGroup'] ??
+            json['subgroup'] ??
+            json['major'] ??
+            json['g'] ??
+            (RegExp(r'^[A-Za-z][12]$').hasMatch(section.trim()) ? section : null),
+      ),
       courseTitle: courseTitle,
       room: roomLabel,
       instructor: instructor,
@@ -238,16 +265,17 @@ class RoutineClass {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'dayIndex': dayIndex,
-        'startMinutes': startMinutes,
-        'endMinutes': endMinutes,
-        'courseCode': courseCode,
-        'courseTitle': courseTitle,
-        'room': room,
-        'instructor': instructor,
-        'classType': classType,
-        'colorIndex': colorIndex,
-      };
+    'dayIndex': dayIndex,
+    'startMinutes': startMinutes,
+    'endMinutes': endMinutes,
+    'courseCode': courseCode,
+    'courseTitle': courseTitle,
+    'room': room,
+    'instructor': instructor,
+    'classType': classType,
+    'colorIndex': colorIndex,
+    'groupTag': groupTag,
+  };
 }
 
 /// Picks the active or next upcoming class for today's schedule.
@@ -268,4 +296,83 @@ RoutineClass? findHighlightClass(
     }
   }
   return null;
+}
+
+class RoutineSelection {
+  const RoutineSelection({this.lab, this.tracks = const {}});
+  final String? lab; // null uses the profile, empty string includes all.
+  final Set<String> tracks;
+
+  List<RoutineClass> apply(List<RoutineClass> slots, {String? automaticLab}) {
+    final group = lab ?? automaticLab;
+    final filterLab =
+        group != null &&
+        group.isNotEmpty &&
+        slots.any((s) => s.subgroup == group);
+    final filterTracks =
+        tracks.isNotEmpty && slots.any((s) => tracks.contains(s.track));
+    final seen = <Object>{};
+    return slots.where((s) {
+      if (s.dayIndex < 0 ||
+          s.dayIndex > 6 ||
+          s.startMinutes < 0 ||
+          s.endMinutes > 1440 ||
+          s.startMinutes >= s.endMinutes) {
+        return false;
+      }
+      if (filterLab && s.subgroup.isNotEmpty && s.subgroup != group) {
+        return false;
+      }
+      if (filterTracks && s.track.isNotEmpty && !tracks.contains(s.track)) {
+        return false;
+      }
+      return seen.add((
+        s.dayIndex,
+        s.startMinutes,
+        s.endMinutes,
+        s.courseCode,
+        s.courseTitle,
+        s.instructor,
+        s.room,
+        s.groupTag,
+        s.classType,
+      ));
+    }).toList();
+  }
+}
+
+/// Assign half-open intervals to reusable columns within each overlap cluster.
+Map<Object, ({int column, int count})> splitRoutineOverlaps(
+  List<({Object id, int start, int end})> input,
+) {
+  final items = input.where((v) => v.start >= 0 && v.end > v.start).toList()
+    ..sort(
+      (a, b) => a.start != b.start
+          ? a.start.compareTo(b.start)
+          : b.end.compareTo(a.end),
+    );
+  final result = <Object, ({int column, int count})>{};
+  final cluster = <Object, int>{};
+  final ends = <int>[];
+  void flush() {
+    for (final entry in cluster.entries) {
+      result[entry.key] = (column: entry.value, count: ends.length);
+    }
+    cluster.clear();
+    ends.clear();
+  }
+
+  for (final item in items) {
+    if (ends.every((end) => end <= item.start)) flush();
+    var column = ends.indexWhere((end) => end <= item.start);
+    if (column == -1) {
+      column = ends.length;
+      ends.add(item.end);
+    } else {
+      ends[column] = item.end;
+    }
+    cluster[item.id] = column;
+  }
+  flush();
+  return result;
 }

@@ -13,13 +13,13 @@ import 'amraust_intro_animation.dart';
 /// Animated Amraust splash screen (`01-splash`).
 ///
 /// Green in light mode, true black in dark mode. Waits for the splash page and
-/// logo assets to finish decoding/painting before starting the 2.5-second
+/// logo assets to finish decoding/painting before starting the 2-second
 /// intro motion so low-end phones still see the full animation.
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
   /// Total duration of the intro motion graphics once playback starts.
-  static const Duration introDuration = Duration(milliseconds: 2500);
+  static const Duration introDuration = Duration(seconds: 2);
 
   /// Brief settle delay after first painted frame before starting motion so
   /// cold-start launch window handoff and shader compilation finish cleanly.
@@ -37,7 +37,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   bool _introStarted = false;
   bool _hasNavigated = false;
   bool _reducedMotion = false;
-  AppSessionState? _initialSession;
+  int? _pinSessionRevision;
+  String? _pinStudentId;
   bool _needsSetup = false;
 
   @override
@@ -51,13 +52,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final initial = ref.read(appSessionProvider);
-      _initialSession = initial;
       if (initial.isAuthenticated && !initial.isDemo) {
-        final prefs = ref.read(appPreferencesProvider);
-        final studentId = normalizeStudentAccountId(initial.studentId) ??
-            normalizeStudentAccountId(initial.identity?.studentId) ??
-            normalizeStudentAccountId(prefs?.lastStudentId) ??
-            CgpaPinStore.defaultAccountKey;
+        final studentId = _pinAccountId(initial);
+        _pinSessionRevision = initial.sessionRevision;
+        _pinStudentId = studentId;
         unawaited(
           shouldSetUpCgpaPin(
             ref.read(cgpaPinStoreProvider),
@@ -65,9 +63,20 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
           ).then((value) => _needsSetup = value),
         );
       }
+      if (initial.isAuthenticated) {
+        // Home reads this same provider, so it can reuse the result or the
+        // in-flight request when the intro finishes.
+        ref.read(profileProvider.future).ignore();
+      }
       unawaited(_beginWhenSplashReady());
     });
   }
+
+  String _pinAccountId(AppSessionState session) =>
+      normalizeStudentAccountId(session.studentId) ??
+      normalizeStudentAccountId(session.identity?.studentId) ??
+      normalizeStudentAccountId(ref.read(appPreferencesProvider)?.lastStudentId) ??
+      CgpaPinStore.defaultAccountKey;
 
   Future<void> _beginWhenSplashReady() async {
     await AmraustIntroAnimation.precacheAssets(context);
@@ -104,9 +113,12 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       context.go('/login');
       return;
     }
-    final initial = _initialSession;
+    // The profile can enrich the session during the intro without changing
+    // the account whose PIN we checked.
+    final samePinAccount = session.sessionRevision == _pinSessionRevision &&
+        _pinAccountId(session) == _pinStudentId;
     final shouldSetup = !session.isDemo &&
-        (initial != null && session == initial
+        (samePinAccount
             ? _needsSetup
             : ref.read(needsCgpaPinSetupProvider));
     ref.read(needsCgpaPinSetupProvider.notifier).state = shouldSetup;

@@ -10,6 +10,7 @@ import '../../firebase_options.dart';
 import '../notifications/exam_notification_service.dart';
 import '../remote_config/data_manifest_service.dart';
 import '../storage/app_preferences.dart';
+import '../update/app_update_models.dart';
 import 'topic_names.dart';
 
 /// Top-level background FCM entrypoint registered in `main.dart`.
@@ -28,24 +29,13 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     // Background isolates otherwise retain old session and preferences.
     await sp.reload();
     final prefs = AppPreferences(sp);
-    final type = (message.data['type'] ?? '').toString().trim().toLowerCase();
-    if (type == PushMessageTypes.dataUpdated) {
-      await DataManifestService(prefs: prefs).refresh(force: true);
-      return;
-    }
-    // Older Worker payloads are still displayed by Play Services.
-    if (message.notification != null) return;
-    final uid = PushService._defaultCurrentUid();
-    if (type == PushMessageTypes.quizNew && uid == null) return;
-    final decision = PushService.evaluateForegroundMessage(
-      data: message.data,
-      prefs: prefs.notificationPreferences,
-      currentUid: uid,
-      canDisplay: PushService._matchesActiveSession(prefs, message.data),
+    final push = PushService(
+      notificationService: ExamNotificationService(),
+      prefs: prefs,
+      onDataUpdated: () =>
+          DataManifestService(prefs: prefs).refresh(force: true),
     );
-    if (decision.shouldDisplay) {
-      await PushService._display(ExamNotificationService(), message, decision);
-    }
+    await push.receive(message, background: true);
   } catch (_) {}
 }
 
@@ -59,7 +49,7 @@ abstract interface class PushTopicTransport {
 
 class FirebasePushTopicTransport implements PushTopicTransport {
   FirebasePushTopicTransport({FirebaseMessaging? messaging})
-      : _messaging = messaging ?? FirebaseMessaging.instance;
+    : _messaging = messaging ?? FirebaseMessaging.instance;
 
   final FirebaseMessaging _messaging;
 
@@ -122,7 +112,8 @@ class PushService {
   bool _subscribedAllUsers = false;
   final String? Function() _currentUidProvider;
   void Function(String route)? _onNavigateRoute;
-  Future<void> Function()? _onDataUpdated;
+  Future<DataRefreshResult?> Function()? _onDataUpdated;
+  void Function()? _onWithdrawal;
   void Function()? _onFcmUnavailable;
 
   StreamSubscription<RemoteMessage>? _onMessageSub;
@@ -161,10 +152,12 @@ class PushService {
 
   void configureHandlers({
     void Function(String route)? onNavigateRoute,
-    Future<void> Function()? onDataUpdated,
+    Future<DataRefreshResult?> Function()? onDataUpdated,
+    void Function()? onWithdrawal,
     void Function()? onFcmUnavailable,
   }) {
     if (onNavigateRoute != null) _onNavigateRoute = onNavigateRoute;
+    _onWithdrawal = onWithdrawal;
     if (onDataUpdated != null) _onDataUpdated = onDataUpdated;
     if (onFcmUnavailable != null) _onFcmUnavailable = onFcmUnavailable;
   }
@@ -182,7 +175,8 @@ class PushService {
     final channelId = PushDeepLink.channelForType(type);
     final route = PushDeepLink.resolveFromData(data);
 
-    if (type == PushMessageTypes.dataUpdated) {
+    if (type == PushMessageTypes.dataUpdated ||
+        type == PushMessageTypes.syncNudge) {
       return ForegroundPushDecision(
         shouldDisplay: false,
         shouldRefreshData: true,
@@ -191,7 +185,9 @@ class PushService {
       );
     }
 
-    if (!canDisplay || type == PushMessageTypes.quizWithdrawn) {
+    if (!canDisplay ||
+        type == PushMessageTypes.quizWithdrawn ||
+        (type == PushMessageTypes.appUpdate && updateVersion(data) == null)) {
       return ForegroundPushDecision(
         shouldDisplay: false,
         shouldRefreshData: false,
@@ -250,15 +246,18 @@ class PushService {
         channelId: channelId,
         deepLinkRoute: route,
       );
-    } else if (type == PushMessageTypes.syncNudge && !prefs.syncUpdatesEnabled) {
+    }
+
+    if (type == PushMessageTypes.appUpdate) {
       return ForegroundPushDecision(
-        shouldDisplay: false,
+        shouldDisplay: true,
         shouldRefreshData: false,
         channelId: channelId,
+        title: 'App update available',
+        body: 'Check for ${updateVersion(data)} in Amraust.',
         deepLinkRoute: route,
       );
     }
-
     final title = (notificationTitle ?? data['title'] ?? '').toString().trim();
     final body = (notificationBody ?? data['body'] ?? '').toString().trim();
 
@@ -289,6 +288,20 @@ class PushService {
       }
     });
 
+    try {
+      await _notificationService.initialize();
+
+      final launch = await _notificationService.plugin
+          .getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp == true &&
+          _prefs?.isSignedIn == true &&
+          _prefs?.isDemoMode == false) {
+        final route = PushDeepLink.resolveFromLocalPayload(
+          launch?.notificationResponse?.payload,
+        );
+        if (route != null) _onNavigateRoute?.call(route);
+      }
+    } catch (_) {}
     final transport = _resolveTransport();
     if (transport == null) {
       _fcmAvailable = false;
@@ -311,15 +324,17 @@ class PushService {
 
     try {
       final messaging = FirebaseMessaging.instance;
-      _onMessageSub = FirebaseMessaging.onMessage.listen(_handleForeground);
-      _onOpenedAppSub =
-          FirebaseMessaging.onMessageOpenedApp.listen(_handleNotificationTap);
+      _onMessageSub = FirebaseMessaging.onMessage.listen(receive);
+      _onOpenedAppSub = FirebaseMessaging.onMessageOpenedApp.listen(
+        _handleNotificationTap,
+      );
       // Standard Android FCM registration (matches getToken() above).
       // ignore: deprecated_member_use
       _onTokenRefreshSub = messaging.onTokenRefresh.listen((_) {
         unawaited(
           syncTopics(
-            prefs: _lastPrefs ??
+            prefs:
+                _lastPrefs ??
                 _prefs?.notificationPreferences ??
                 const NotificationPreferences.defaults(),
             sectionKey: _lastSectionKey,
@@ -332,17 +347,6 @@ class PushService {
       final initial = await messaging.getInitialMessage();
       if (initial != null) {
         _handleNotificationTap(initial);
-      } else {
-        final launch = await _notificationService.plugin
-            .getNotificationAppLaunchDetails();
-        if (launch?.didNotificationLaunchApp == true &&
-            _prefs?.isSignedIn == true &&
-            _prefs?.isDemoMode == false) {
-          final route = PushDeepLink.resolveFromLocalPayload(
-            launch?.notificationResponse?.payload,
-          );
-          if (route != null) _onNavigateRoute?.call(route);
-        }
       }
     } catch (_) {}
 
@@ -353,7 +357,8 @@ class PushService {
           initialFollowedClubIds ??
           _prefs?.followedClubIds ??
           AppPreferences.defaultFollowedClubIds,
-      prefs: _prefs?.notificationPreferences ??
+      prefs:
+          _prefs?.notificationPreferences ??
           const NotificationPreferences.defaults(),
       forceResubscribe: true,
     );
@@ -470,7 +475,8 @@ class PushService {
   ) {
     if (prefs == null || !prefs.isSignedIn || prefs.isDemoMode) return false;
     final type = (data['type'] ?? '').toString().trim().toLowerCase();
-    if (type == PushMessageTypes.quizNew) {
+    if (type == PushMessageTypes.quizNew ||
+        type == PushMessageTypes.quizWithdrawn) {
       final incoming = TopicNames.forSection(data['sectionKey']?.toString());
       return incoming != null && incoming == prefs.desiredSectionTopic;
     }
@@ -481,7 +487,86 @@ class PushService {
     return true;
   }
 
-  Future<void> _handleForeground(RemoteMessage message) async {
+  static AppVersion? updateVersion(Map<String, dynamic> data) {
+    final version = data['version'];
+    if (version is! String ||
+        !RegExp(r'^v?\d{1,6}\.\d{1,6}\.\d{1,6}(?:\+\d{1,10})?$')
+            .hasMatch(version)) {
+      return null;
+    }
+    return AppVersion.tryParse(version);
+  }
+
+  static Future<bool> processWithdrawal(
+    ExamNotificationService service,
+    AppPreferences? prefs,
+    Map<String, dynamic> data,
+  ) async {
+    if (prefs == null ||
+        !_matchesActiveSession(prefs, data) ||
+        data['type'] != PushMessageTypes.quizWithdrawn) {
+      return false;
+    }
+    final id = data['quizId'];
+    if (id is! String || !RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(id)) {
+      return false;
+    }
+    final section = prefs.desiredSectionTopic!.substring(4);
+    await service.cancelQuiz('shared_${section}_$id');
+    await prefs.markWithdrawal(section, id);
+    return true;
+  }
+
+  static Future<void> notifyChanges(
+    ExamNotificationService service,
+    AppPreferences? prefs,
+    DataRefreshResult? result,
+  ) async {
+    if (prefs == null ||
+        !prefs.isSignedIn ||
+        prefs.isDemoMode ||
+        !prefs.notificationPreferences.syncUpdatesEnabled ||
+        result == null) {
+      return;
+    }
+    final routine = result.updatedKeys.contains(DataManifestService.keyRoutine);
+    final key = routine
+        ? DataManifestService.keyRoutine
+        : DataManifestService.keyCalendar;
+    final file = result.manifest?.files[key];
+    if (!result.updatedKeys.contains(key) ||
+        file == null ||
+        await service.areNotificationsEnabled() != true ||
+        !await prefs.claimAlert(
+          'sync',
+          '$key:${file.sha256}',
+          DateTime.now(),
+        )) {
+      return;
+    }
+    await service.showImmediate(
+      id: 5000001,
+      channelId: PushDeepLink.channelForType(PushMessageTypes.syncNudge),
+      title: routine ? 'Class routine updated' : 'Academic calendar updated',
+      body: 'Open Amraust to see the changes.',
+      payload: routine ? 'route:/routine' : 'route:/exams',
+    );
+  }
+
+  Future<void> receive(RemoteMessage message, {bool background = false}) async {
+    final type = message.data['type']?.toString().trim().toLowerCase();
+    if (type == PushMessageTypes.quizWithdrawn) {
+      if (await processWithdrawal(_notificationService, _prefs, message.data)) {
+        if (background) {
+          await _prefs?.recordBackgroundChange('quizzes');
+        } else {
+          _onWithdrawal?.call();
+        }
+      }
+      return;
+    }
+    final uid = _currentUidProvider();
+    if (background && type == PushMessageTypes.quizNew && uid == null) return;
     final decision = evaluateForegroundMessage(
       data: message.data,
       prefs:
@@ -489,13 +574,20 @@ class PushService {
           const NotificationPreferences.defaults(),
       notificationTitle: message.notification?.title,
       notificationBody: message.notification?.body,
-      currentUid: _currentUidProvider(),
+      currentUid: uid,
       canDisplay: _matchesActiveSession(_prefs, message.data),
     );
     if (decision.shouldRefreshData) {
-      await _onDataUpdated?.call();
-    } else if (decision.shouldDisplay) {
-      await _display(_notificationService, message, decision);
+      final result = await _onDataUpdated?.call();
+      if (background && result != null) {
+        for (final key in result.updatedKeys) {
+          await _prefs?.recordBackgroundChange(key);
+        }
+      }
+      await notifyChanges(_notificationService, _prefs, result);
+    } else if (decision.shouldDisplay &&
+        (!background || message.notification == null)) {
+      await _display(_notificationService, message, decision, _prefs);
     }
   }
 
@@ -503,12 +595,26 @@ class PushService {
     ExamNotificationService service,
     RemoteMessage message,
     ForegroundPushDecision decision,
-  ) {
+    AppPreferences? prefs,
+  ) async {
+    final update =
+        message.data['type'].toString().trim().toLowerCase() ==
+        PushMessageTypes.appUpdate;
+    if (update &&
+        (prefs == null ||
+            await service.areNotificationsEnabled() != true ||
+            !await prefs.claimAlert(
+              'update',
+              updateVersion(message.data).toString(),
+              DateTime.now(),
+            ))) {
+      return;
+    }
     final id =
         (message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch) &
         0x7FFFFFFF;
     return service.showImmediate(
-      id: id,
+      id: update ? 5000002 : id,
       channelId: decision.channelId,
       title: decision.title,
       body: decision.body,
@@ -520,6 +626,11 @@ class PushService {
 
   void _handleNotificationTap(RemoteMessage message) {
     if (!_matchesActiveSession(_prefs, message.data)) return;
+    if (message.data['type'] == PushMessageTypes.appUpdate &&
+        (updateVersion(message.data) == null ||
+            !_prefs!.notificationPreferences.appUpdatesEnabled)) {
+      return;
+    }
     final route = PushDeepLink.resolveFromData(message.data);
     if (route != null) {
       _onNavigateRoute?.call(route);

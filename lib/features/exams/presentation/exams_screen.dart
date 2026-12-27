@@ -125,7 +125,7 @@ class ExamsScreen extends ConsumerWidget {
   ) async {
     final now = DateTime.now();
     final routine =
-        ref.read(routineProvider).valueOrNull ?? const <RoutineClass>[];
+        ref.read(selectedRoutineProvider).valueOrNull ?? const <RoutineClass>[];
     final courseOptions = _buildCourseOptions(routine, now);
 
     final identity = ref.read(appIdentityProvider);
@@ -249,6 +249,9 @@ class ExamsScreen extends ConsumerWidget {
     SharedQuizActions.showQuizOptionsDialog(
       context: context,
       quiz: quiz,
+      onEdit: !quiz.isShared || quiz.isMine
+          ? () => SharedQuizActions.editQuiz(context, ref, quiz)
+          : null,
       onDelete: quiz.isShared
           ? null
           : () => ref.read(scheduledQuizzesProvider.notifier).removeQuiz(quiz.id),

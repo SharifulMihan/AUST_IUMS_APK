@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../core/errors/app_failure.dart';
 import '../core/cache/snapshot_cache.dart';
 import '../core/cache/sync_policy.dart';
 import '../core/identity/app_identity.dart';
@@ -834,11 +835,60 @@ final routineProvider = FutureProvider<List<RoutineClass>>((ref) {
   return ref.watch(iumsRepositoryProvider).fetchRoutine();
 });
 
+class RoutineFilters extends Notifier<RoutineSelection> {
+  String? _key;
+  @override
+  RoutineSelection build() {
+    final session = ref.watch(appSessionProvider);
+    final section = ref.watch(sectionKeyProvider);
+    final id = session.studentId ?? session.identity?.studentId;
+    _key = section != null && id != null ? '${id}_$section' : null;
+    final stored = _key == null
+        ? null
+        : ref.watch(appPreferencesProvider)?.routineFilters(_key!);
+    if (stored == null || stored.isEmpty) return const RoutineSelection();
+    return RoutineSelection(
+      lab: stored.first == 'auto' ? null : stored.first,
+      tracks: stored.skip(1).toSet(),
+    );
+  }
+
+  void select(RoutineSelection value) {
+    state = value;
+    if (_key != null) {
+      unawaited(
+        ref.read(appPreferencesProvider)?.saveRoutineFilters(_key!, [
+          value.lab ?? 'auto',
+          ...value.tracks,
+        ]),
+      );
+    }
+  }
+}
+
+final routineFiltersProvider =
+    NotifierProvider<RoutineFilters, RoutineSelection>(RoutineFilters.new);
+final selectedRoutineProvider = Provider<AsyncValue<List<RoutineClass>>>((ref) {
+  final selection = ref.watch(routineFiltersProvider);
+  final profile = ref.watch(profileProvider).valueOrNull;
+  final identity = ref.watch(appSessionProvider).identity;
+  final automaticLab = profile != null
+      ? RoutineCatalog.detectLabGroup(profile)
+      : RegExp(r'\b[A-Z][12]\b')
+            .firstMatch(identity?.section.toUpperCase() ?? '')
+            ?.group(0);
+  return ref
+      .watch(routineProvider)
+      .whenData((slots) => selection.apply(slots, automaticLab: automaticLab));
+});
+
 /// Injectable clock for [RoutineScreen] so tests and screenshot tooling can
 /// deterministically render live/completed class timing states.
 final routineClockProvider = Provider<DateTime Function()>(
   (ref) => DateTime.now,
 );
+
+final paymentPermissionRevisionProvider = StateProvider<int>((ref) => 0);
 
 final paymentsProvider = FutureProvider<PaymentSummary>((ref) {
   ref.watch(
@@ -1027,17 +1077,6 @@ class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
     final list = ScheduledQuiz.decodeList(raw).toList()
       ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
 
-    // Avoid wiping pinned/shared quiz alarms with a private-only sync when an
-    // authenticated session is active (homeQuizzesProvider drives the merged sync).
-    if (!session.isAuthenticated && resolvedId != 'guest') {
-      final majorExams =
-          ref.read(academicCalendarProvider).valueOrNull?.majorExams;
-      unawaited(
-        ref
-            .read(examNotificationServiceProvider)
-            .syncReminders(quizzes: list, majorExams: majorExams),
-      );
-    }
     return list;
   }
 
@@ -1053,9 +1092,11 @@ class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
       );
     }
     final session = ref.read(appSessionProvider);
-    if (!session.isAuthenticated || session.isDemo) {
-      final majorExams =
-          ref.read(academicCalendarProvider).valueOrNull?.majorExams;
+    if (session.isDemo) {
+      final majorExams = ref
+          .read(academicCalendarProvider)
+          .valueOrNull
+          ?.majorExams;
       await ref
           .read(examNotificationServiceProvider)
           .syncReminders(quizzes: sorted, majorExams: majorExams);
@@ -1065,6 +1106,26 @@ class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
   Future<void> addQuiz(ScheduledQuiz quiz) async {
     await ref.read(examNotificationServiceProvider).requestPermission();
     await _persist(<ScheduledQuiz>[...state, quiz]);
+  }
+
+  Future<void> editPrivateQuiz(
+    ScheduledQuiz original,
+    ScheduledQuiz next,
+  ) async {
+    final index = state.indexWhere((q) => q.id == original.id && !q.isShared);
+    if (index < 0 ||
+        next.id != original.id ||
+        next.isShared ||
+        state[index].dateTime != original.dateTime ||
+        state[index].room != original.room ||
+        state[index].topic != original.topic ||
+        !original.isUpcomingAt(DateTime.now()) ||
+        !next.isUpcomingAt(DateTime.now())) {
+      throw const ServerFailure(
+        'This quiz changed or expired. Reopen it to continue.',
+      );
+    }
+    await _persist([...state]..[index] = next);
   }
 
   Future<void> removeQuiz(String id) async {
@@ -1239,6 +1300,7 @@ final sharedQuizRepositoryProvider = Provider<SharedQuizRepository?>((ref) {
   try {
     if (Firebase.apps.isEmpty) return null;
     return SharedQuizRepository(
+      prefs: ref.watch(appPreferencesProvider),
       coordinator: ref.watch(userSectionCoordinatorProvider),
     );
   } catch (_) {
@@ -1257,10 +1319,11 @@ final sectionSharedQuizzesProvider = StreamProvider<List<SharedQuizDoc>>((
   }
 
   final prefs = ref.watch(appPreferencesProvider);
+  final withdrawn = prefs?.withdrawnQuizIds(sectionKey) ?? const <String>{};
   final cutoff = DateTime.now().subtract(const Duration(minutes: 5));
   final cached = prefs
           ?.getCachedSharedQuizzes(sectionKey)
-          .where((q) => q.isActive && q.dateTime.isAfter(cutoff))
+          .where((q) => q.isActive && !withdrawn.contains(q.id) && q.dateTime.isAfter(cutoff))
           .toList(growable: false) ??
       const <SharedQuizDoc>[];
   if (cached.isNotEmpty) {
@@ -1298,16 +1361,15 @@ final homeQuizzesProvider = Provider<List<ScheduledQuiz>>((ref) {
 
   // Keep local countdown alarms synced with the merged visible list (including
   // classmates' shared quizzes only when the quizzes notification toggle is on,
-  // while always keeping private and pinned quizzes scheduled).
+  // while keeping private quizzes scheduled).
   final session = ref.read(appSessionProvider);
   if (session.isAuthenticated && !session.isDemo) {
     final notifPrefs = ref.watch(notificationPrefsProvider);
     final reminderQuizzes = merged
         .where(
           (q) =>
-              q.isPinned ||
-              q.source != QuizSource.shared ||
-              notifPrefs.quizzesEnabled,
+              !q.wasRemovedByPoster &&
+              (q.source == QuizSource.private || notifPrefs.quizzesEnabled),
         )
         .toList(growable: false);
     final majorExams =

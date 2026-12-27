@@ -97,8 +97,9 @@ abstract final class PushDeepLink {
     switch (type) {
       case PushMessageTypes.notice:
         return '/notices';
-      case PushMessageTypes.quizNew:
       case PushMessageTypes.quizWithdrawn:
+        return null;
+      case PushMessageTypes.quizNew:
         final quizId = (data['quizId'] ?? data['id'] ?? '').toString().trim();
         if (quizId.isNotEmpty) {
           return '/home?quiz=${Uri.encodeQueryComponent(quizId)}';

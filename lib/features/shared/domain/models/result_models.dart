@@ -283,6 +283,49 @@ abstract final class CgpaCalculator {
     'F': 0.00,
   };
 
+  /// Required weighted average on new credits, before rounding for display.
+  static ({double? average, double maximum, String? uniformGrade}) solveGoal({
+    required double currentCgpa,
+    required double completedCredits,
+    required double target,
+    required double remaining,
+    double ceiling = 4,
+  }) {
+    if (![
+          currentCgpa,
+          completedCredits,
+          target,
+          remaining,
+          ceiling,
+        ].every((v) => v.isFinite) ||
+        currentCgpa < 0 ||
+        currentCgpa > 4 ||
+        completedCredits < 0 ||
+        target < 0 ||
+        target > 4 ||
+        remaining < 0 ||
+        !austScale.values.contains(ceiling) ||
+        !(completedCredits * 4 + remaining * 4).isFinite ||
+        completedCredits + remaining <= 0) {
+      throw const FormatException('Check your CGPA and credit values.');
+    }
+    final total = completedCredits + remaining;
+    final points = currentCgpa * completedCredits;
+    final maximum = (points + remaining * ceiling) / total;
+    if (target > maximum + 1e-10) {
+      return (average: null, maximum: maximum, uniformGrade: null);
+    }
+    final required = remaining == 0
+        ? 0.0
+        : ((target * total - points) / remaining)
+              .clamp(0.0, ceiling)
+              .toDouble();
+    final letter = austScale.entries
+        .lastWhere((g) => g.value + 1e-10 >= required)
+        .key;
+    return (average: required, maximum: maximum, uniformGrade: letter);
+  }
+
   static bool isPublishedGrade(String letter) {
     return austScale.containsKey(letter.trim().toUpperCase());
   }

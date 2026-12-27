@@ -6,6 +6,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../design/tokens/app_tokens.dart';
 import '../../features/exams/domain/exam_models.dart';
+import '../../features/shared/domain/models/payment_models.dart';
 import 'notification_channels.dart';
 
 /// A planned local push notification (pure value object for deterministic testing).
@@ -160,6 +161,47 @@ abstract final class ExamNotificationPlanner {
   }
 }
 
+abstract final class PaymentReminderPlanner {
+  // An alarm covers every fee due on the same Dhaka calendar day.
+  static List<PlannedExamNotification> plan(
+    PaymentSummary summary,
+    DateTime now,
+  ) {
+    final alarms = <int, PlannedExamNotification>{};
+    if (!summary.hasDues) return [];
+    for (final payment in summary.records) {
+      if (payment.status != PaymentStatus.due || payment.amountBdt <= 0) {
+        continue;
+      }
+      final due = payment.dueDate;
+      if (due == null) continue;
+      final date = DateTime.utc(due.year, due.month, due.day);
+      for (final days in [7, 3, 1]) {
+        // Bangladesh standard time is UTC+6. Preserve calendar dates on travel.
+        final when = date
+            .subtract(Duration(days: days))
+            .add(const Duration(hours: 3));
+        if (!when.isAfter(now)) continue;
+        final id =
+            4000000 +
+            date.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay * 10 +
+            days;
+        alarms[id] = PlannedExamNotification(
+          id: id,
+          title: days == 1
+              ? 'Payment due tomorrow'
+              : 'Payment due in $days days',
+          body: 'Check Payments for your latest balance.',
+          scheduledAt: when,
+          payload: 'payment:due',
+        );
+      }
+    }
+    return alarms.values.toList()
+      ..sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
+  }
+}
+
 /// Manages local Android notifications and shared channel registration for
 /// upcoming major exams and student-scheduled quizzes.
 class ExamNotificationService {
@@ -170,6 +212,7 @@ class ExamNotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
+  Future<void>? _initializing;
   bool _tzInitialized = false;
   Future<void> _serialQueue = Future<void>.value();
   void Function(String? payload)? _onTapPayload;
@@ -187,8 +230,14 @@ class ExamNotificationService {
     return next;
   }
 
-  Future<void> initialize() async {
-    if (_initialized || kIsWeb) return;
+  Future<void> initialize() {
+    if (_initialized || kIsWeb) return Future<void>.value();
+    return _initializing ??= _initialize().whenComplete(() {
+      _initializing = null;
+    });
+  }
+
+  Future<void> _initialize() async {
     try {
       if (!_tzInitialized) {
         tz_data.initializeTimeZones();
@@ -385,6 +434,74 @@ class ExamNotificationService {
         }
       });
 
+  Future<void> syncPayments({
+    required bool enabled,
+    required Future<PaymentSummary?> Function() readFresh,
+    required bool Function() stillCurrent,
+  }) => _enqueue(() async {
+    await initialize();
+    if (!_initialized || !stillCurrent()) return;
+    final permission = enabled ? await areNotificationsEnabled() : false;
+    if (permission == null) return;
+    final allowed = permission;
+    final summary = allowed ? await readFresh() : null;
+    // A missing or stale snapshot cannot establish that a bill was paid.
+    if (allowed && summary == null) return;
+    final plan = summary == null
+        ? <PlannedExamNotification>[]
+        : PaymentReminderPlanner.plan(summary, DateTime.now());
+    final pending = await _plugin.pendingNotificationRequests();
+    if (!stillCurrent()) return;
+    final desired = plan.map((item) => item.id).toSet();
+    final scheduled = <int>{};
+    for (final request in pending) {
+      if (request.payload != 'payment:due') continue;
+      if (desired.contains(request.id)) {
+        scheduled.add(request.id);
+      } else {
+        try {
+          await _plugin.cancel(request.id);
+        } catch (_) {}
+      }
+    }
+    const channel = NotificationChannels.payments;
+    for (final item in plan) {
+      if (!stillCurrent()) return;
+      if (scheduled.contains(item.id)) continue;
+      try {
+        await _plugin.zonedSchedule(
+          item.id,
+          item.title,
+          item.body,
+          tz.TZDateTime.from(item.scheduledAt, tz.UTC),
+          NotificationDetails(
+            android: AndroidNotificationDetails(
+              channel.id,
+              channel.name,
+              channelDescription: channel.description,
+              importance: channel.importance,
+              icon: smallIconName,
+            ),
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: item.payload,
+        );
+      } catch (_) {
+        /* Retry missing alarms on the next reconciliation. */
+      }
+    }
+  });
+
+  Future<void> cancelQuiz(String id) => _enqueue(() async {
+    await initialize();
+    if (!_initialized) return;
+    for (final alarm in await _plugin.pendingNotificationRequests()) {
+      if (alarm.payload == 'quiz:$id') await _plugin.cancel(alarm.id);
+    }
+  });
+
   static int clubReminderNotificationId(String postId) {
     // Disjoint from exam/quiz IDs [1000..999999] and immediate quiz confirmations [2000000..2899999].
     return 3000000 + (ExamNotificationPlanner._stableQuizHash(postId) % 900000);
@@ -454,11 +571,12 @@ class ExamNotificationService {
       });
 
   Future<void> clearAll() => _enqueue(() async {
-        if (kIsWeb) return;
-        try {
-          if (!_initialized) return;
-          _scheduledExamAndQuizIds.clear();
-          await _plugin.cancelAll();
-        } catch (_) {}
-      });
+    if (kIsWeb) return;
+    try {
+      await initialize();
+      if (!_initialized) return;
+      _scheduledExamAndQuizIds.clear();
+      await _plugin.cancelAll();
+    } catch (_) {}
+  });
 }

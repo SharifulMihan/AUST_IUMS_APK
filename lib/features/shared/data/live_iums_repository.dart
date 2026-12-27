@@ -595,7 +595,10 @@ class LiveIumsRepository implements IumsRepository {
 
       try {
         final catalog = await _routineCatalog.loadCatalog();
-        final catalogSlots = catalog.findRoutineForProfile(profile);
+        final catalogSlots = catalog.findRoutineForProfile(
+          profile,
+          allGroups: true,
+        );
         if (catalogSlots != null && catalogSlots.isNotEmpty) {
           return catalogSlots;
         }
@@ -617,7 +620,7 @@ class LiveIumsRepository implements IumsRepository {
     final studentId = await _resolveStudentId();
 
     final records = <PaymentRecord>[];
-    final seenKeys = <String>{};
+    final indices = <String, int>{};
 
     void addRecords(List<Map<String, dynamic>> entries, PaymentStatus status) {
       for (final raw in entries) {
@@ -625,8 +628,16 @@ class LiveIumsRepository implements IumsRepository {
         final receipt = record.receiptNo?.trim();
         final key = (receipt != null && receipt.isNotEmpty)
             ? 'receipt:$receipt'
-            : '${record.id}_${record.title}_${record.amountBdt}';
-        if (seenKeys.add(key)) records.add(record);
+            : record.id != 'PAY'
+            ? 'id:${record.id}'
+            : '${record.semester}_${record.title}_${record.amountBdt}_${record.dueDateLabel}';
+        final previous = indices[key];
+        if (previous == null) {
+          indices[key] = records.length;
+          records.add(record);
+        } else if (record.status == PaymentStatus.paid) {
+          records[previous] = record;
+        }
       }
     }
 

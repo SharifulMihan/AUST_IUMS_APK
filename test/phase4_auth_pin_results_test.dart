@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:aust_iums/app/providers.dart';
+import 'package:aust_iums/core/identity/app_identity.dart';
 import 'package:aust_iums/core/security/biometric_auth_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
@@ -222,7 +223,7 @@ void main() {
 
   group('Authenticated splash routing', () {
     for (final scenario in ['returning', 'new', 'slow']) {
-      testWidgets('$scenario student leaves splash at 2.5 seconds', (tester) async {
+      testWidgets('$scenario student leaves splash at 2 seconds', (tester) async {
         final prefs = await _makePrefs();
         await prefs.setLastStudentId('20230104088');
         final pending = Completer<({int status, Map<String, dynamic> data})>();
@@ -250,6 +251,13 @@ void main() {
             appPreferencesProvider.overrideWithValue(prefs),
             initialAccessTokenProvider.overrideWithValue('test-session'),
             onlineCgpaPinStoreProvider.overrideWithValue(store),
+            profileProvider.overrideWith((ref) async {
+              final profile = await const DemoIumsRepository().fetchProfile();
+              await ref
+                  .read(appSessionProvider.notifier)
+                  .saveIdentity(AppIdentity.fromProfile(profile));
+              return profile;
+            }),
           ],
           child: MaterialApp.router(routerConfig: router),
         ));
@@ -280,6 +288,7 @@ void main() {
           ),
         );
         expect(find.byType(SplashScreen), findsOneWidget);
+        expect(prefs.appIdentity?.studentId, '20230104088');
         await tester.pump(const Duration(milliseconds: 1));
         await tester.pumpAndSettle();
         expect(find.text(scenario == 'new' ? 'Setup' : 'Home'), findsOneWidget);

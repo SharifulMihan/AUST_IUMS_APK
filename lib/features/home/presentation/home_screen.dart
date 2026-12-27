@@ -116,7 +116,7 @@ class HomeScreen extends ConsumerWidget {
     final profileAsync = ref.watch(profileProvider);
     final photoBytes = ref.watch(profilePhotoProvider).valueOrNull;
     final paymentsAsync = ref.watch(paymentsProvider);
-    final routineAsync = ref.watch(routineProvider);
+    final routineAsync = ref.watch(selectedRoutineProvider);
     final holidaysAsync = ref.watch(holidaysProvider);
     final unreadCount = ref.watch(totalUnreadNotificationsProvider);
     final followedPosters = ref.watch(followedPosterPostsProvider);

@@ -25,6 +25,7 @@ class SharedQuizDoc {
     required this.sectionKey,
     required this.subjectName,
     required this.topic,
+    this.room = '',
     required this.dateTime,
     required this.createdByUid,
     required this.status,
@@ -38,6 +39,7 @@ class SharedQuizDoc {
   final String sectionKey;
   final String subjectName;
   final String topic;
+  final String room;
   final DateTime dateTime;
   final String createdByUid;
   final String status; // 'active' | 'withdrawn'
@@ -63,6 +65,7 @@ class SharedQuizDoc {
       subjectName: subjectName,
       dateTime: dateTime,
       topic: topic,
+      room: room,
       source: isPinned ? QuizSource.pinned : QuizSource.shared,
       remoteId: id,
       sectionKey: sectionKey,
@@ -75,17 +78,18 @@ class SharedQuizDoc {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'sectionKey': sectionKey,
-        'subjectName': subjectName,
-        'topic': topic,
-        'dateTime': dateTime.toUtc().toIso8601String(),
-        'createdByUid': createdByUid,
-        'status': status,
-        'reportCount': reportCount,
-        'createdAt': createdAt?.toUtc().toIso8601String(),
-        'withdrawnAt': withdrawnAt?.toUtc().toIso8601String(),
-      };
+    'id': id,
+    'sectionKey': sectionKey,
+    'subjectName': subjectName,
+    'topic': topic,
+    'room': room,
+    'dateTime': dateTime.toUtc().toIso8601String(),
+    'createdByUid': createdByUid,
+    'status': status,
+    'reportCount': reportCount,
+    'createdAt': createdAt?.toUtc().toIso8601String(),
+    'withdrawnAt': withdrawnAt?.toUtc().toIso8601String(),
+  };
 
   static SharedQuizDoc? fromJson(Map<String, dynamic> json) {
     final id = (json['id'] ?? '').toString().trim();
@@ -100,6 +104,7 @@ class SharedQuizDoc {
       id: id,
       sectionKey: sectionKey,
       subjectName: subjectName,
+      room: (json['room'] ?? '').toString(),
       topic: (json['topic'] ?? '').toString().trim(),
       dateTime: dt,
       createdByUid: (json['createdByUid'] ?? '').toString().trim(),

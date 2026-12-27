@@ -85,7 +85,64 @@ class _RoutineScreenState extends ConsumerState<RoutineScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final routineAsync = ref.watch(routineProvider);
+    final routineAsync = ref.watch(selectedRoutineProvider);
+    final raw =
+        ref.watch(routineProvider).valueOrNull ?? const <RoutineClass>[];
+    final selection = ref.watch(routineFiltersProvider);
+    final labs =
+        raw.map((s) => s.subgroup).where((g) => g.isNotEmpty).toSet().toList()
+          ..sort();
+    final tracks =
+        raw.map((s) => s.track).where((g) => g.isNotEmpty).toSet().toList()
+          ..sort();
+    final filters = Wrap(
+      spacing: 8,
+      children: [
+        if (labs.isNotEmpty)
+          PopupMenuButton<String>(
+            tooltip: 'Lab subgroup',
+            onSelected: (lab) => ref
+                .read(routineFiltersProvider.notifier)
+                .select(
+                  RoutineSelection(
+                    lab: lab == 'auto' ? null : lab,
+                    tracks: selection.tracks,
+                  ),
+                ),
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'auto', child: Text('Use profile')),
+              const PopupMenuItem(value: '', child: Text('All labs')),
+              for (final lab in labs)
+                PopupMenuItem(value: lab, child: Text(lab)),
+            ],
+            child: Chip(
+              label: Text(
+                'Lab · ${selection.lab == null
+                    ? "Auto"
+                    : selection.lab!.isEmpty
+                    ? "All"
+                    : selection.lab}',
+              ),
+            ),
+          ),
+        for (final track in tracks)
+          FilterChip(
+            label: Text(track),
+            selected: selection.tracks.contains(track),
+            onSelected: (enabled) {
+              final next = {...selection.tracks};
+              if (enabled) {
+                next.add(track);
+              } else {
+                next.remove(track);
+              }
+              ref
+                  .read(routineFiltersProvider.notifier)
+                  .select(RoutineSelection(lab: selection.lab, tracks: next));
+            },
+          ),
+      ],
+    );
     final profile = ref.watch(profileProvider).valueOrNull;
     final scheduledQuizzes = ref.watch(homeQuizzesProvider);
     final now = ref.watch(routineClockProvider)();
@@ -96,7 +153,8 @@ class _RoutineScreenState extends ConsumerState<RoutineScreen> {
     final semantic = context.semantic;
     final subtitle = _profileSubtitle(profile);
     final labGroup =
-        profile != null ? RoutineCatalog.detectLabGroup(profile) : null;
+        selection.lab ??
+        (profile != null ? RoutineCatalog.detectLabGroup(profile) : null);
 
     final todayDate = DateTime(now.year, now.month, now.day);
     final weekStartSat = todayDate.subtract(Duration(days: todayIndex));
@@ -328,6 +386,7 @@ class _RoutineScreenState extends ConsumerState<RoutineScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     header,
+                    if (labs.isNotEmpty || tracks.isNotEmpty) filters,
                     if (_showWeekView)
                       Padding(
                         padding: const EdgeInsets.symmetric(
@@ -372,6 +431,7 @@ class _RoutineScreenState extends ConsumerState<RoutineScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     header,
+                    if (labs.isNotEmpty || tracks.isNotEmpty) filters,
                     if (_showWeekView)
                       Padding(
                         padding: const EdgeInsets.only(right: 12),

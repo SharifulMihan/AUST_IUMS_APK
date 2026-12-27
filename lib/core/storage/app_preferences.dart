@@ -205,8 +205,50 @@ class AppPreferences {
     await clearAccountNotificationData();
   }
 
+  List<String> routineFilters(String key) =>
+      _prefs.getStringList('routine_filters_$key') ?? const [];
+  Future<void> saveRoutineFilters(String key, List<String> filters) async {
+    await _prefs.setStringList('routine_filters_$key', filters);
+  }
+
+  Future<void> recordBackgroundChange(String key) async {
+    await _prefs.setBool('background_change_$key', true);
+  }
+
+  Future<Set<String>> consumeBackgroundChanges() async {
+    await _prefs.reload();
+    final changes = <String>{};
+    for (final key in _prefs.getKeys().where(
+      (k) => k.startsWith('background_change_'),
+    )) {
+      changes.add(key.substring('background_change_'.length));
+      await _prefs.remove(key);
+    }
+    return changes;
+  }
+
+  Future<bool> claimAlert(String kind, String event, DateTime now) async {
+    await _prefs.reload();
+    if (!isSignedIn || isDemoMode) return false;
+    final key = 'alert_$kind';
+    if (_prefs.getString(key) == event) return false;
+    if (kind == 'sync') {
+      final last = _prefs.getInt('alert_sync_ms');
+      if (last != null &&
+          now.millisecondsSinceEpoch - last <
+              const Duration(hours: 24).inMilliseconds) {
+        return false;
+      }
+      await _prefs.setInt('alert_sync_ms', now.millisecondsSinceEpoch);
+    }
+    return _prefs.setString(key, event);
+  }
+
   Future<void> clearAccountNotificationData() async {
     final keys = <String>[
+      'alert_sync',
+      'alert_sync_ms',
+      'alert_update',
       _keyDesiredSectionTopic,
       _keyFollowedClubIds,
       _keyHasUserCustomizedClubs,
@@ -218,7 +260,7 @@ class AppPreferences {
       _keyCachedNotices,
       _keyNoticesSyncedAt,
       ..._prefs.getKeys().where(
-        (key) => key.startsWith(_cachedSharedQuizKeyPrefix),
+        (key) => key.startsWith(_cachedSharedQuizKeyPrefix) || key.startsWith('withdrawn_ids_'),
       ),
     ];
     for (final key in keys) {
@@ -642,6 +684,24 @@ class AppPreferences {
 
   String _sharedQuizCacheKey(String sectionKey) =>
       '$_cachedSharedQuizKeyPrefix${_sanitizeAccount(sectionKey)}';
+
+  Set<String> withdrawnQuizIds(String section) =>
+      (_prefs.getStringList('withdrawn_ids_$section') ?? const <String>[]).toSet();
+
+  Future<void> markWithdrawal(String section, String id) async {
+    final ids = withdrawnQuizIds(section);
+    await _prefs.setStringList('withdrawn_ids_$section', {id, ...ids}.take(100).toList());
+    await removeCachedSharedQuiz(section, id);
+  }
+
+  Future<void> confirmActiveQuizzes(String section, Iterable<String> active) async {
+    final ids = withdrawnQuizIds(section);
+    final before = ids.length;
+    ids.removeAll(active);
+    if (ids.length != before) {
+      await _prefs.setStringList('withdrawn_ids_$section', ids.toList());
+    }
+  }
 
   List<SharedQuizDoc> getCachedSharedQuizzes(String sectionKey) {
     if (sectionKey.trim().isEmpty) return const <SharedQuizDoc>[];

@@ -238,7 +238,9 @@ class RoutineWeekGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
-    final hasSat = allClasses.any((c) => c.dayIndex == 0) ||
+    final allClasses = const RoutineSelection().apply(this.allClasses);
+    final hasSat =
+        allClasses.any((c) => c.dayIndex == 0) ||
         (weekStartSat != null &&
             quizzes.any((q) => _sameLocalDay(q.dateTime, weekStartSat!)));
     final hasFri = allClasses.any((c) => c.dayIndex == 6) ||
@@ -279,6 +281,26 @@ class RoutineWeekGrid extends StatelessWidget {
       unmatchedByDay[day] = matched.unmatchedQuizzes;
     }
 
+    final columns = <Object, ({int column, int count})>{};
+    for (final day in days) {
+      columns.addAll(
+        splitRoutineOverlaps([
+          for (final slot in daySlotsByDay[day]!)
+            (id: slot, start: slot.startMinutes, end: slot.endMinutes),
+          for (final quiz in unmatchedByDay[day]!)
+            (
+              id: quiz,
+              start:
+                  quiz.dateTime.toLocal().hour * 60 +
+                  quiz.dateTime.toLocal().minute,
+              end:
+                  quiz.dateTime.toLocal().hour * 60 +
+                  quiz.dateTime.toLocal().minute +
+                  50,
+            ),
+        ]),
+      );
+    }
     var startHour = 8;
     var endHour = 17;
     for (final c in allClasses) {
@@ -402,8 +424,8 @@ class RoutineWeekGrid extends StatelessWidget {
                             _hourHeight;
                         final durationHeight =
                             ((slot.endMinutes - slot.startMinutes) / 60.0) *
-                                _hourHeight;
-                        final height = math.max(48.0, durationHeight - 4.0);
+                            _hourHeight;
+                        final height = math.max(1.0, durationHeight - 4.0);
                         final (cleanCode, _) =
                             ClassTimelineTile.parseCourseCode(slot.courseCode);
                         final roomShort =
@@ -418,8 +440,11 @@ class RoutineWeekGrid extends StatelessWidget {
                         return Positioned(
                           left: _axisWidth +
                               _axisGap +
-                              colIdx * (colWidth + _colGap),
-                          width: colWidth,
+                              colIdx * (colWidth + _colGap) +
+                              columns[slot]!.column *
+                                  colWidth /
+                                  columns[slot]!.count,
+                          width: colWidth / columns[slot]!.count,
                           top: top,
                           height: height,
                           child: Semantics(
@@ -531,8 +556,9 @@ class RoutineWeekGrid extends StatelessWidget {
                         return Positioned(
                           left: _axisWidth +
                               _axisGap +
-                              colIdx * (colWidth + _colGap),
-                          width: colWidth,
+                              colIdx * (colWidth + _colGap) +
+                              columns[q]!.column * colWidth / columns[q]!.count,
+                          width: colWidth / columns[q]!.count,
                           top: top,
                           height: height,
                           child: Semantics(

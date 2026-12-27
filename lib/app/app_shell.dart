@@ -110,6 +110,7 @@ class _AppShellState extends ConsumerState<AppShell>
     final allow = await showNotificationPermissionDialog(context);
     if (allow) {
       await notifService.requestPermission();
+      if (mounted) ref.read(paymentPermissionRevisionProvider.notifier).state++;
     }
   }
 

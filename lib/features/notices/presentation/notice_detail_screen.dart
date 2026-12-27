@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/network/iums_endpoints.dart';
+import '../../../core/network/notice_links.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
@@ -42,11 +43,28 @@ import '../../shared/domain/models/notice_models.dart';
   return (fallback.length > 4 ? 'New' : fallback, '');
 }
 
-void openNoticeOnAustEdu(BuildContext context, NoticeItem notice) {
+Future<void> openNoticeOnAustEdu(
+  BuildContext context,
+  NoticeItem notice,
+) async {
   final target = (notice.url ?? '').trim().isNotEmpty
       ? notice.url!.trim()
       : IumsEndpoints.officialNoticeUrl;
-  final encodedUrl = Uri.encodeQueryComponent(target);
+  final uri = NoticeLinks.parse(target);
+  if (uri == null || NoticeLinks.isPdf(uri) || !NoticeLinks.isAust(uri)) {
+    if (uri != null && await NoticeLinks.open(uri)) return;
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not open this link. Check the address or your browser.',
+          ),
+        ),
+      );
+    }
+    return;
+  }
+  final encodedUrl = Uri.encodeQueryComponent(uri.toString());
   final encodedTitle = Uri.encodeQueryComponent('AUST Notice');
   context.push('/portal?url=$encodedUrl&title=$encodedTitle');
 }

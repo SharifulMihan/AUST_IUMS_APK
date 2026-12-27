@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/network/iums_endpoints.dart';
+import '../../../core/network/notice_links.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/components/state_views.dart';
 import '../../../design/theme/app_semantic_colors.dart';
@@ -153,7 +154,7 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
               setState(() => _errorDescription = error.description);
             }
           },
-          onNavigationRequest: (request) {
+          onNavigationRequest: (request) async {
             final uri = Uri.tryParse(request.url);
             if (uri == null) return NavigationDecision.prevent;
 
@@ -163,6 +164,26 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
               return NavigationDecision.navigate;
             }
 
+            if (request.isMainFrame &&
+                !widget.captureSessionMode &&
+                (widget.customTitle == 'AUST Notice' ||
+                    widget.customTitle == 'AUST Notices') &&
+                (NoticeLinks.isPdf(uri) ||
+                    !IumsPortalScreen.isAllowedAustUri(uri))) {
+              final target = NoticeLinks.parse(request.url);
+              if (target == null || !await NoticeLinks.open(target)) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Could not open this attachment. Check your browser and retry.',
+                      ),
+                    ),
+                  );
+                }
+              }
+              return NavigationDecision.prevent;
+            }
             if (!IumsPortalScreen.isAllowedAustUri(uri)) {
               if (request.isMainFrame && mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
