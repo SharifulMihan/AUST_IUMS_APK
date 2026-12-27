@@ -208,13 +208,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Add a quiz'));
+      await tester.tap(find.text('Add quiz'));
       await tester.pumpAndSettle();
-      if (find.text('Other').evaluate().isNotEmpty) {
-        await tester.tap(find.text('Other'));
-        await tester.pumpAndSettle();
-      }
-      await tester.enterText(find.byType(TextField).first, 'CSE 2105');
+      await tester.enterText(
+        find.byKey(const Key('quiz_subject_field')),
+        'CSE 2105',
+      );
       await tester.ensureVisible(find.text('Share with section'));
       await tester.tap(find.text('Share with section'));
       await tester.pumpAndSettle();

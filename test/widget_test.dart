@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:aust_iums/app/app.dart';
+import 'package:aust_iums/app/app_shell.dart';
 import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/app/router.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
@@ -97,22 +98,36 @@ Future<void> _openProfileForCgpa(WidgetTester tester) async {
 
 void main() {
   testWidgets('Quiz opens in the footer and keeps tab navigation available', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(390, 844));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(await _buildApp(
       initialToken: 'test_live_access_token',
       overrideRepositoryForTest: true,
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('Results'), findsNothing);
-    await tester.tap(find.text('Quiz'));
+    final shellScaffold = find.descendant(
+      of: find.byType(AppShell),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Scaffold && widget.bottomNavigationBar != null,
+      ),
+    );
+    Finder footer() => find.byWidget(
+      tester.widget<Scaffold>(shellScaffold).bottomNavigationBar!,
+    );
+    Finder footerTab(String label) =>
+        find.descendant(of: footer(), matching: find.text(label));
+
+    expect(footerTab('Results'), findsNothing);
+    await tester.tap(footerTab('Quiz'));
     await tester.pumpAndSettle();
-    expect(find.byType(ExamsScreen), findsOneWidget);
+    final examsScreen = find.byType(ExamsScreen);
+    expect(tester.widget<ExamsScreen>(examsScreen).isTab, isTrue);
     expect(find.byTooltip('Back'), findsNothing);
-    await tester.tap(find.text('Home'));
+    await tester.tap(footerTab('Home'));
     await tester.pumpAndSettle();
-    expect(find.byType(ExamsScreen), findsNothing);
+    expect(examsScreen, findsNothing);
     expect(tester.takeException(), isNull);
   });
 
