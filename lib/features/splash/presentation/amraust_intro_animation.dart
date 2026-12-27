@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,9 +10,12 @@ import '../../../design/tokens/app_tokens.dart';
 /// Native Flutter 1:1 port of the approved 2.5-second (150 frame @ 60fps)
 /// Amraust Remotion intro animation.
 ///
-/// Renders the 9 separated transparent PNG logo elements plus a resolution-
-/// independent vector pencil and deterministic spark effects so cold-start
-/// frames stay crisp, lightweight, and theme-aware across light and dark mode.
+/// Renders exclusively inside a single [RepaintBoundary]-backed [CustomPainter]
+/// using pre-decoded `ui.Image` elements and pre-allocated vector paths/springs:
+/// - 0 widget rebuilds and 0 layout passes per frame
+/// - 0 widget-tree `Opacity` / `ShaderMask` offscreen layers
+/// - Tiny screen-resolution `saveLayer` only during the f95..f125 sheen pass,
+///   with frame-0 shader pre-warming so low-end and high-end phones stay smooth
 class AmraustIntroAnimation extends StatefulWidget {
   const AmraustIntroAnimation({
     super.key,
@@ -127,6 +131,28 @@ const _tSpec = _ElementSpec(
   height: 308,
 );
 
+const List<_ElementSpec> _allRasterElements = <_ElementSpec>[
+  _matraSpec,
+  _a1Spec,
+  _mSpec,
+  _roSpec,
+  _dotSpec,
+  _a2BowlSpec,
+  _uSpec,
+  _sSpec,
+  _tSpec,
+];
+
+const int _idxMatra = 0;
+const int _idxA1 = 1;
+const int _idxM = 2;
+const int _idxRo = 3;
+const int _idxDot = 4;
+const int _idxA2Bowl = 5;
+const int _idxU = 6;
+const int _idxS = 7;
+const int _idxT = 8;
+
 const double _pencilWidth = 86.0;
 const double _pencilHeight = 325.0;
 const double _pencilRestTipX = 1261.0 + _pencilWidth / 2; // 1304.0
@@ -142,17 +168,83 @@ const Cubic _swoopCurve = Cubic(0.18, 0.85, 0.32, 1.0);
 const Cubic _drawCurve = Cubic(0.32, 0.0, 0.22, 1.0);
 const Cubic _vaultCurve = Cubic(0.32, 0.04, 0.62, 1.0);
 
-const List<_ElementSpec> _allRasterElements = <_ElementSpec>[
-  _matraSpec,
-  _a1Spec,
-  _mSpec,
-  _roSpec,
-  _dotSpec,
-  _a2BowlSpec,
-  _uSpec,
-  _sSpec,
-  _tSpec,
-];
+// Pre-allocated spring simulations (zero per-frame allocations).
+final SpringSimulation _dropSpring = SpringSimulation(
+  const SpringDescription(mass: 0.65, stiffness: 215.0, damping: 13.0),
+  0.0,
+  1.0,
+  0.0,
+);
+final SpringSimulation _dotSpring = SpringSimulation(
+  const SpringDescription(mass: 0.58, stiffness: 245.0, damping: 10.5),
+  0.0,
+  1.0,
+  0.0,
+);
+final SpringSimulation _bowlSpring = SpringSimulation(
+  const SpringDescription(mass: 0.68, stiffness: 195.0, damping: 12.5),
+  0.0,
+  1.0,
+  0.0,
+);
+final SpringSimulation _cascadeSpring = SpringSimulation(
+  const SpringDescription(mass: 0.64, stiffness: 215.0, damping: 13.5),
+  0.0,
+  1.0,
+  0.0,
+);
+final SpringSimulation _pencilImpactSpring = SpringSimulation(
+  const SpringDescription(mass: 0.55, stiffness: 260.0, damping: 12.0),
+  0.0,
+  1.0,
+  0.0,
+);
+
+// Pre-allocated vector pencil geometry from `assets/app-icon/app-icon.svg`.
+double _px(double vx) => (vx - 44.0) * (_pencilWidth / 17.5);
+double _py(double vy) => (vy + 51.5) * (_pencilHeight / 66.7);
+
+final Path _pencilBodyPath = Path()
+  ..moveTo(_px(44), _py(-45))
+  ..quadraticBezierTo(_px(44), _py(-51.5), _px(50.5), _py(-51.5))
+  ..lineTo(_px(55.0), _py(-51.5))
+  ..quadraticBezierTo(_px(61.5), _py(-51.5), _px(61.5), _py(-45))
+  ..lineTo(_px(61.5), _py(-9))
+  ..lineTo(_px(44), _py(-9))
+  ..close();
+
+final Path _pencilShadePath = Path()
+  ..moveTo(_px(55.2), _py(-51.5))
+  ..lineTo(_px(55.0), _py(-51.5))
+  ..quadraticBezierTo(_px(61.5), _py(-51.5), _px(61.5), _py(-45))
+  ..lineTo(_px(61.5), _py(-9))
+  ..lineTo(_px(55.2), _py(-9))
+  ..close();
+
+final Path _pencilConePath = Path()
+  ..moveTo(_px(44), _py(-9.5))
+  ..quadraticBezierTo(_px(46.9), _py(-13), _px(49.8), _py(-9.5))
+  ..quadraticBezierTo(_px(52.75), _py(-13), _px(55.7), _py(-9.5))
+  ..quadraticBezierTo(_px(58.6), _py(-13), _px(61.5), _py(-9.5))
+  ..lineTo(_px(52.75), _py(15.2))
+  ..close();
+
+final Path _pencilTipPath = Path()
+  ..moveTo(_px(49.7), _py(6.6))
+  ..lineTo(_px(55.8), _py(6.6))
+  ..lineTo(_px(52.75), _py(15.2))
+  ..close();
+
+final Path _pencilSilhouettePath = Path()
+  ..addPath(_pencilBodyPath, Offset.zero)
+  ..addPath(_pencilConePath, Offset.zero);
+
+final Rect _pencilFerruleRect = Rect.fromLTWH(
+  _px(44),
+  _py(-41.5),
+  17.5 * (_pencilWidth / 17.5),
+  4.6 * (_pencilHeight / 66.7),
+);
 
 double _interp(
   double value,
@@ -179,22 +271,9 @@ double _interpStops(double value, List<double> inputs, List<double> outputs) {
   return outputs.last;
 }
 
-double _remotionSpring(
-  double frame,
-  double startFrame, {
-  required double damping,
-  required double stiffness,
-  required double mass,
-}) {
+double _evalSpring(SpringSimulation sim, double frame, double startFrame) {
   if (frame <= startFrame) return 0.0;
-  final tSeconds = (frame - startFrame) / AmraustIntroAnimation.fps;
-  final sim = SpringSimulation(
-    SpringDescription(mass: mass, stiffness: stiffness, damping: damping),
-    0.0,
-    1.0,
-    0.0,
-  );
-  return sim.x(tSeconds);
+  return sim.x((frame - startFrame) / AmraustIntroAnimation.fps);
 }
 
 double _quadBezier(double p0, double p1, double p2, double t) {
@@ -221,27 +300,88 @@ double _det(double seed, int i, double salt) {
 }
 
 class _AmraustIntroAnimationState extends State<AmraustIntroAnimation> {
-  bool _precached = false;
+  final ValueNotifier<int> _imagesReadyNotifier = ValueNotifier<int>(0);
+  final List<ui.Image?> _images = List<ui.Image?>.filled(_allRasterElements.length, null);
+  final List<ImageInfo?> _imageInfos = List<ImageInfo?>.filled(_allRasterElements.length, null);
+  final List<ImageStream?> _streams = List<ImageStream?>.filled(_allRasterElements.length, null);
+  final List<ImageStreamListener?> _listeners =
+      List<ImageStreamListener?>.filled(_allRasterElements.length, null);
+  late Listenable _repaintListenable;
+  bool _streamsSubscribed = false;
+  bool _disposed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _repaintListenable = Listenable.merge(<Listenable>[
+      widget.progress,
+      _imagesReadyNotifier,
+    ]);
+  }
+
+  @override
+  void didUpdateWidget(AmraustIntroAnimation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.progress != widget.progress) {
+      _repaintListenable = Listenable.merge(<Listenable>[
+        widget.progress,
+        _imagesReadyNotifier,
+      ]);
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_precached) return;
-    _precached = true;
-    for (final spec in _allRasterElements) {
-      unawaited(precacheImage(AssetImage(spec.asset), context));
+    if (_streamsSubscribed) return;
+    _streamsSubscribed = true;
+
+    final config = createLocalImageConfiguration(context);
+    var inSubscribe = true;
+    for (var i = 0; i < _allRasterElements.length; i++) {
+      final spec = _allRasterElements[i];
+      final stream = AssetImage(spec.asset).resolve(config);
+      final listener = ImageStreamListener(
+        (ImageInfo info, bool synchronousCall) {
+          if (_disposed) {
+            info.dispose();
+            return;
+          }
+          final prev = _imageInfos[i];
+          if (identical(prev, info)) return;
+          _imageInfos[i] = info;
+          _images[i] = info.image;
+          prev?.dispose();
+          if (!inSubscribe && !synchronousCall) {
+            _imagesReadyNotifier.value++;
+          }
+        },
+        onError: (_, _) {},
+      );
+      _streams[i] = stream;
+      _listeners[i] = listener;
+      stream.addListener(listener);
     }
+    inSubscribe = false;
   }
 
-  Widget _raster(_ElementSpec spec) {
-    return Image.asset(
-      spec.asset,
-      width: spec.width,
-      height: spec.height,
-      gaplessPlayback: true,
-      filterQuality: FilterQuality.medium,
-      fit: BoxFit.fill,
-    );
+  @override
+  void dispose() {
+    _disposed = true;
+    for (var i = 0; i < _allRasterElements.length; i++) {
+      final stream = _streams[i];
+      final listener = _listeners[i];
+      if (stream != null && listener != null) {
+        stream.removeListener(listener);
+      }
+      _streams[i] = null;
+      _listeners[i] = null;
+      _imageInfos[i]?.dispose();
+      _imageInfos[i] = null;
+      _images[i] = null;
+    }
+    _imagesReadyNotifier.dispose();
+    super.dispose();
   }
 
   @override
@@ -249,750 +389,623 @@ class _AmraustIntroAnimationState extends State<AmraustIntroAnimation> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final availableW = constraints.maxWidth.isFinite ? constraints.maxWidth : 390.0;
-        final availableH = constraints.maxHeight.isFinite ? constraints.maxHeight : 844.0;
         final targetLogoWidth = (availableW * 0.746).clamp(180.0, 360.0);
         final targetLogoHeight = targetLogoWidth *
             (AmraustIntroAnimation.logoHeight / AmraustIntroAnimation.logoWidth);
-        final logoScale = targetLogoWidth / AmraustIntroAnimation.logoWidth;
 
-        return AnimatedBuilder(
-          animation: widget.progress,
-          builder: (context, _) {
-            final frame = (widget.progress.value.clamp(0.0, 1.0)) *
-                AmraustIntroAnimation.totalFrames;
-            final isDark = widget.isDark;
-
-            // Ambient radial glow fading cleanly back to flat scaffold fill
-            final glowOpacity = _interpStops(
-              frame,
-              const <double>[0, 35, 95, 130],
-              const <double>[0.18, 0.36, 0.22, 0.0],
-            );
-            final glowScale = _interp(
-              frame,
-              0,
-              120,
-              0.75,
-              1.35,
-              curve: Curves.easeOutCubic,
-            );
-            final glowColor = isDark
-                ? AmraustPalette.fillLight.withValues(alpha: 0.45)
-                : const Color(0xFF158A47);
-
-            // Subtle camera settle + tactile landing punch on pencil slam (f61)
-            final cameraSettle = _interp(
-              frame,
-              0,
-              118,
-              1.055,
-              1.0,
-              curve: Curves.easeOutCubic,
-            );
-            final impactPunchY = (frame >= 60 && frame <= 74)
-                ? _interpStops(
-                    frame,
-                    const <double>[60, 62, 66, 74],
-                    const <double>[0, 12, -4, 0],
-                  )
-                : 0.0;
-
-            // ===========================================================
-            // BEAT 1 / 2 / 3 — MASTER PENCIL KINEMATICS (TIP-PIVOTED)
-            // ===========================================================
-            var pencilTipX = _pencilRestTipX;
-            var pencilTipY = _pencilRestTipY;
-            var pencilRotateDeg = 0.0;
-            var pencilScaleX = 1.0;
-            var pencilScaleY = 1.0;
-            var pencilOpacity = 1.0;
-            var pencilShadow = 0.0;
-
-            if (frame < _matraDrawStart) {
-              final t = _interp(frame, 0, _matraDrawStart, 0.0, 1.0, curve: _swoopCurve);
-              pencilTipX = _quadBezier(1180, 380, _matraStartX, t);
-              pencilTipY = _quadBezier(-360, -290, _matraTipY, t);
-              pencilRotateDeg = _interpStops(
-                t,
-                const <double>[0.0, 0.7, 1.0],
-                const <double>[-42.0, -31.0, -27.0],
-              );
-              final s = _interp(t, 0.0, 1.0, 1.1, 1.0);
-              pencilScaleX = s;
-              pencilScaleY = s;
-              pencilOpacity = _interp(frame, 0.0, 4.0, 0.0, 1.0);
-              pencilShadow = _interpStops(
-                t,
-                const <double>[0.0, 0.85, 1.0],
-                const <double>[0.9, 0.35, 0.08],
-              );
-            } else if (frame <= _matraDrawEnd) {
-              final t = _interp(
-                frame,
-                _matraDrawStart,
-                _matraDrawEnd,
-                0.0,
-                1.0,
-                curve: _drawCurve,
-              );
-              pencilTipX = _getMatraTipX(frame);
-              pencilTipY = _matraTipY + math.sin(t * math.pi * 5.0) * 3.2;
-              pencilRotateDeg = _interpStops(
-                    t,
-                    const <double>[0.0, 0.5, 1.0],
-                    const <double>[-27.0, -21.0, -18.0],
-                  ) +
-                  math.sin(t * math.pi * 4.0) * 2.5;
-              pencilShadow = 0.06;
-            } else if (frame < 61.0) {
-              final t = _interp(
-                frame,
-                _matraDrawEnd,
-                61.0,
-                0.0,
-                1.0,
-                curve: _vaultCurve,
-              );
-              pencilTipX = _cubicBezier(_matraEndX, 1110, 1304, _pencilRestTipX, t);
-              pencilTipY = _cubicBezier(_matraTipY, -295, -90, _pencilRestTipY, t);
-              pencilRotateDeg = _interpStops(
-                t,
-                const <double>[0.0, 0.25, 0.62, 0.88, 1.0],
-                const <double>[-18.0, -32.0, 11.0, -3.0, 0.0],
-              );
-              final stretch = _interpStops(
-                t,
-                const <double>[0.0, 0.55, 0.82, 1.0],
-                const <double>[1.0, 1.04, 1.09, 1.02],
-              );
-              pencilScaleY = stretch;
-              pencilScaleX = 1.0 / math.sqrt(stretch);
-              pencilShadow = _interpStops(
-                t,
-                const <double>[0.0, 0.45, 0.9, 1.0],
-                const <double>[0.15, 0.85, 0.25, 0.0],
-              );
-            } else {
-              final impactSpring = _remotionSpring(
-                frame,
-                61.0,
-                damping: 12.0,
-                stiffness: 260.0,
-                mass: 0.55,
-              );
-              final squashAmt = (1.0 - impactSpring) * 0.14;
-              final snapCompress = _interpStops(
-                frame,
-                const <double>[61.0, 63.0, 68.0],
-                const <double>[1.0, 0.94, 1.0],
-              );
-              pencilScaleY = math.min(1.0, snapCompress) * (1.0 - squashAmt * 0.22);
-              pencilScaleX = 1.0 / math.max(0.92, pencilScaleY);
-              pencilRotateDeg = frame <= 76.0
-                  ? _interpStops(
-                      frame,
-                      const <double>[61.0, 63.0, 67.0, 72.0, 76.0],
-                      const <double>[0.0, 1.8, -1.0, 0.3, 0.0],
-                    )
-                  : 0.0;
-            }
-
-            // Matra reveal locked to pencil tip X
-            final matraProgressX = frame < _matraDrawStart
-                ? -100.0
-                : frame > _matraDrawEnd
-                    ? _matraSpec.width + 60.0
-                    : _getMatraTipX(frame) + 6.0;
-            final matraTopX = matraProgressX.clamp(0.0, _matraSpec.width);
-            final matraBottomX = (matraProgressX - 18.0).clamp(0.0, _matraSpec.width);
-
-            final matraGlowOpacity =
-                (frame >= _matraDrawStart && frame <= _matraDrawEnd + 6.0)
-                    ? _interpStops(
-                        frame,
-                        const <double>[
-                          _matraDrawStart,
-                          _matraDrawStart + 3.0,
-                          _matraDrawEnd,
-                          _matraDrawEnd + 6.0,
-                        ],
-                        const <double>[0.0, 1.0, 1.0, 0.0],
-                      )
-                    : 0.0;
-
-            // Transient drafting baseline during matra draw
-            final guideOpacity = _interpStops(
-              frame,
-              const <double>[10.0, 20.0, 48.0, 66.0],
-              const <double>[0.0, 0.22, 0.14, 0.0],
-            );
-
-            // Beat 2: Unfolding a, m, র out from under matra
-            Widget dropLetter(_ElementSpec spec, double startFrame) {
-              final s = _remotionSpring(
-                frame,
-                startFrame,
-                damping: 13.0,
-                stiffness: 215.0,
-                mass: 0.65,
-              );
-              final ty = -268.0 * (1.0 - s);
-              final sy = _interpStops(
-                s,
-                const <double>[0.0, 0.55, 1.0],
-                const <double>[1.08, 1.03, 1.0],
-              );
-              final visible = frame >= startFrame;
-              return Positioned(
-                left: spec.x - 10.0,
-                top: spec.y,
-                width: spec.width + 20.0,
-                height: spec.height + 55.0,
-                child: ClipRect(
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: <Widget>[
-                      Positioned(
-                        left: 10.0,
-                        top: 0.0,
-                        width: spec.width,
-                        height: spec.height,
-                        child: Opacity(
-                          opacity: visible ? 1.0 : 0.0,
-                          child: Transform(
-                            alignment: Alignment.topCenter,
-                            transform: Matrix4.identity()
-                              ..translateByDouble(0.0, ty, 0.0, 1.0)
-                              ..scaleByDouble(1.0, sy, 1.0, 1.0),
-                            child: _raster(spec),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }
-
-            // Dot nukta bounce beneath র
-            const dotStart = 43.0;
-            final dotSpring = _remotionSpring(
-              frame,
-              dotStart,
-              damping: 10.5,
-              stiffness: 245.0,
-              mass: 0.58,
-            );
-            final dotTy = -48.0 * (1.0 - dotSpring);
-            final dotBaseScale = _interpStops(
-              dotSpring,
-              const <double>[0.0, 0.45, 1.0],
-              const <double>[0.22, 1.0, 1.0],
-            );
-            final dotSquash = (frame >= dotStart + 5.0 && frame <= dotStart + 20.0)
-                ? _interpStops(
-                    frame,
-                    const <double>[
-                      dotStart + 5.0,
-                      dotStart + 8.0,
-                      dotStart + 12.0,
-                      dotStart + 16.0,
-                      dotStart + 20.0,
-                    ],
-                    const <double>[0.0, 0.22, -0.09, 0.04, 0.0],
-                  )
-                : 0.0;
-            final dotOpacity = _interp(frame, dotStart, dotStart + 4.0, 0.0, 1.0);
-
-            // Beat 3: a2 bowl bloom + expanding impact ring
-            const bowlStart = 58.0;
-            final bowlSpring = _remotionSpring(
-              frame,
-              bowlStart,
-              damping: 12.5,
-              stiffness: 195.0,
-              mass: 0.68,
-            );
-            final bowlScale = 0.16 + (1.0 - 0.16) * bowlSpring;
-            final bowlTx = 74.0 * (1.0 - bowlSpring);
-            final bowlOpacity = _interp(frame, bowlStart, bowlStart + 3.0, 0.0, 1.0);
-
-            final ringLocal = frame - 60.0;
-            final ringProgress = _interp(
-              ringLocal,
-              0.0,
-              20.0,
-              0.0,
-              1.0,
-              curve: Curves.easeOutCubic,
-            );
-            final ringOpacity = _interpStops(
-              ringLocal,
-              const <double>[0.0, 3.0, 20.0],
-              const <double>[0.0, 0.9, 0.0],
-            );
-            final ringSize = 40.0 + ringProgress * 310.0;
-
-            // Beat 4: Kinetic cascade of u, s, t
-            Widget cascadeLetter(
-              _ElementSpec spec,
-              double startFrame,
-              double rotFromDeg,
-            ) {
-              final s = _remotionSpring(
-                frame,
-                startFrame,
-                damping: 13.5,
-                stiffness: 215.0,
-                mass: 0.64,
-              );
-              final tx = -68.0 * (1.0 - s);
-              final ty = 24.0 * (1.0 - s);
-              final sc = 0.82 + (1.0 - 0.82) * s;
-              final rot = rotFromDeg * (1.0 - s) * math.pi / 180.0;
-              final opacity = _interp(frame, startFrame, startFrame + 4.0, 0.0, 1.0);
-              return Positioned(
-                left: spec.x,
-                top: spec.y,
-                width: spec.width,
-                height: spec.height,
-                child: Opacity(
-                  opacity: opacity,
-                  child: Transform(
-                    alignment: const Alignment(-0.6, 0.56), // ~20% 78%
-                    transform: Matrix4.identity()
-                      ..translateByDouble(tx, ty, 0.0, 1.0)
-                      ..rotateZ(rot)
-                      ..scaleByDouble(sc, sc, 1.0, 1.0),
-                    child: _raster(spec),
-                  ),
-                ),
-              );
-            }
-
-            // Beat 5: Masked diagonal sheen wave (f95..f125, zero bleed on bg)
-            final sheenVisible = frame >= 95.0 && frame <= 125.0;
-            final sheenProgress = _interp(
-              frame,
-              95.0,
-              125.0,
-              -0.35,
-              1.35,
-              curve: Curves.easeInOutCubic,
-            );
-
-            Widget assembledLogo = SizedBox(
-              width: AmraustIntroAnimation.logoWidth,
-              height: AmraustIntroAnimation.logoHeight,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: <Widget>[
-                  dropLetter(_a1Spec, 22.0),
-                  dropLetter(_mSpec, 29.0),
-                  dropLetter(_roSpec, 36.0),
-                  // Yellow nukta dot under র
-                  Positioned(
-                    left: _dotSpec.x,
-                    top: _dotSpec.y,
-                    width: _dotSpec.width,
-                    height: _dotSpec.height,
-                    child: Opacity(
-                      opacity: dotOpacity,
-                      child: Transform(
-                        alignment: Alignment.bottomCenter,
-                        transform: Matrix4.identity()
-                          ..translateByDouble(0.0, dotTy, 0.0, 1.0)
-                          ..scaleByDouble(
-                            dotBaseScale * (1.0 + dotSquash),
-                            dotBaseScale * (1.0 - dotSquash * 0.85),
-                            1.0,
-                            1.0,
-                          ),
-                        child: _raster(_dotSpec),
-                      ),
-                    ),
-                  ),
-                  // Complete white bowl ring behind the pencil
-                  Positioned(
-                    left: _a2BowlSpec.x,
-                    top: _a2BowlSpec.y,
-                    width: _a2BowlSpec.width,
-                    height: _a2BowlSpec.height,
-                    child: Opacity(
-                      opacity: bowlOpacity,
-                      child: Transform(
-                        alignment: Alignment(
-                          (214.0 / _a2BowlSpec.width) * 2.0 - 1.0,
-                          (127.0 / _a2BowlSpec.height) * 2.0 - 1.0,
-                        ),
-                        transform: Matrix4.identity()
-                          ..translateByDouble(bowlTx, 0.0, 0.0, 1.0)
-                          ..scaleByDouble(bowlScale, bowlScale, 1.0, 1.0),
-                        child: _raster(_a2BowlSpec),
-                      ),
-                    ),
-                  ),
-                  cascadeLetter(_uSpec, 63.0, -4.0),
-                  cascadeLetter(_sSpec, 68.0, -5.0),
-                  cascadeLetter(_tSpec, 73.0, -8.0),
-                  // Matra bar rendered above a/m/র so tuck seam is invisible
-                  Positioned(
-                    left: _matraSpec.x,
-                    top: _matraSpec.y,
-                    width: _matraSpec.width,
-                    height: _matraSpec.height,
-                    child: frame > _matraDrawEnd
-                        ? _raster(_matraSpec)
-                        : ClipPath(
-                            clipper: _MatraSlantClipper(
-                              topX: matraTopX,
-                              bottomX: matraBottomX,
-                            ),
-                            child: _raster(_matraSpec),
-                          ),
-                  ),
-                  // Hero vector pencil (foreground, exact graphite tip pivot)
-                  Positioned(
-                    left: pencilTipX - _pencilWidth / 2,
-                    top: pencilTipY - _pencilHeight,
-                    width: _pencilWidth,
-                    height: _pencilHeight,
-                    child: Opacity(
-                      opacity: pencilOpacity,
-                      child: Transform(
-                        alignment: Alignment.bottomCenter,
-                        transform: Matrix4.identity()
-                          ..rotateZ(pencilRotateDeg * math.pi / 180.0)
-                          ..scaleByDouble(pencilScaleX, pencilScaleY, 1.0, 1.0),
-                        child: CustomPaint(
-                          size: const Size(_pencilWidth, _pencilHeight),
-                          painter: _PencilPainter(
-                            isDark: isDark,
-                            shadowStrength: pencilShadow,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+        return SizedBox.expand(
+          child: RepaintBoundary(
+            child: CustomPaint(
+              isComplex: true,
+              willChange: true,
+              painter: _AmraustIntroPainter(
+                repaint: _repaintListenable,
+                progress: widget.progress,
+                images: _images,
+                isDark: widget.isDark,
               ),
-            );
-
-            if (sheenVisible) {
-              assembledLogo = ShaderMask(
-                blendMode: BlendMode.srcATop,
-                shaderCallback: (bounds) {
-                  final center = sheenProgress;
-                  const halfWidth = 0.14;
-                  return LinearGradient(
-                    begin: const Alignment(-1.0, -0.32),
-                    end: const Alignment(1.0, 0.32),
-                    colors: <Color>[
-                      Colors.white.withValues(alpha: 0.0),
-                      Colors.white.withValues(alpha: 0.65),
-                      AmraustPalette.highlightLight.withValues(alpha: 0.42),
-                      Colors.white.withValues(alpha: 0.0),
-                    ],
-                    stops: <double>[
-                      (center - halfWidth).clamp(0.0, 1.0),
-                      (center - 0.02).clamp(0.0, 1.0),
-                      (center + 0.03).clamp(0.0, 1.0),
-                      (center + halfWidth).clamp(0.0, 1.0),
-                    ],
-                  ).createShader(bounds);
-                },
-                child: assembledLogo,
-              );
-            }
-
-            final glowDiameter = math.max(availableW, availableH) * 0.92;
-
-            return ClipRect(
-              child: Stack(
-                alignment: Alignment.center,
-                children: <Widget>[
-                  // Ambient radial glow behind the logo stage
-                  if (glowOpacity > 0.004)
-                    IgnorePointer(
-                      child: Opacity(
-                        opacity: glowOpacity,
-                        child: Transform.scale(
-                          scale: glowScale,
-                          child: Container(
-                            width: glowDiameter,
-                            height: glowDiameter,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: RadialGradient(
-                                colors: <Color>[
-                                  glowColor,
-                                  glowColor.withValues(alpha: 0.0),
-                                ],
-                                stops: const <double>[0.0, 0.68],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  // Centered single-scale logo stage (avoids FittedBox double-scaling)
-                  Transform.translate(
-                    offset: Offset(0.0, impactPunchY * logoScale * 1.4),
-                    child: RepaintBoundary(
-                      child: SizedBox(
-                        key: const ValueKey<String>('amraust_logo_stage'),
-                        width: targetLogoWidth,
-                        height: targetLogoHeight,
-                        child: OverflowBox(
-                          minWidth: AmraustIntroAnimation.logoWidth,
-                          maxWidth: AmraustIntroAnimation.logoWidth,
-                          minHeight: AmraustIntroAnimation.logoHeight,
-                          maxHeight: AmraustIntroAnimation.logoHeight,
-                          child: Transform.scale(
-                            scale: logoScale * cameraSettle,
-                            child: SizedBox(
-                              width: AmraustIntroAnimation.logoWidth,
-                              height: AmraustIntroAnimation.logoHeight,
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: <Widget>[
-                                  // Subtle transient drafting baseline
-                                  if (guideOpacity > 0.004)
-                                    Positioned(
-                                      left: 0,
-                                      top: 320,
-                                      width: AmraustIntroAnimation.logoWidth,
-                                      height: 4,
-                                      child: IgnorePointer(
-                                        child: Opacity(
-                                          opacity: guideOpacity,
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              borderRadius: BorderRadius.circular(2),
-                                              gradient: LinearGradient(
-                                                colors: <Color>[
-                                                  AmraustPalette.onFillMutedLight
-                                                      .withValues(alpha: 0.0),
-                                                  AmraustPalette.onFillMutedLight
-                                                      .withValues(alpha: 0.5),
-                                                  AmraustPalette.onFillMutedLight
-                                                      .withValues(alpha: 0.5),
-                                                  AmraustPalette.onFillMutedLight
-                                                      .withValues(alpha: 0.0),
-                                                ],
-                                                stops: const <double>[0.0, 0.2, 0.8, 1.0],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  // Expanding yellow impact ring under pencil tip
-                                  if (ringOpacity > 0.005)
-                                    Positioned(
-                                      left: _pencilRestTipX - ringSize / 2,
-                                      top: _pencilRestTipY - 6.0 - ringSize / 2,
-                                      width: ringSize,
-                                      height: ringSize,
-                                      child: IgnorePointer(
-                                        child: Opacity(
-                                          opacity: ringOpacity,
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color: AmraustPalette.highlightLight,
-                                                width: math.max(
-                                                  3.0,
-                                                  14.0 * (1.0 - ringProgress),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  // Assembled logo (+ optional masked diagonal sheen)
-                                  assembledLogo,
-                                  // Leading yellow glow bead at pencil tip during matra draw
-                                  if (matraGlowOpacity > 0.01)
-                                    Positioned(
-                                      left: _getMatraTipX(frame) - 24.0,
-                                      top: 6.0,
-                                      width: 48.0,
-                                      height: 58.0,
-                                      child: IgnorePointer(
-                                        child: Opacity(
-                                          opacity: matraGlowOpacity,
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              gradient: RadialGradient(
-                                                colors: <Color>[
-                                                  AmraustPalette.highlightLight
-                                                      .withValues(alpha: 0.92),
-                                                  AmraustPalette.highlightLight
-                                                      .withValues(alpha: 0.0),
-                                                ],
-                                                stops: const <double>[0.0, 0.72],
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  // Trailing chalk micro-sparks & touch-down / impact bursts
-                                  if (frame >= _matraDrawStart && frame <= 82.0)
-                                    Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: CustomPaint(
-                                          painter: _SparksPainter(frame: frame),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+              child: Center(
+                child: SizedBox(
+                  key: const ValueKey<String>('amraust_logo_stage'),
+                  width: targetLogoWidth,
+                  height: targetLogoHeight,
+                ),
               ),
-            );
-          },
+            ),
+          ),
         );
       },
     );
   }
 }
 
-class _MatraSlantClipper extends CustomClipper<Path> {
-  const _MatraSlantClipper({required this.topX, required this.bottomX});
-
-  final double topX;
-  final double bottomX;
-
-  @override
-  Path getClip(Size size) {
-    if (topX <= 0.0 && bottomX <= 0.0) return Path();
-    return Path()
-      ..moveTo(0, 0)
-      ..lineTo(topX, 0)
-      ..lineTo(bottomX, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-  }
-
-  @override
-  bool shouldReclip(_MatraSlantClipper oldClipper) {
-    return oldClipper.topX != topX || oldClipper.bottomX != bottomX;
-  }
-}
-
-/// Exact vector pencil paths copied from `assets/app-icon/app-icon.svg`.
-class _PencilPainter extends CustomPainter {
-  const _PencilPainter({
+class _AmraustIntroPainter extends CustomPainter {
+  _AmraustIntroPainter({
+    required Listenable repaint,
+    required this.progress,
+    required this.images,
     required this.isDark,
-    required this.shadowStrength,
-  });
+  }) : super(repaint: repaint);
 
+  final Animation<double> progress;
+  final List<ui.Image?> images;
   final bool isDark;
-  final double shadowStrength;
+
+  // Reusable Paint & Path instances (zero per-frame allocations).
+  final Paint _imgPaint = Paint()..filterQuality = FilterQuality.medium;
+  final Paint _shapePaint = Paint()..isAntiAlias = true;
+  final Paint _strokePaint = Paint()
+    ..isAntiAlias = true
+    ..style = PaintingStyle.stroke;
+  final Paint _layerPaint = Paint();
+  final Paint _sheenPaint = Paint()..blendMode = BlendMode.srcATop;
+  final Path _matraClipPath = Path();
+  bool _sheenPrewarmed = false;
+
+  static const double _logoW = AmraustIntroAnimation.logoWidth;
+  static const double _logoH = AmraustIntroAnimation.logoHeight;
+  static const Color _lightGlowBase = Color(0xFF158A47);
+  static const Color _pencilShadeColor = Color(0xFFF2C61B);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final sx = size.width / 17.5;
-    final sy = size.height / 66.7;
-    double mx(double vx) => (vx - 44.0) * sx;
-    double my(double vy) => (vy + 51.5) * sy;
+    if (size.isEmpty) return;
 
-    final body = Path()
-      ..moveTo(mx(44), my(-45))
-      ..quadraticBezierTo(mx(44), my(-51.5), mx(50.5), my(-51.5))
-      ..lineTo(mx(55.0), my(-51.5))
-      ..quadraticBezierTo(mx(61.5), my(-51.5), mx(61.5), my(-45))
-      ..lineTo(mx(61.5), my(-9))
-      ..lineTo(mx(44), my(-9))
-      ..close();
+    final frame = progress.value.clamp(0.0, 1.0) * AmraustIntroAnimation.totalFrames;
 
-    final shade = Path()
-      ..moveTo(mx(55.2), my(-51.5))
-      ..lineTo(mx(55.0), my(-51.5))
-      ..quadraticBezierTo(mx(61.5), my(-51.5), mx(61.5), my(-45))
-      ..lineTo(mx(61.5), my(-9))
-      ..lineTo(mx(55.2), my(-9))
-      ..close();
+    // Pre-warm the SrcATop linear-gradient sheen shader on frame 0 while parked
+    // on the static splash frame so Skia/Impeller never stalls at frame 95.
+    if (frame <= 0.01 && !_sheenPrewarmed) {
+      _sheenPrewarmed = true;
+      canvas.saveLayer(const Rect.fromLTWH(0, 0, 1, 1), _layerPaint);
+      _sheenPaint.shader = ui.Gradient.linear(
+        const Offset(0, 0),
+        const Offset(1, 0),
+        const <Color>[
+          Color(0x00FFFFFF),
+          Color(0x01FFFFFF),
+          Color(0x00FFE645),
+        ],
+        const <double>[0.0, 0.5, 1.0],
+      );
+      canvas.drawRect(const Rect.fromLTWH(0, 0, 1, 1), _sheenPaint);
+      _sheenPaint.shader = null;
+      canvas.restore();
+    }
 
-    final cone = Path()
-      ..moveTo(mx(44), my(-9.5))
-      ..quadraticBezierTo(mx(46.9), my(-13), mx(49.8), my(-9.5))
-      ..quadraticBezierTo(mx(52.75), my(-13), mx(55.7), my(-9.5))
-      ..quadraticBezierTo(mx(58.6), my(-13), mx(61.5), my(-9.5))
-      ..lineTo(mx(52.75), my(15.2))
-      ..close();
+    final targetLogoWidth = (size.width * 0.746).clamp(180.0, 360.0);
+    final targetLogoHeight = targetLogoWidth * (_logoH / _logoW);
+    final logoScale = targetLogoWidth / _logoW;
 
-    final tip = Path()
-      ..moveTo(mx(49.7), my(6.6))
-      ..lineTo(mx(55.8), my(6.6))
-      ..lineTo(mx(52.75), my(15.2))
-      ..close();
+    // Ambient radial glow drawn directly with alpha in colors (no Opacity layer).
+    final glowOpacity = _interpStops(
+      frame,
+      const <double>[0, 35, 95, 130],
+      const <double>[0.18, 0.36, 0.22, 0.0],
+    );
+    if (glowOpacity > 0.004) {
+      final glowScale = _interp(
+        frame,
+        0,
+        120,
+        0.75,
+        1.35,
+        curve: Curves.easeOutCubic,
+      );
+      final glowRadius = (math.max(size.width, size.height) * 0.46) * glowScale;
+      final center = Offset(size.width / 2.0, size.height / 2.0);
+      final baseColor = isDark
+          ? AmraustPalette.fillLight.withValues(alpha: 0.45 * glowOpacity)
+          : _lightGlowBase.withValues(alpha: glowOpacity);
+      _shapePaint
+        ..style = PaintingStyle.fill
+        ..shader = ui.Gradient.radial(
+          center,
+          glowRadius,
+          <Color>[baseColor, baseColor.withValues(alpha: 0.0)],
+          const <double>[0.0, 0.68],
+        );
+      canvas.drawCircle(center, glowRadius, _shapePaint);
+      _shapePaint.shader = null;
+    }
 
-    // Subtle soft shadow while airborne
-    if (shadowStrength > 0.01) {
-      final silhouette = Path()
-        ..addPath(body, Offset.zero)
-        ..addPath(cone, Offset.zero);
-      canvas.drawShadow(
-        silhouette.shift(Offset(0, 10.0 * shadowStrength)),
-        Colors.black.withValues(alpha: 0.35 * shadowStrength),
-        14.0 * shadowStrength,
-        true,
+    // Subtle camera settle + tactile landing punch on pencil slam (f61).
+    final cameraSettle = _interp(
+      frame,
+      0,
+      118,
+      1.055,
+      1.0,
+      curve: Curves.easeOutCubic,
+    );
+    final impactPunchY = (frame >= 60 && frame <= 74)
+        ? _interpStops(
+            frame,
+            const <double>[60, 62, 66, 74],
+            const <double>[0, 12, -4, 0],
+          )
+        : 0.0;
+    final effectiveScale = logoScale * cameraSettle;
+    final stageCenterX = size.width / 2.0;
+    final stageCenterY = size.height / 2.0 + impactPunchY * logoScale * 1.4;
+
+    canvas.save();
+    canvas.translate(stageCenterX, stageCenterY);
+    canvas.scale(effectiveScale);
+    canvas.translate(-_logoW / 2.0, -_logoH / 2.0);
+
+    // Subtle transient drafting baseline during matra draw.
+    final guideOpacity = _interpStops(
+      frame,
+      const <double>[10.0, 20.0, 48.0, 66.0],
+      const <double>[0.0, 0.22, 0.14, 0.0],
+    );
+    if (guideOpacity > 0.004) {
+      final lineColor =
+          AmraustPalette.onFillMutedLight.withValues(alpha: 0.5 * guideOpacity);
+      _shapePaint
+        ..style = PaintingStyle.fill
+        ..shader = ui.Gradient.linear(
+          const Offset(0, 322),
+          const Offset(_logoW, 322),
+          <Color>[
+            AmraustPalette.onFillMutedLight.withValues(alpha: 0.0),
+            lineColor,
+            lineColor,
+            AmraustPalette.onFillMutedLight.withValues(alpha: 0.0),
+          ],
+          const <double>[0.0, 0.2, 0.8, 1.0],
+        );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(0, 320, _logoW, 4),
+          const Radius.circular(2),
+        ),
+        _shapePaint,
+      );
+      _shapePaint.shader = null;
+    }
+
+    // Expanding yellow impact ring under pencil landing tip.
+    final ringLocal = frame - 60.0;
+    final ringOpacity = _interpStops(
+      ringLocal,
+      const <double>[0.0, 3.0, 20.0],
+      const <double>[0.0, 0.9, 0.0],
+    );
+    if (ringOpacity > 0.005) {
+      final ringProgress = _interp(
+        ringLocal,
+        0.0,
+        20.0,
+        0.0,
+        1.0,
+        curve: Curves.easeOutCubic,
+      );
+      final ringSize = 40.0 + ringProgress * 310.0;
+      _strokePaint
+        ..color = AmraustPalette.highlightLight.withValues(alpha: ringOpacity)
+        ..strokeWidth = math.max(3.0, 14.0 * (1.0 - ringProgress));
+      canvas.drawCircle(
+        const Offset(_pencilRestTipX, _pencilRestTipY - 6.0),
+        ringSize / 2.0,
+        _strokePaint,
       );
     }
 
-    canvas.drawPath(
-      body,
-      Paint()..color = AmraustPalette.highlightLight,
-    );
-    canvas.drawPath(
-      shade,
-      Paint()..color = const Color(0xFFF2C61B),
-    );
-    canvas.drawRect(
-      Rect.fromLTWH(mx(44), my(-41.5), 17.5 * sx, 4.6 * sy),
-      Paint()..color = Colors.white,
-    );
-    canvas.drawPath(
-      cone,
-      Paint()..color = Colors.white,
-    );
-    canvas.drawPath(
-      tip,
-      Paint()
-        ..color = isDark
-            ? AmraustPalette.highlightLight
-            : AmraustPalette.inkLight,
+    // Restore to screen coordinates only when applying the compact screen-space
+    // sheen saveLayer so GPU fill cost stays tiny (~291x55 instead of 2066x388).
+    canvas.restore();
+
+    final sheenVisible = frame >= 95.0 && frame <= 125.0;
+    if (sheenVisible) {
+      final sheenW = targetLogoWidth * cameraSettle + 16.0;
+      final sheenH = targetLogoHeight * cameraSettle + 16.0;
+      final screenLogoRect = Rect.fromCenter(
+        center: Offset(stageCenterX, stageCenterY),
+        width: sheenW,
+        height: sheenH,
+      );
+      canvas.saveLayer(screenLogoRect, _layerPaint);
+    }
+
+    canvas.save();
+    canvas.translate(stageCenterX, stageCenterY);
+    canvas.scale(effectiveScale);
+    canvas.translate(-_logoW / 2.0, -_logoH / 2.0);
+
+    _paintAssembledLogo(canvas, frame);
+
+    if (sheenVisible) {
+      final sheenProgress = _interp(
+        frame,
+        95.0,
+        125.0,
+        -0.35,
+        1.35,
+        curve: Curves.easeInOutCubic,
+      );
+      const halfWidth = 0.14;
+      _sheenPaint.shader = ui.Gradient.linear(
+        const Offset(0.0, _logoH * 0.34),
+        const Offset(_logoW, _logoH * 0.66),
+        <Color>[
+          const Color(0x00FFFFFF),
+          const Color(0xA6FFFFFF), // white @ 0.65
+          AmraustPalette.highlightLight.withValues(alpha: 0.42),
+          const Color(0x00FFFFFF),
+        ],
+        <double>[
+          (sheenProgress - halfWidth).clamp(0.0, 1.0),
+          (sheenProgress - 0.02).clamp(0.0, 1.0),
+          (sheenProgress + 0.03).clamp(0.0, 1.0),
+          (sheenProgress + halfWidth).clamp(0.0, 1.0),
+        ],
+      );
+      canvas.drawRect(const Rect.fromLTWH(0, 0, _logoW, _logoH), _sheenPaint);
+      _sheenPaint.shader = null;
+    }
+
+    canvas.restore();
+    if (sheenVisible) {
+      canvas.restore();
+    }
+
+    // Draw tip glow bead and chalk sparks in master space outside the sheen layer.
+    canvas.save();
+    canvas.translate(stageCenterX, stageCenterY);
+    canvas.scale(effectiveScale);
+    canvas.translate(-_logoW / 2.0, -_logoH / 2.0);
+
+    final matraGlowOpacity =
+        (frame >= _matraDrawStart && frame <= _matraDrawEnd + 6.0)
+            ? _interpStops(
+                frame,
+                const <double>[
+                  _matraDrawStart,
+                  _matraDrawStart + 3.0,
+                  _matraDrawEnd,
+                  _matraDrawEnd + 6.0,
+                ],
+                const <double>[0.0, 1.0, 1.0, 0.0],
+              )
+            : 0.0;
+    if (matraGlowOpacity > 0.01) {
+      final gx = _getMatraTipX(frame);
+      const gy = 35.0;
+      _shapePaint
+        ..style = PaintingStyle.fill
+        ..shader = ui.Gradient.radial(
+          Offset(gx, gy),
+          29.0,
+          <Color>[
+            AmraustPalette.highlightLight.withValues(alpha: 0.92 * matraGlowOpacity),
+            AmraustPalette.highlightLight.withValues(alpha: 0.0),
+          ],
+          const <double>[0.0, 0.72],
+        );
+      canvas.drawCircle(Offset(gx, gy), 29.0, _shapePaint);
+      _shapePaint.shader = null;
+    }
+
+    if (frame >= _matraDrawStart && frame <= 82.0) {
+      _paintSparks(canvas, frame);
+    }
+
+    canvas.restore();
+  }
+
+  void _drawElement(
+    Canvas canvas,
+    int idx,
+    _ElementSpec spec,
+    Rect dstRect, {
+    double opacity = 1.0,
+  }) {
+    final img = images[idx];
+    if (img == null || opacity <= 0.004) return;
+    _imgPaint.color = opacity >= 0.996
+        ? const Color(0xFFFFFFFF)
+        : Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0));
+    canvas.drawImageRect(
+      img,
+      Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+      dstRect,
+      _imgPaint,
     );
   }
 
-  @override
-  bool shouldRepaint(_PencilPainter oldDelegate) {
-    return oldDelegate.isDark != isDark ||
-        (oldDelegate.shadowStrength - shadowStrength).abs() > 0.005;
+  void _paintDropLetter(
+    Canvas canvas,
+    double frame,
+    int idx,
+    _ElementSpec spec,
+    double startFrame,
+  ) {
+    if (frame < startFrame) return;
+    final s = _evalSpring(_dropSpring, frame, startFrame);
+    final ty = -268.0 * (1.0 - s);
+    final sy = _interpStops(
+      s,
+      const <double>[0.0, 0.55, 1.0],
+      const <double>[1.08, 1.03, 1.0],
+    );
+
+    canvas.save();
+    canvas.clipRect(
+      Rect.fromLTWH(spec.x - 10.0, spec.y, spec.width + 20.0, spec.height + 55.0),
+    );
+    canvas.translate(spec.x + spec.width / 2.0, spec.y + ty);
+    canvas.scale(1.0, sy);
+    _drawElement(
+      canvas,
+      idx,
+      spec,
+      Rect.fromLTWH(-spec.width / 2.0, 0.0, spec.width, spec.height),
+    );
+    canvas.restore();
   }
-}
 
-class _SparksPainter extends CustomPainter {
-  const _SparksPainter({required this.frame});
+  void _paintCascadeLetter(
+    Canvas canvas,
+    double frame,
+    int idx,
+    _ElementSpec spec,
+    double startFrame,
+    double rotFromDeg,
+  ) {
+    if (frame < startFrame) return;
+    final opacity = _interp(frame, startFrame, startFrame + 4.0, 0.0, 1.0);
+    if (opacity <= 0.004) return;
+    final s = _evalSpring(_cascadeSpring, frame, startFrame);
+    final tx = -68.0 * (1.0 - s);
+    final ty = 24.0 * (1.0 - s);
+    final sc = 0.82 + (1.0 - 0.82) * s;
+    final rot = rotFromDeg * (1.0 - s) * math.pi / 180.0;
+    final ax = spec.width * 0.20;
+    final ay = spec.height * 0.78;
 
-  final double frame;
+    canvas.save();
+    canvas.translate(spec.x + ax + tx, spec.y + ay + ty);
+    canvas.rotate(rot);
+    canvas.scale(sc, sc);
+    _drawElement(
+      canvas,
+      idx,
+      spec,
+      Rect.fromLTWH(-ax, -ay, spec.width, spec.height),
+      opacity: opacity,
+    );
+    canvas.restore();
+  }
 
-  @override
-  void paint(Canvas canvas, Size size) {
+  void _paintAssembledLogo(Canvas canvas, double frame) {
+    _paintDropLetter(canvas, frame, _idxA1, _a1Spec, 22.0);
+    _paintDropLetter(canvas, frame, _idxM, _mSpec, 29.0);
+    _paintDropLetter(canvas, frame, _idxRo, _roSpec, 36.0);
+
+    // Yellow nukta dot under র with bouncy squash-and-stretch.
+    const dotStart = 43.0;
+    final dotOpacity = _interp(frame, dotStart, dotStart + 4.0, 0.0, 1.0);
+    if (dotOpacity > 0.004) {
+      final dotS = _evalSpring(_dotSpring, frame, dotStart);
+      final dotTy = -48.0 * (1.0 - dotS);
+      final dotBaseScale = _interpStops(
+        dotS,
+        const <double>[0.0, 0.45, 1.0],
+        const <double>[0.22, 1.0, 1.0],
+      );
+      final dotSquash = (frame >= dotStart + 5.0 && frame <= dotStart + 20.0)
+          ? _interpStops(
+              frame,
+              const <double>[
+                dotStart + 5.0,
+                dotStart + 8.0,
+                dotStart + 12.0,
+                dotStart + 16.0,
+                dotStart + 20.0,
+              ],
+              const <double>[0.0, 0.22, -0.09, 0.04, 0.0],
+            )
+          : 0.0;
+      canvas.save();
+      canvas.translate(
+        _dotSpec.x + _dotSpec.width / 2.0,
+        _dotSpec.y + _dotSpec.height + dotTy,
+      );
+      canvas.scale(
+        dotBaseScale * (1.0 + dotSquash),
+        dotBaseScale * (1.0 - dotSquash * 0.85),
+      );
+      _drawElement(
+        canvas,
+        _idxDot,
+        _dotSpec,
+        Rect.fromLTWH(-_dotSpec.width / 2.0, -_dotSpec.height, _dotSpec.width, _dotSpec.height),
+        opacity: dotOpacity,
+      );
+      canvas.restore();
+    }
+
+    // Complete white bowl ring behind the pencil.
+    const bowlStart = 58.0;
+    final bowlOpacity = _interp(frame, bowlStart, bowlStart + 3.0, 0.0, 1.0);
+    if (bowlOpacity > 0.004) {
+      final bowlS = _evalSpring(_bowlSpring, frame, bowlStart);
+      final bowlScale = 0.16 + (1.0 - 0.16) * bowlS;
+      final bowlTx = 74.0 * (1.0 - bowlS);
+      canvas.save();
+      canvas.translate(_a2BowlSpec.x + 214.0 + bowlTx, _a2BowlSpec.y + 127.0);
+      canvas.scale(bowlScale, bowlScale);
+      _drawElement(
+        canvas,
+        _idxA2Bowl,
+        _a2BowlSpec,
+        Rect.fromLTWH(-214.0, -127.0, _a2BowlSpec.width, _a2BowlSpec.height),
+        opacity: bowlOpacity,
+      );
+      canvas.restore();
+    }
+
+    _paintCascadeLetter(canvas, frame, _idxU, _uSpec, 63.0, -4.0);
+    _paintCascadeLetter(canvas, frame, _idxS, _sSpec, 68.0, -5.0);
+    _paintCascadeLetter(canvas, frame, _idxT, _tSpec, 73.0, -8.0);
+
+    // Matra bar rendered above a/m/র so tuck seam is 100% invisible.
+    if (frame > _matraDrawEnd) {
+      _drawElement(
+        canvas,
+        _idxMatra,
+        _matraSpec,
+        Rect.fromLTWH(_matraSpec.x, _matraSpec.y, _matraSpec.width, _matraSpec.height),
+      );
+    } else if (frame >= _matraDrawStart) {
+      final matraProgressX = _getMatraTipX(frame) + 6.0;
+      final topX = matraProgressX.clamp(0.0, _matraSpec.width);
+      final bottomX = (matraProgressX - 18.0).clamp(0.0, _matraSpec.width);
+      if (topX > 0.0 || bottomX > 0.0) {
+        _matraClipPath
+          ..reset()
+          ..moveTo(_matraSpec.x, _matraSpec.y)
+          ..lineTo(_matraSpec.x + topX, _matraSpec.y)
+          ..lineTo(_matraSpec.x + bottomX, _matraSpec.y + _matraSpec.height)
+          ..lineTo(_matraSpec.x, _matraSpec.y + _matraSpec.height)
+          ..close();
+        canvas.save();
+        canvas.clipPath(_matraClipPath);
+        _drawElement(
+          canvas,
+          _idxMatra,
+          _matraSpec,
+          Rect.fromLTWH(_matraSpec.x, _matraSpec.y, _matraSpec.width, _matraSpec.height),
+        );
+        canvas.restore();
+      }
+    }
+
+    _paintPencil(canvas, frame);
+  }
+
+  void _paintPencil(Canvas canvas, double frame) {
+    var tipX = _pencilRestTipX;
+    var tipY = _pencilRestTipY;
+    var rotateDeg = 0.0;
+    var scaleX = 1.0;
+    var scaleY = 1.0;
+    var opacity = 1.0;
+    var shadowStrength = 0.0;
+
+    if (frame < _matraDrawStart) {
+      final t = _interp(frame, 0, _matraDrawStart, 0.0, 1.0, curve: _swoopCurve);
+      tipX = _quadBezier(1180, 380, _matraStartX, t);
+      tipY = _quadBezier(-360, -290, _matraTipY, t);
+      rotateDeg = _interpStops(
+        t,
+        const <double>[0.0, 0.7, 1.0],
+        const <double>[-42.0, -31.0, -27.0],
+      );
+      final s = _interp(t, 0.0, 1.0, 1.1, 1.0);
+      scaleX = s;
+      scaleY = s;
+      opacity = _interp(frame, 0.0, 4.0, 0.0, 1.0);
+      shadowStrength = _interpStops(
+        t,
+        const <double>[0.0, 0.85, 1.0],
+        const <double>[0.9, 0.35, 0.08],
+      );
+    } else if (frame <= _matraDrawEnd) {
+      final t = _interp(frame, _matraDrawStart, _matraDrawEnd, 0.0, 1.0, curve: _drawCurve);
+      tipX = _getMatraTipX(frame);
+      tipY = _matraTipY + math.sin(t * math.pi * 5.0) * 3.2;
+      rotateDeg = _interpStops(
+            t,
+            const <double>[0.0, 0.5, 1.0],
+            const <double>[-27.0, -21.0, -18.0],
+          ) +
+          math.sin(t * math.pi * 4.0) * 2.5;
+      shadowStrength = 0.06;
+    } else if (frame < 61.0) {
+      final t = _interp(frame, _matraDrawEnd, 61.0, 0.0, 1.0, curve: _vaultCurve);
+      tipX = _cubicBezier(_matraEndX, 1110, 1304, _pencilRestTipX, t);
+      tipY = _cubicBezier(_matraTipY, -295, -90, _pencilRestTipY, t);
+      rotateDeg = _interpStops(
+        t,
+        const <double>[0.0, 0.25, 0.62, 0.88, 1.0],
+        const <double>[-18.0, -32.0, 11.0, -3.0, 0.0],
+      );
+      final stretch = _interpStops(
+        t,
+        const <double>[0.0, 0.55, 0.82, 1.0],
+        const <double>[1.0, 1.04, 1.09, 1.02],
+      );
+      scaleY = stretch;
+      scaleX = 1.0 / math.sqrt(stretch);
+      shadowStrength = _interpStops(
+        t,
+        const <double>[0.0, 0.45, 0.9, 1.0],
+        const <double>[0.15, 0.85, 0.25, 0.0],
+      );
+    } else {
+      final impactS = _evalSpring(_pencilImpactSpring, frame, 61.0);
+      final squashAmt = (1.0 - impactS) * 0.14;
+      final snapCompress = _interpStops(
+        frame,
+        const <double>[61.0, 63.0, 68.0],
+        const <double>[1.0, 0.94, 1.0],
+      );
+      scaleY = math.min(1.0, snapCompress) * (1.0 - squashAmt * 0.22);
+      scaleX = 1.0 / math.max(0.92, scaleY);
+      rotateDeg = frame <= 76.0
+          ? _interpStops(
+              frame,
+              const <double>[61.0, 63.0, 67.0, 72.0, 76.0],
+              const <double>[0.0, 1.8, -1.0, 0.3, 0.0],
+            )
+          : 0.0;
+    }
+
+    if (opacity <= 0.004) return;
+
+    canvas.save();
+    canvas.translate(tipX, tipY);
+    canvas.rotate(rotateDeg * math.pi / 180.0);
+    canvas.scale(scaleX, scaleY);
+    canvas.translate(-_pencilWidth / 2.0, -_pencilHeight);
+
+    _shapePaint
+      ..style = PaintingStyle.fill
+      ..shader = null;
+
+    // Fast translucent silhouette shadow while airborne (zero Gaussian blur cost).
+    if (shadowStrength > 0.01) {
+      canvas.save();
+      canvas.translate(0.0, 10.0 * shadowStrength);
+      _shapePaint.color = Colors.black.withValues(alpha: 0.16 * shadowStrength * opacity);
+      canvas.drawPath(_pencilSilhouettePath, _shapePaint);
+      canvas.restore();
+    }
+
+    _shapePaint.color = AmraustPalette.highlightLight.withValues(alpha: opacity);
+    canvas.drawPath(_pencilBodyPath, _shapePaint);
+
+    _shapePaint.color = _pencilShadeColor.withValues(alpha: opacity);
+    canvas.drawPath(_pencilShadePath, _shapePaint);
+
+    _shapePaint.color = Colors.white.withValues(alpha: opacity);
+    canvas.drawRect(_pencilFerruleRect, _shapePaint);
+    canvas.drawPath(_pencilConePath, _shapePaint);
+
+    _shapePaint.color = (isDark ? AmraustPalette.highlightLight : AmraustPalette.inkLight)
+        .withValues(alpha: opacity);
+    canvas.drawPath(_pencilTipPath, _shapePaint);
+
+    canvas.restore();
+  }
+
+  void _paintSparks(Canvas canvas, double frame) {
     _paintBurst(
       canvas,
+      frame: frame,
       startFrame: _matraDrawStart,
       originX: _matraStartX,
       originY: _matraTipY,
@@ -1004,9 +1017,10 @@ class _SparksPainter extends CustomPainter {
       angleOffset: math.pi,
       spreadDeg: 150.0,
     );
-    _paintMatraTrail(canvas);
+    _paintMatraTrail(canvas, frame);
     _paintBurst(
       canvas,
+      frame: frame,
       startFrame: 60.0,
       originX: _pencilRestTipX,
       originY: _pencilRestTipY - 6.0,
@@ -1020,7 +1034,7 @@ class _SparksPainter extends CustomPainter {
     );
   }
 
-  void _paintMatraTrail(Canvas canvas) {
+  void _paintMatraTrail(Canvas canvas, double frame) {
     const life = 16.0;
     var idx = 0;
     for (var sf = _matraDrawStart; sf <= _matraDrawEnd; sf += 2.0) {
@@ -1036,10 +1050,9 @@ class _SparksPainter extends CustomPainter {
           const <double>[0.0, 0.15, 1.0],
           const <double>[0.95, 0.8, 0.0],
         );
-        final color =
-            (idx % 3 == 0 ? AmraustPalette.highlightLight : Colors.white)
-                .withValues(alpha: opacity);
-        _drawShape(canvas, sx, sy, sz, isDiamond: idx % 2 == 1, t: t, color: color);
+        final color = (idx % 3 == 0 ? AmraustPalette.highlightLight : Colors.white)
+            .withValues(alpha: opacity);
+        _drawSparkShape(canvas, sx, sy, sz, isDiamond: idx % 2 == 1, t: t, color: color);
       }
       idx++;
     }
@@ -1047,6 +1060,7 @@ class _SparksPainter extends CustomPainter {
 
   void _paintBurst(
     Canvas canvas, {
+    required double frame,
     required double startFrame,
     required double originX,
     required double originY,
@@ -1072,16 +1086,14 @@ class _SparksPainter extends CustomPainter {
       final dist = radius * (0.55 + _det(seed, i, 2.0) * 0.55) * easeOut;
       final px = originX + math.cos(angle) * dist;
       final py = originY + math.sin(angle) * dist;
-      final sz = particleSize *
-          (0.55 + _det(seed, i, 3.0) * 0.65) *
-          (1.0 - t * 0.72);
+      final sz = particleSize * (0.55 + _det(seed, i, 3.0) * 0.65) * (1.0 - t * 0.72);
       final opacity = _interpStops(
         t,
         const <double>[0.0, 0.15, 0.72, 1.0],
         const <double>[0.0, 1.0, 0.85, 0.0],
       );
       final baseColor = i.isEven ? AmraustPalette.highlightLight : Colors.white;
-      _drawShape(
+      _drawSparkShape(
         canvas,
         px,
         py,
@@ -1093,7 +1105,7 @@ class _SparksPainter extends CustomPainter {
     }
   }
 
-  void _drawShape(
+  void _drawSparkShape(
     Canvas canvas,
     double cx,
     double cy,
@@ -1102,9 +1114,12 @@ class _SparksPainter extends CustomPainter {
     required double t,
     required Color color,
   }) {
-    final paint = Paint()..color = color;
+    _shapePaint
+      ..style = PaintingStyle.fill
+      ..shader = null
+      ..color = color;
     if (!isDiamond) {
-      canvas.drawCircle(Offset(cx, cy), sz / 2.0, paint);
+      canvas.drawCircle(Offset(cx, cy), sz / 2.0, _shapePaint);
       return;
     }
     canvas.save();
@@ -1115,13 +1130,15 @@ class _SparksPainter extends CustomPainter {
         Rect.fromCenter(center: Offset.zero, width: sz, height: sz),
         const Radius.circular(2.0),
       ),
-      paint,
+      _shapePaint,
     );
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_SparksPainter oldDelegate) {
-    return (oldDelegate.frame - frame).abs() > 0.01;
+  bool shouldRepaint(_AmraustIntroPainter oldDelegate) {
+    return oldDelegate.isDark != isDark ||
+        oldDelegate.progress != progress ||
+        oldDelegate.images != images;
   }
 }

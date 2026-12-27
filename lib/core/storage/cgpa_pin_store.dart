@@ -769,11 +769,17 @@ class CgpaPinStore {
     await _resetAttempts(studentId);
   }
 
+  Future<String?> _readBiometricConsent(String studentId) => _readRaw(
+        _bioKeyFor(studentId),
+        mirrorToPrefsIfValidHashOnly: false,
+      );
+
+  /// A restored online PIN can outlive the local fingerprint preference.
+  Future<bool> isBiometricConsentMissing(String studentId) async =>
+      usesOnlinePin && await _readBiometricConsent(studentId) == null;
+
   Future<bool> isBiometricEnabled(String studentId) async {
-    final consent = await _readRaw(
-      _bioKeyFor(studentId),
-      mirrorToPrefsIfValidHashOnly: false,
-    );
+    final consent = await _readBiometricConsent(studentId);
     if (!usesOnlinePin) return consent == 'true';
     if (consent == null ||
         (consent != 'true' && !consent.startsWith('revision:'))) {
@@ -810,10 +816,15 @@ class CgpaPinStore {
         'Unlock CGPA with your PIN before enabling fingerprint.',
       );
     }
-    await _writeRaw(
-      _bioKeyFor(studentId),
-      enabled ? (revision != null ? 'revision:$revision' : 'true') : 'false',
-      requireDurable: false,
-    );
+    try {
+      await _writeRaw(
+        _bioKeyFor(studentId),
+        enabled ? (revision != null ? 'revision:$revision' : 'true') : 'false',
+      );
+    } on CgpaPinPersistenceException {
+      throw const CgpaPinPersistenceException(
+        'Could not save your fingerprint preference. Please try again.',
+      );
+    }
   }
 }

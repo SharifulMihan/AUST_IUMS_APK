@@ -18,6 +18,8 @@ import '../../../design/tokens/app_tokens.dart';
 /// - Returning users always see the 4-digit PIN entry keypad, with a
 ///   fingerprint key in the bottom-left slot beside `0` when supported and
 ///   enabled on the device.
+/// - When an online PIN is restored without local consent, successful PIN
+///   verification lets the user opt in to fingerprint unlock again.
 BuildContext? _activeCgpaPinHostContext;
 int _activeCgpaPinToken = 0;
 
@@ -256,7 +258,16 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
     super.dispose();
   }
 
-  Future<void> _enableFingerprintAfterSetup() async {
+  void _offerFingerprint() {
+    setState(() {
+      _stage = _CgpaSheetStage.offerFingerprint;
+      _entered = '';
+      _errorText = null;
+      _busy = false;
+    });
+  }
+
+  Future<void> _enableFingerprint() async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -269,23 +280,26 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
     );
     if (!mounted) return;
 
+    var errorText =
+        'Fingerprint verification did not complete. Try again or tap Not now.';
     if (ok) {
       try {
         await widget.store.setBiometricEnabled(widget.studentId, true);
-      } catch (_) {}
-      if (!mounted) return;
-      widget.onUnlocked(context);
-    } else {
-      setState(() {
-        _busy = false;
-        _biometricBusy = false;
-        _errorText =
-            'Fingerprint not recognized. Try again or tap Not now to continue.';
-      });
+        if (mounted) widget.onUnlocked(context);
+        return;
+      } on CgpaPinPersistenceException catch (error) {
+        errorText = error.message;
+      }
     }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _biometricBusy = false;
+      _errorText = errorText;
+    });
   }
 
-  Future<void> _skipFingerprintAfterSetup() async {
+  Future<void> _skipFingerprint() async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -398,12 +412,7 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
         if (!mounted) return;
 
         if (widget.hasBiometrics && !widget.biometricEnabled) {
-          setState(() {
-            _stage = _CgpaSheetStage.offerFingerprint;
-            _entered = '';
-            _errorText = null;
-            _busy = false;
-          });
+          _offerFingerprint();
         } else {
           widget.onUnlocked(context);
         }
@@ -422,7 +431,15 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
       final ok = await widget.store.verifyPin(widget.studentId, pin);
       if (!mounted) return;
       if (ok) {
-        widget.onUnlocked(context);
+        final shouldOffer = !widget.biometricEnabled &&
+            await widget.store.isBiometricConsentMissing(widget.studentId) &&
+            await widget.biometrics.hasEnrolledBiometrics();
+        if (!mounted) return;
+        if (shouldOffer) {
+          _offerFingerprint();
+        } else {
+          widget.onUnlocked(context);
+        }
       } else {
         final newLockout = widget.store.remainingLockout(widget.studentId);
         setState(() => _busy = false);
@@ -560,7 +577,7 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
             ),
             const SizedBox(height: 8),
             Text(
-              'Your PIN is saved. A fingerprint opens your results without typing it.',
+              'Use your fingerprint for future CGPA unlocks on this device.',
               style: AmraustText.body(color: semantic.inkMuted),
               textAlign: TextAlign.center,
             ),
@@ -581,13 +598,13 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
             AmraustButton(
               label: _biometricBusy ? 'Verifying...' : 'Turn on fingerprint',
               variant: AmraustButtonVariant.primary,
-              onPressed: _busy ? null : _enableFingerprintAfterSetup,
+              onPressed: _busy ? null : _enableFingerprint,
             ),
             const SizedBox(height: 8),
             AmraustButton(
               label: 'Not now',
               variant: AmraustButtonVariant.text,
-              onPressed: _busy ? null : _skipFingerprintAfterSetup,
+              onPressed: _busy ? null : _skipFingerprint,
             ),
           ],
         ),
