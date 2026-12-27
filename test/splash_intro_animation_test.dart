@@ -20,7 +20,7 @@ void main() {
   testWidgets(
     'AmraustIntroAnimation renders cleanly across key beats, themes, and viewports',
     (tester) async {
-      const progressPoints = <double>[0.0, 0.25, 0.45, 0.75, 1.0];
+      const progressPoints = <double>[0.0, 0.25, 0.45, 0.72, 1.0];
       const viewports = <Size>[Size(320, 568), Size(390, 844)];
       final themes = <(bool, Color)>[
         (false, AmraustPalette.fillLight),
@@ -49,7 +49,36 @@ void main() {
               isNull,
               reason: 'Failed at size=$size isDark=$isDark progress=$p',
             );
-            expect(find.byType(AmraustIntroAnimation), findsOneWidget);
+            final animFinder = find.byType(AmraustIntroAnimation);
+            expect(animFinder, findsOneWidget);
+            expect(
+              find.descendant(
+                of: animFinder,
+                matching: find.byType(RepaintBoundary),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: animFinder,
+                matching: find.byType(CustomPaint),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: animFinder,
+                matching: find.byType(Opacity),
+              ),
+              findsNothing,
+            );
+            expect(
+              find.descendant(
+                of: animFinder,
+                matching: find.byType(ShaderMask),
+              ),
+              findsNothing,
+            );
             if (size.width == 390 && p == 1.0 && !isDark) {
               final stageSize = tester.getSize(
                 find.byKey(const ValueKey<String>('amraust_logo_stage')),

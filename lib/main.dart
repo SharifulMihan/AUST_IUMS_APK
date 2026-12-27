@@ -86,7 +86,12 @@ Future<void> main() async {
         for (final q in pinnedQuizzes) q.id: q,
         for (final q in savedQuizzes) q.id: q,
       }.values.toList(growable: false);
-      unawaited(notificationService.syncReminders(quizzes: merged));
+      unawaited(
+        Future<void>.delayed(
+          const Duration(seconds: 3),
+          () => notificationService.syncReminders(quizzes: merged),
+        ),
+      );
     }
   }
 }

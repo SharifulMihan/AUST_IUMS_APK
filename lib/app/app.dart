@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/background/background_tasks.dart';
@@ -26,6 +27,8 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   bool _whatsNewChecked = false;
   String? _lastOwnershipRecoveryKey;
   String? _appVersion;
+  GoRouterDelegate? _deferredRouterDelegate;
+  Timer? _startupSafetyTimer;
 
   @override
   void initState() {
@@ -33,10 +36,37 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _pushInitialized) return;
-      _pushInitialized = true;
-      unawaited(_initPushService());
-      unawaited(_resolveAppVersionAndRecordPresence());
+      final router = ref.read(routerProvider);
+      if (router.routerDelegate.currentConfiguration.uri.path == '/splash') {
+        _deferredRouterDelegate = router.routerDelegate;
+        router.routerDelegate.addListener(_onRouterChangedForStartup);
+        _startupSafetyTimer = Timer(
+          const Duration(seconds: 4),
+          _runPostSplashStartup,
+        );
+        return;
+      }
+      _runPostSplashStartup();
     });
+  }
+
+  void _onRouterChangedForStartup() {
+    final delegate = _deferredRouterDelegate;
+    if (delegate == null) return;
+    if (delegate.currentConfiguration.uri.path != '/splash') {
+      _runPostSplashStartup();
+    }
+  }
+
+  void _runPostSplashStartup() {
+    if (!mounted || _pushInitialized) return;
+    _pushInitialized = true;
+    _startupSafetyTimer?.cancel();
+    _startupSafetyTimer = null;
+    _deferredRouterDelegate?.removeListener(_onRouterChangedForStartup);
+    _deferredRouterDelegate = null;
+    unawaited(_initPushService());
+    unawaited(_resolveAppVersionAndRecordPresence());
   }
 
   Future<void> _resolveAppVersionAndRecordPresence() async {
@@ -191,6 +221,10 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _startupSafetyTimer?.cancel();
+    _startupSafetyTimer = null;
+    _deferredRouterDelegate?.removeListener(_onRouterChangedForStartup);
+    _deferredRouterDelegate = null;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

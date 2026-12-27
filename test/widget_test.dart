@@ -616,6 +616,83 @@ void main() {
   });
 
   testWidgets(
+      'Restored CGPA PIN offers fingerprint only after successful verification',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const studentId = '20230104088';
+    final store = CgpaPinStore(
+      useMemoryFallbackForTest: true,
+      onlineRequest: (id, operation, fields) async {
+        expect(id, studentId);
+        final status = switch (operation) {
+          'status' => 200,
+          'verify' => fields['pin'] == '1234' ? 200 : 422,
+          _ => throw StateError('Unexpected CGPA PIN operation: $operation'),
+        };
+        return (status: status, data: {'exists': true, 'revision': 'restored'});
+      },
+    );
+    await tester.pumpWidget(await _buildApp(
+      initialToken: 'test_live_access_token',
+      overrideRepositoryForTest: true,
+      biometricAvailable: true,
+      pinStore: store,
+    ));
+    await tester.pumpAndSettle();
+
+    await _openProfileForCgpa(tester);
+    await tester.ensureVisible(find.text('CGPA'));
+    await tester.tap(find.text('CGPA'));
+    await tester.pumpAndSettle();
+
+    final fingerprintKey =
+        find.byKey(const Key('cgpa_fingerprint_unlock_button'));
+    final enableFingerprint = find.text('Turn on fingerprint');
+    expect(find.text('Enter your PIN to see your results'), findsOneWidget);
+    expect(fingerprintKey, findsNothing);
+    expect(enableFingerprint, findsNothing);
+
+    await _tapPinDigits(tester, '4321');
+    expect(find.text('Incorrect 4-digit PIN. Try again.'), findsOneWidget);
+    expect(enableFingerprint, findsNothing);
+    expect(find.text('3.74'), findsNothing);
+
+    await _tapPinDigits(tester, '1234');
+    expect(enableFingerprint, findsOneWidget);
+    expect(await store.isBiometricEnabled(studentId), isFalse);
+    expect(find.text('3.74'), findsNothing);
+    await tester.tap(enableFingerprint);
+    await tester.pumpAndSettle();
+    expect(await store.isBiometricEnabled(studentId), isTrue);
+    expect(find.text('3.74'), findsOneWidget);
+
+    await tester.ensureVisible(find.byTooltip('Hide CGPA'));
+    await tester.tap(find.byTooltip('Hide CGPA'));
+    await tester.pumpAndSettle();
+    await _openProfileForCgpa(tester);
+    await tester.ensureVisible(find.text('CGPA'));
+    await tester.tap(find.text('CGPA'));
+    await tester.pumpAndSettle();
+    expect(fingerprintKey, findsOneWidget);
+    await tester.tap(fingerprintKey);
+    await tester.pumpAndSettle();
+    expect(find.text('3.74'), findsOneWidget);
+
+    await store.setBiometricEnabled(studentId, false);
+    await tester.tap(find.byTooltip('Hide CGPA'));
+    await tester.pumpAndSettle();
+    _openResults(tester);
+    await tester.pumpAndSettle();
+    expect(fingerprintKey, findsNothing);
+    await _tapPinDigits(tester, '1234');
+    await tester.pumpAndSettle();
+    expect(enableFingerprint, findsNothing);
+    expect(find.byTooltip('Lock Results'), findsOneWidget);
+  });
+
+  testWidgets(
       'Biometric phone user declining fingerprint with Not Now unlocks and keeps unlock PIN-only',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -697,7 +774,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(
-      find.textContaining('Fingerprint not recognized'),
+      find.textContaining('Fingerprint verification did not complete'),
       findsOneWidget,
     );
 
