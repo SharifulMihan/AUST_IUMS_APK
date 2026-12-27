@@ -191,7 +191,10 @@ class RoutineCatalog {
 
   /// Looks up the exact department + year/semester + section schedule for a
   /// logged-in student profile, automatically filtering lab groups (e.g. B1/B2).
-  List<RoutineClass>? findRoutineForProfile(StudentProfile profile) {
+  List<RoutineClass>? findRoutineForProfile(
+    StudentProfile profile, {
+    bool allGroups = false,
+  }) {
     final deptCode = detectDepartmentCode(profile);
     if (deptCode == null) return null;
 
@@ -212,14 +215,21 @@ class RoutineCatalog {
     if (sem == null) return null;
 
     final labGroup = detectLabGroup(profile);
-    final slots = sem.slotsForSection(section, labGroup: labGroup);
+    final slots = sem.slotsForSection(
+      section,
+      labGroup: allGroups ? null : labGroup,
+    );
     return slots.isEmpty ? null : slots;
   }
 
   /// Looks up the schedule using a persistent [AppIdentity] when the encrypted
   /// profile snapshot is unavailable or the IUMS session is expired.
-  List<RoutineClass>? findRoutineForIdentity(AppIdentity identity) {
-    var deptCode = _matchDeptText(identity.departmentCode) ??
+  List<RoutineClass>? findRoutineForIdentity(
+    AppIdentity identity, {
+    bool allGroups = false,
+  }) {
+    var deptCode =
+        _matchDeptText(identity.departmentCode) ??
         _matchDeptText(identity.department);
     if (deptCode == null &&
         (identity.departmentCode.trim().toLowerCase() == 'mpe' ||
@@ -247,8 +257,13 @@ class RoutineCatalog {
     final sem = dept.findSemester(yearSem.year, yearSem.semester);
     if (sem == null) return null;
 
-    final labGroup = _parseLabGroup('${identity.section} ${identity.theorySection}');
-    final slots = sem.slotsForSection(section, labGroup: labGroup);
+    final labGroup = _parseLabGroup(
+      '${identity.section} ${identity.theorySection}',
+    );
+    final slots = sem.slotsForSection(
+      section,
+      labGroup: allGroups ? null : labGroup,
+    );
     return slots.isEmpty ? null : slots;
   }
 
@@ -442,6 +457,7 @@ class CatalogSlot {
       startMinutes: startMinutes,
       endMinutes: endMinutes,
       courseCode: displayCode,
+      groupTag: groupTag,
       courseTitle: title,
       room: roomLabel,
       instructor: instructor,

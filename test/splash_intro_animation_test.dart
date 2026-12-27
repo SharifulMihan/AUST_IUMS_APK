@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/design/tokens/app_tokens.dart';
+import 'package:aust_iums/features/home/presentation/home_screen.dart';
+import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
+import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
 import 'package:aust_iums/features/splash/presentation/amraust_intro_animation.dart';
 import 'package:aust_iums/features/splash/presentation/splash_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,8 +102,57 @@ void main() {
     },
   );
 
+  testWidgets('Home reuses the profile loaded during the splash intro', (
+    tester,
+  ) async {
+    final prefs = await _makePrefs();
+    await prefs.setIsSignedIn(true);
+    await prefs.setIsDemoMode(true);
+    final profile = Completer<StudentProfile>();
+    final result = await const DemoIumsRepository().fetchProfile();
+    var profileLoads = 0;
+    final router = GoRouter(
+      initialLocation: '/splash',
+      routes: [
+        GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
+        GoRoute(path: '/home', builder: (_, _) => const HomeScreen()),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          profileProvider.overrideWith((_) {
+            profileLoads++;
+            return profile.future;
+          }),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    expect(profileLoads, 1);
+    expect(find.byType(SplashScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+
+    // Let the intro start, then finish loading the profile while it plays.
+    await tester.pump();
+    await tester.pump(SplashScreen.settleDelay);
+    await tester.pump(const Duration(milliseconds: 500));
+    profile.complete(result);
+    await tester.pump();
+    expect(find.byType(SplashScreen), findsOneWidget);
+
+    await tester.pump(SplashScreen.introDuration);
+    await tester.pump();
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(profileLoads, 1);
+  });
+
   testWidgets(
-    'SplashScreen waits for settle delay before starting full 2.5s intro motion',
+    'SplashScreen plays the intro for exactly 2 seconds after the settle delay',
     (tester) async {
       final prefs = await _makePrefs();
       final router = GoRouter(
@@ -141,9 +195,14 @@ void main() {
       expect(initialAnim.progress.value, lessThan(1.0));
       expect(find.text('Login dest'), findsNothing);
 
-      // Full remaining animation completes and then routes to /login.
-      await tester.pump(const Duration(milliseconds: 2450));
-      await tester.pumpAndSettle();
+      final elapsedMs = (initialAnim.progress.value * 2000).round();
+      await tester.pump(Duration(milliseconds: 1999 - elapsedMs));
+      expect(find.text('Login dest'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(initialAnim.progress.value, 1.0);
+      // The ticker reports completion on the first frame past the endpoint.
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
       expect(find.text('Login dest'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

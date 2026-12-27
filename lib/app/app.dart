@@ -65,6 +65,8 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     _startupSafetyTimer = null;
     _deferredRouterDelegate?.removeListener(_onRouterChangedForStartup);
     _deferredRouterDelegate = null;
+    _syncPaymentAlarms();
+    unawaited(_consumeBackgroundChanges());
     unawaited(_initPushService());
     unawaited(_resolveAppVersionAndRecordPresence());
   }
@@ -155,11 +157,24 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _refreshAvailableUpdate() async {
+    final service = ref.read(appUpdateServiceProvider);
+    if (!service.isSupportedPlatform) return;
+    final result = await service.checkForUpdate(force: true);
+    if (mounted && result.update != null) {
+      ref.read(availableAppUpdateProvider.notifier).state = result.update;
+    }
+  }
+
   Future<void> _initPushService() async {
     final push = ref.read(pushServiceProvider);
     push.configureHandlers(
       onNavigateRoute: (route) {
         if (!mounted) return;
+        _whatsNewChecked = true;
+        if (route == '/whats-new') {
+          unawaited(_refreshAvailableUpdate());
+        }
         if (Uri.tryParse(route)?.path == '/notices') {
           final repository = ref.read(iumsRepositoryProvider);
           if (repository is CachedIumsRepository) {
@@ -175,17 +190,20 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
           ref.read(pendingDeepLinkRouteProvider.notifier).state = route;
           return;
         }
-        if (route.startsWith('/home') || route == '/quizzes') {
+        if (route.startsWith('/home') || route == '/quizzes' || route == '/routine') {
           router.go(route);
         } else {
           router.push(route);
         }
       },
+      onWithdrawal: () {
+        if (mounted) ref.invalidate(sectionSharedQuizzesProvider);
+      },
       onDataUpdated: () async {
         final result = await ref
             .read(dataManifestServiceProvider)
             .refresh(force: true);
-        if (!mounted) return;
+        if (!mounted) return null;
         final manifest = result.manifest;
         if (manifest != null) {
           if (manifest.currentTermId.isNotEmpty) {
@@ -205,9 +223,10 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
             ref.read(routineCatalogServiceProvider).clearMemoryCache();
             await ref.read(snapshotCacheProvider).clearRoutine();
           }
-          if (!mounted) return;
+          if (!mounted) return null;
           ref.read(remoteDataRevisionProvider.notifier).state++;
         }
+        return result;
       },
       onFcmUnavailable: () {
         unawaited(BackgroundTasks.enableNoticeFallbackPolling());
@@ -238,6 +257,8 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       ref.read(cgpaUnlockedProvider.notifier).state = false;
     } else if (state == AppLifecycleState.resumed) {
       _recordStudentPresence();
+      _syncPaymentAlarms();
+      unawaited(_consumeBackgroundChanges());
       unawaited(
         ref
             .read(pushServiceProvider)
@@ -266,8 +287,79 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _consumeBackgroundChanges() async {
+    final prefs = ref.read(appPreferencesProvider);
+    if (prefs == null) return;
+    try {
+      final changed = await prefs.consumeBackgroundChanges();
+      if (!mounted || changed.isEmpty) return;
+      if (changed.remove('quizzes')) {
+        ref.invalidate(sectionSharedQuizzesProvider);
+      }
+      if (changed.contains(DataManifestService.keyRoutine)) {
+        ref.read(routineCatalogServiceProvider).clearMemoryCache();
+        await ref.read(snapshotCacheProvider).clearRoutine();
+      }
+      if (mounted && changed.isNotEmpty) {
+        ref.read(remoteDataRevisionProvider.notifier).state++;
+      }
+    } catch (_) {
+      // The regular foreground refresh can retry on storage errors.
+    }
+  }
+
+  void _syncPaymentAlarms() {
+    final session = ref.read(appSessionProvider);
+    if (!session.isAuthenticated || session.isDemo) return;
+    final id =
+        normalizeStudentAccountId(session.studentId) ??
+        normalizeStudentAccountId(session.identity?.studentId) ??
+        normalizeStudentAccountId(
+          ref.read(appPreferencesProvider)?.lastStudentId,
+        );
+    if (id == null) return;
+    final cache = ref.read(snapshotCacheProvider);
+    unawaited(
+      ref
+          .read(examNotificationServiceProvider)
+          .syncPayments(
+            enabled: ref.read(notificationPrefsProvider).paymentsEnabled,
+            stillCurrent: () =>
+                mounted &&
+                ref.read(appPreferencesProvider)?.isSignedIn == true &&
+                ref.read(appSessionProvider).sessionRevision ==
+                    session.sessionRevision,
+            readFresh: () async {
+              final entry = await cache.readPayments(studentId: id);
+              if (entry == null ||
+                  DateTime.now().difference(entry.syncedAt) >
+                      const Duration(days: 1)) {
+                return null;
+              }
+              return entry.data;
+            },
+          ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(
+      appSessionProvider.select((s) => s.isAuthenticated && !s.isDemo),
+    )) {
+      ref.listen(homeQuizzesProvider, (_, _) {});
+      ref.listen(paymentsProvider, (_, next) {
+        if (next is AsyncData) _syncPaymentAlarms();
+      });
+      ref.listen(
+        notificationPrefsProvider.select((p) => p.paymentsEnabled),
+        (_, _) => _syncPaymentAlarms(),
+      );
+      ref.listen(
+        paymentPermissionRevisionProvider,
+        (_, _) => _syncPaymentAlarms(),
+      );
+    }
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
 

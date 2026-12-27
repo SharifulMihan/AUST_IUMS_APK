@@ -137,6 +137,7 @@ class ScheduledQuiz {
     required this.subjectName,
     required this.dateTime,
     this.topic = '',
+    this.room = '',
     this.source = QuizSource.private,
     this.remoteId,
     this.sectionKey,
@@ -151,6 +152,7 @@ class ScheduledQuiz {
   final String subjectName;
   final DateTime dateTime;
   final String topic;
+  final String room;
   final QuizSource source;
   final String? remoteId;
   final String? sectionKey;
@@ -174,6 +176,7 @@ class ScheduledQuiz {
     String? subjectName,
     DateTime? dateTime,
     String? topic,
+    String? room,
     QuizSource? source,
     String? remoteId,
     String? sectionKey,
@@ -188,6 +191,7 @@ class ScheduledQuiz {
       subjectName: subjectName ?? this.subjectName,
       dateTime: dateTime ?? this.dateTime,
       topic: topic ?? this.topic,
+      room: room ?? this.room,
       source: source ?? this.source,
       remoteId: remoteId ?? this.remoteId,
       sectionKey: sectionKey ?? this.sectionKey,
@@ -200,18 +204,19 @@ class ScheduledQuiz {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'id': id,
-        'subjectName': subjectName,
-        'dateTime': dateTime.toIso8601String(),
-        'topic': topic,
-        'source': source.name,
-        if (remoteId != null) 'remoteId': remoteId,
-        if (sectionKey != null) 'sectionKey': sectionKey,
-        'isMine': isMine,
-        'reportCount': reportCount,
-        'isPinned': isPinned,
-        'wasRemovedByPoster': wasRemovedByPoster,
-      };
+    'id': id,
+    'subjectName': subjectName,
+    'dateTime': dateTime.toIso8601String(),
+    'topic': topic,
+    'room': room,
+    'source': source.name,
+    if (remoteId != null) 'remoteId': remoteId,
+    if (sectionKey != null) 'sectionKey': sectionKey,
+    'isMine': isMine,
+    'reportCount': reportCount,
+    'isPinned': isPinned,
+    'wasRemovedByPoster': wasRemovedByPoster,
+  };
 
   static QuizSource _parseSource(Object? raw) {
     final value = raw?.toString().trim().toLowerCase() ?? '';
@@ -229,6 +234,7 @@ class ScheduledQuiz {
       subjectName: (json['subjectName'] as String?) ?? 'Quiz',
       dateTime: DateTime.tryParse((json['dateTime'] as String?) ?? '') ??
           DateTime.now(),
+      room: (json['room'] ?? '').toString(),
       topic: (json['topic'] as String?) ?? '',
       source: source,
       remoteId: (json['remoteId'] as String?)?.trim().isNotEmpty == true

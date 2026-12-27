@@ -111,8 +111,16 @@ class PaymentRecord {
         .replaceFirst(RegExp(r'^due\s+', caseSensitive: false), '')
         .trim();
     if (cleaned.isEmpty) return null;
-    final iso = DateTime.tryParse(cleaned);
-    if (iso != null) return iso;
+    DateTime? valid(int y, int m, int d) {
+      final date = DateTime(y, m, d);
+      return date.month == m && date.day == d ? date : null;
+    }
+
+    final iso = RegExp(r'^(\d{4})-(\d\d)-(\d\d)(?:[T ].*)?$')
+        .firstMatch(cleaned);
+    if (iso != null && DateTime.tryParse(cleaned) != null) {
+      return valid(int.parse(iso[1]!), int.parse(iso[2]!), int.parse(iso[3]!));
+    }
 
     // Match formats like "18 Dec 2026", "05 Nov 2025", "18-12-2026", "18/12/2026"
     final months = <String, int>{
@@ -130,25 +138,25 @@ class PaymentRecord {
       'dec': 12,
     };
     final textMatch = RegExp(
-      r'(\d{1,2})[\s/-]+([A-Za-z]{3,9})[\s,/-]+(20\d{2})',
+      r'^(\d{1,2})[\s/-]+([A-Za-z]{3,9})[\s,/-]+(20\d{2})$',
     ).firstMatch(cleaned);
     if (textMatch != null) {
       final d = int.tryParse(textMatch.group(1)!);
       final m = months[textMatch.group(2)!.substring(0, 3).toLowerCase()];
       final y = int.tryParse(textMatch.group(3)!);
       if (d != null && m != null && y != null) {
-        return DateTime(y, m, d);
+        return valid(y, m, d);
       }
     }
 
-    final numMatch =
-        RegExp(r'(\d{1,2})[\s/-]+(\d{1,2})[\s/-]+(20\d{2})').firstMatch(cleaned);
+    final numMatch = RegExp(r'^(\d{1,2})[\s/-]+(\d{1,2})[\s/-]+(20\d{2})$')
+        .firstMatch(cleaned);
     if (numMatch != null) {
       final d = int.tryParse(numMatch.group(1)!);
       final m = int.tryParse(numMatch.group(2)!);
       final y = int.tryParse(numMatch.group(3)!);
       if (d != null && m != null && y != null && m >= 1 && m <= 12) {
-        return DateTime(y, m, d);
+        return valid(y, m, d);
       }
     }
     return null;
@@ -165,20 +173,22 @@ class PaymentRecord {
 
     final PaymentStatus status;
     if (verifiedOn.isNotEmpty ||
-        rawStatus.contains('paid') ||
-        rawStatus.contains('verif') ||
-        rawStatus.contains('complet')) {
+        RegExp(r'^(paid|fully paid)$').hasMatch(rawStatus.trim()) ||
+        rawStatus.trim() == 'verified' ||
+        const {'completed', 'complete'}.contains(rawStatus.trim())) {
       status = PaymentStatus.paid;
     } else if (rawStatus.contains('overdue') || rawStatus.contains('expired')) {
       status = PaymentStatus.overdue;
-    } else if (rawStatus.contains('due') || rawStatus.contains('pending')) {
+    } else if (rawStatus.contains('unpaid') ||
+        rawStatus.contains('due') ||
+        rawStatus.contains('pending')) {
       status = PaymentStatus.due;
     } else {
       status = defaultStatus ?? PaymentStatus.due;
     }
 
     final payBefore = JsonParse.asString(
-      json['payBefore'] ?? json['dueDateLabel'] ?? json['appliedOn'],
+      json['payBefore'] ?? json['dueDateLabel'] ?? json['dueDate'],
       fallback: 'See portal',
     );
 

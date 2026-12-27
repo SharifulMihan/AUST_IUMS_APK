@@ -103,7 +103,12 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
   void _openCalculator(BuildContext context, AcademicResults results) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => CgpaCalculatorScreen(results: results),
+        builder: (_) => Consumer(
+          builder: (_, ref, _) => CgpaCalculatorScreen(
+            results: results,
+            routine: ref.watch(selectedRoutineProvider).valueOrNull ?? const [],
+          ),
+        ),
       ),
     );
   }

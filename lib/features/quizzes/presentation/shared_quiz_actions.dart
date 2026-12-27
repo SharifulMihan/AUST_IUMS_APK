@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/errors/app_failure.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
@@ -61,6 +62,7 @@ abstract final class SharedQuizActions {
     VoidCallback? onReport,
     VoidCallback? onWithdraw,
     VoidCallback? onDelete,
+    VoidCallback? onEdit,
   }) {
     final now = DateTime.now();
     final (value, unit) = countdownParts(quiz, now);
@@ -151,6 +153,7 @@ abstract final class SharedQuizActions {
                             color: semantic.onHighlight,
                           ),
                         ),
+                        if (quiz.room.isNotEmpty) Text('Room ${quiz.room}'),
                         if (quiz.topic.trim().isNotEmpty)
                           Text(
                             quiz.topic.trim(),
@@ -178,6 +181,17 @@ abstract final class SharedQuizActions {
               ),
             ),
             const SizedBox(height: 10),
+            if (onEdit != null &&
+                !quiz.wasRemovedByPoster &&
+                !quiz.isPendingUpload &&
+                quiz.isUpcomingAt(now))
+              TextButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop();
+                  onEdit();
+                },
+                child: const Text('Edit quiz'),
+              ),
             if (showPin)
               AmraustRow(
                 padding: const EdgeInsets.symmetric(vertical: 7),
@@ -260,6 +274,144 @@ abstract final class SharedQuizActions {
           ],
         );
       },
+    );
+  }
+
+  static Future<void> editQuiz(
+    BuildContext context,
+    WidgetRef ref,
+    ScheduledQuiz quiz,
+  ) async {
+    var time = quiz.dateTime;
+    var topic = quiz.topic;
+    var room = quiz.room;
+    var saving = false;
+    String? error;
+    final revision = ref.read(appSessionProvider).sessionRevision;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialog) => StatefulBuilder(
+        builder: (ctx, rebuild) => AlertDialog(
+          title: Text('Edit ${quiz.subjectName}'),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final today = DateTime.now();
+                        final last = today.add(const Duration(days: 120));
+                        final date = await showDatePicker(
+                          context: ctx,
+                          initialDate: time.isAfter(last) ? last : time,
+                          firstDate: today,
+                          lastDate: last,
+                        );
+                        if (date == null || !ctx.mounted) return;
+                        final clock = await showTimePicker(
+                          context: ctx,
+                          initialTime: TimeOfDay.fromDateTime(time),
+                        );
+                        if (clock != null && ctx.mounted) {
+                          rebuild(
+                            () => time = DateTime(
+                              date.year,
+                              date.month,
+                              date.day,
+                              clock.hour,
+                              clock.minute,
+                            ),
+                          );
+                        }
+                      },
+                child: Text(DateFormat('EEE d MMM, h:mm a').format(time)),
+              ),
+              TextFormField(
+                initialValue: topic,
+                enabled: !saving,
+                maxLength: 120,
+                decoration: const InputDecoration(labelText: 'Topic'),
+                onChanged: (v) => topic = v,
+              ),
+              TextFormField(
+                initialValue: room,
+                enabled: !saving,
+                maxLength: 60,
+                decoration: const InputDecoration(labelText: 'Room'),
+                onChanged: (v) => room = v,
+              ),
+              if (error != null) Text(error!),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(dialog),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final now = DateTime.now();
+                      if (!time.isAfter(now) ||
+                          !time.isBefore(now.add(const Duration(days: 120)))) {
+                        rebuild(
+                          () => error = 'Choose a future time within 120 days.',
+                        );
+                        return;
+                      }
+                      if (!context.mounted ||
+                          ref.read(appSessionProvider).sessionRevision !=
+                              revision) {
+                        Navigator.pop(dialog);
+                        return;
+                      }
+                      rebuild(() => saving = true);
+                      try {
+                        if (quiz.isShared) {
+                          final repo = ref.read(sharedQuizRepositoryProvider);
+                          if (repo == null ||
+                              quiz.sectionKey != ref.read(sectionKeyProvider)) {
+                            throw const ServerFailure(
+                              'Reconnect to your section to edit this quiz.',
+                            );
+                          }
+                          await repo.editSharedQuiz(
+                            quiz,
+                            dateTime: time,
+                            room: room,
+                            topic: topic,
+                          );
+                        } else {
+                          await ref
+                              .read(scheduledQuizzesProvider.notifier)
+                              .editPrivateQuiz(
+                                quiz,
+                                quiz.copyWith(
+                                  dateTime: time,
+                                  room: room.trim(),
+                                  topic: topic.trim(),
+                                ),
+                              );
+                        }
+                        if (dialog.mounted) Navigator.pop(dialog);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          rebuild(() {
+                            saving = false;
+                            error = e is ServerFailure ? e.message : 'Could not save. Check your connection and editing permission.';
+                          });
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Saving…' : 'Save'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

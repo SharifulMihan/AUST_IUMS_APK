@@ -12,6 +12,8 @@ import 'package:uuid/uuid.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../core/identity/section_key.dart';
 import '../../../core/identity/user_section_coordinator.dart';
+import '../../../core/storage/app_preferences.dart';
+import '../../exams/domain/exam_models.dart';
 import '../domain/shared_quiz.dart';
 
 /// Firestore + Cloudflare Worker repository for shared section quizzes.
@@ -20,6 +22,7 @@ import '../domain/shared_quiz.dart';
 /// `sectionKey` — never student ID, name, or email.
 class SharedQuizRepository {
   SharedQuizRepository({
+    this._prefs,
     FirebaseAuth? auth,
     FirebaseFirestore? firestore,
     UserSectionCoordinator? coordinator,
@@ -51,6 +54,7 @@ class SharedQuizRepository {
     defaultValue: 'https://aust-iums-worker.mihanshariful.workers.dev',
   );
 
+  final AppPreferences? _prefs;
   static const int maxCreatesPerDay = 10;
   static const int queryLimit = 30;
 
@@ -260,7 +264,12 @@ class SharedQuizRepository {
             .limit(queryLimit);
 
         return query.snapshots(includeMetadataChanges: true).map((snapshot) {
+          final withdrawn = _prefs?.withdrawnQuizIds(cleanKey) ?? const <String>{};
+          if (!snapshot.metadata.isFromCache && withdrawn.isNotEmpty) {
+            unawaited(_prefs?.confirmActiveQuizzes(cleanKey, snapshot.docs.map((doc) => doc.id)));
+          }
           return snapshot.docs
+              .where((doc) => !snapshot.metadata.isFromCache || !withdrawn.contains(doc.id))
               .map((doc) => _fromFirestore(doc, cleanKey))
               .whereType<SharedQuizDoc>()
               .toList(growable: false);
@@ -286,6 +295,7 @@ class SharedQuizRepository {
       id: doc.id,
       sectionKey: sectionKey,
       subjectName: subject,
+      room: (data['room'] ?? '').toString(),
       topic: (data['topic'] ?? '').toString().trim(),
       dateTime: dtRaw.toDate(),
       createdByUid: (data['createdByUid'] ?? '').toString().trim(),
@@ -394,6 +404,56 @@ class SharedQuizRepository {
       ),
     );
     return quizId;
+  }
+
+  Future<void> editSharedQuiz(
+    ScheduledQuiz original, {
+    required DateTime dateTime,
+    required String topic,
+    required String room,
+  }) async {
+    final section = original.sectionKey ?? '';
+    final id = original.remoteId ?? '';
+    final now = DateTime.now();
+    if (!SectionKey.isValid(section) ||
+        id.isEmpty ||
+        id.contains('/') ||
+        !original.isUpcomingAt(now) ||
+        !dateTime.isAfter(now) ||
+        !dateTime.isBefore(now.add(const Duration(days: 120))) ||
+        topic.trim().length > 120 ||
+        room.trim().length > 60) {
+      throw const ServerFailure('Check the quiz date, room and topic.');
+    }
+    final uid = await ensureAnonymousUser(sectionKey: section);
+    final doc = _firestore
+        .collection('sections')
+        .doc(section)
+        .collection('quizzes')
+        .doc(id);
+    await _firestore.runTransaction((tx) async {
+      final data = (await tx.get(doc)).data();
+      if (data == null ||
+          data['status'] != 'active' ||
+          data['subjectName'] != original.subjectName ||
+          (data['room'] ?? '') != original.room ||
+          data['topic'] != original.topic ||
+          data['dateTime'] != Timestamp.fromDate(original.dateTime)) {
+        throw const ServerFailure(
+          'This quiz changed. Reopen it before editing.',
+        );
+      }
+      if (data['createdByUid'] != uid) {
+        throw const ServerFailure(
+          'Only the original posting account can edit this quiz.',
+        );
+      }
+      tx.update(doc, {
+        'dateTime': Timestamp.fromDate(dateTime),
+        'topic': topic.trim(),
+        'room': room.trim(),
+      });
+    });
   }
 
   /// Withdraws a quiz created by the current user (`status: active -> withdrawn`).

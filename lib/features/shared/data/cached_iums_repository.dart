@@ -248,7 +248,10 @@ class CachedIumsRepository implements IumsRepository {
         studentId: _activeStudentId(),
       );
       if (cachedProfile != null) {
-        final byProfile = catalog.findRoutineForProfile(cachedProfile.data);
+        final byProfile = catalog.findRoutineForProfile(
+          cachedProfile.data,
+          allGroups: true,
+        );
         if (byProfile != null && byProfile.isNotEmpty) {
           return byProfile;
         }
@@ -256,7 +259,10 @@ class CachedIumsRepository implements IumsRepository {
 
       final identity = _readIdentity?.call();
       if (identity != null && identity.isValid) {
-        final byIdentity = catalog.findRoutineForIdentity(identity);
+        final byIdentity = catalog.findRoutineForIdentity(
+          identity,
+          allGroups: true,
+        );
         if (byIdentity != null && byIdentity.isNotEmpty) {
           return byIdentity;
         }

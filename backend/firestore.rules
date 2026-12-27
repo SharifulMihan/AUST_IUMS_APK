@@ -26,7 +26,8 @@ rules_version = '2';
 // Document ID: {quizId} (UUID)
 // Fields:
 //   - subjectName: string (required, length 1..60, immutable for students; editable by admin)
-//   - topic: string (required, length 0..120, immutable for students; editable by admin)
+//   - topic: string (required, length 0..120, editable by creator for upcoming quizzes)
+//   - room: optional string up to 60 characters
 //   - dateTime: timestamp (required, future < 120d for student create / < 365d for admin create; editable by admin)
 //   - createdByUid: string (required, == request.auth.uid on create, immutable)
 //   - createdAt: timestamp (required, == request.time on create, immutable)
@@ -246,6 +247,7 @@ service cloud.firestore {
       return hasOnlyAllowedFields(data, [
           'subjectName',
           'topic',
+          'room',
           'dateTime',
           'createdByUid',
           'createdAt',
@@ -267,6 +269,7 @@ service cloud.firestore {
         data.subjectName.size() <= 60 &&
         data.topic is string &&
         data.topic.size() <= 120 &&
+        (!('room' in data) || (data.room is string && data.room.size() <= 60)) &&
         data.dateTime is timestamp &&
         data.createdByUid is string &&
         data.createdAt is timestamp &&
@@ -306,6 +309,15 @@ service cloud.firestore {
               get(userDocPath(request.auth.uid)).data.quizCreatesToday + 1
           )
         );
+    }
+
+    function isValidCreatorEdit(next, prev, sectionKey) {
+      return prev.createdByUid == request.auth.uid &&
+        prev.status == 'active' && prev.dateTime > request.time &&
+        next.diff(prev).affectedKeys().hasOnly(['topic', 'room', 'dateTime']) &&
+        next.dateTime > request.time &&
+        next.dateTime < request.time + duration.value(120, 'd') &&
+        userBelongsToSection(sectionKey) && isValidQuizBase(next);
     }
 
     function isValidCreatorWithdraw(next, prev) {
@@ -395,6 +407,7 @@ service cloud.firestore {
           isAuthenticated() &&
           isValidSectionKey(sectionKey) &&
           (
+            isValidCreatorEdit(request.resource.data, resource.data, sectionKey) ||
             isValidCreatorWithdraw(request.resource.data, resource.data) ||
             isValidClassmateReportUpdate(request.resource.data, resource.data, sectionKey, quizId)
           )

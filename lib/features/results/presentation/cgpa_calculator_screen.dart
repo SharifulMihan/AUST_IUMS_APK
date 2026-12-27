@@ -6,18 +6,20 @@ import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
 import '../../shared/domain/models/result_models.dart';
+import '../../shared/domain/models/routine_models.dart';
 
 /// Interactive CGPA calculator screen (`12-calculator`).
 ///
-/// Pre-fills from the latest non-empty semester and keeps the exact
-/// `CgpaCalculator` projection math unchanged.
+/// Simulations are independent of official results and saved credit totals.
 class CgpaCalculatorScreen extends StatefulWidget {
   const CgpaCalculatorScreen({
     required this.results,
+    this.routine = const [],
     super.key,
   });
 
   final AcademicResults results;
+  final List<RoutineClass> routine;
 
   @override
   State<CgpaCalculatorScreen> createState() => _CgpaCalculatorScreenState();
@@ -42,46 +44,142 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
   @override
   void initState() {
     super.initState();
-    for (final sem in widget.results.semesters) {
-      if (sem.courses.isNotEmpty) {
-        _sourceSemester = sem;
-        break;
-      }
-    }
+    _load(_past.firstOrNull);
+  }
 
-    if (_sourceSemester != null) {
-      _initialCourses = _sourceSemester!.courses
-          .map(
-            (c) {
-              final resolvedGrade = CgpaCalculator.isPublishedGrade(c.gradeLetter)
-                  ? c.gradeLetter.trim().toUpperCase()
-                  : (c.gradePoint > 0
-                      ? CgpaCalculator.nearestLetterForGradePoint(c.gradePoint)
-                      : 'A');
-              return _EditableCourse(
-                code: c.courseCode,
-                name: c.courseTitle,
-                credits: c.credits > 0 ? c.credits : 3.0,
-                grade: resolvedGrade,
-                originalGrade: resolvedGrade,
-              );
-            },
-          )
-          .toList(growable: false);
+  Iterable<SemesterResult> get _past => widget.results.semesters.where(
+    (sem) => sem.courses.any((c) => c.hasPublishedGrade),
+  );
+
+  void _load(SemesterResult? semester) {
+    _sourceSemester = semester;
+    final seen = <String>{};
+    if (semester == null) {
+      _initialCourses = [
+        for (final slot in widget.routine)
+          if (seen.add(slot.courseCode.trim().toUpperCase()))
+            _EditableCourse(
+              code: slot.courseCode,
+              name: slot.courseTitle,
+              credits: slot.isLab ? 1.5 : 3,
+              grade: 'A',
+              originalGrade: null,
+            ),
+      ];
     } else {
-      _initialCourses = <_EditableCourse>[
-        _EditableCourse(code: '', name: 'Theory Course 1', credits: 3.0, grade: 'A', originalGrade: 'A'),
-        _EditableCourse(code: '', name: 'Theory Course 2', credits: 3.0, grade: 'A', originalGrade: 'A'),
-        _EditableCourse(code: '', name: 'Theory Course 3', credits: 3.0, grade: 'A', originalGrade: 'A'),
-        _EditableCourse(code: '', name: 'Theory Course 4', credits: 3.0, grade: 'A', originalGrade: 'A'),
-        _EditableCourse(code: '', name: 'Theory Course 5', credits: 3.0, grade: 'A', originalGrade: 'A'),
-        _EditableCourse(code: '', name: 'Lab Course 1', credits: 1.5, grade: 'A', originalGrade: 'A'),
-        _EditableCourse(code: '', name: 'Lab Course 2', credits: 1.5, grade: 'A', originalGrade: 'A'),
-        _EditableCourse(code: '', name: 'Lab Course 3', credits: 1.5, grade: 'A', originalGrade: 'A'),
-        _EditableCourse(code: '', name: 'Lab Course 4', credits: 1.5, grade: 'A', originalGrade: 'A'),
+      _initialCourses = [
+        for (final c in semester.courses.where((c) => c.hasPublishedGrade))
+          _EditableCourse(
+            code: c.courseCode,
+            name: c.courseTitle,
+            credits: c.credits,
+            grade: c.gradeLetter.trim().toUpperCase(),
+            originalGrade: c.gradeLetter.trim().toUpperCase(),
+          ),
       ];
     }
-    _courses = _initialCourses.map((c) => c.copy()).toList(growable: true);
+    _courses = _initialCourses.map((c) => c.copy()).toList();
+  }
+
+  @override
+  void didUpdateWidget(CgpaCalculatorScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_sourceSemester == null &&
+        _courses.isEmpty &&
+        !_isModified &&
+        oldWidget.routine.isEmpty &&
+        widget.routine.isNotEmpty) {
+      _load(null);
+    }
+  }
+
+  Future<void> _goal() async {
+    final results = widget.results;
+    var target = '';
+    var remaining = (results.totalCredits - results.completedCredits)
+        .clamp(0, double.infinity)
+        .toString();
+    var cap = 'A+';
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (ctx, rebuild) {
+          String answer;
+          try {
+            final goal = CgpaCalculator.solveGoal(
+              currentCgpa: results.cgpa,
+              completedCredits: results.completedCredits,
+              target: double.parse(target),
+              remaining: double.parse(remaining),
+              ceiling: CgpaCalculator.austScale[cap]!,
+            );
+            final average = goal.average;
+            if (average == null) {
+              answer =
+                  'Target unreachable. Maximum CGPA is ${goal.maximum.toStringAsFixed(3)}.';
+            } else if (average == 0 && double.parse(remaining) > 0) {
+            answer = 'No additional grade points are needed for this target. Course pass requirements still apply.';
+          } else if (double.parse(remaining) == 0) {
+              answer = 'Target already met. No credits remain.';
+            } else {
+              final rounded = ((average * 1000 - 1e-8).ceil() / 1000)
+                  .toStringAsFixed(3);
+              answer =
+                  'Required average ≥ $rounded. A grade of ${goal.uniformGrade} in every course is sufficient for this CGPA.';
+            }
+          } on FormatException {
+            answer = 'Enter a target from 0 to 4 and valid remaining credits.';
+          }
+          return AlertDialog(
+            title: const Text('Target CGPA'),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Based on your recorded CGPA of ${results.cgpa.toStringAsFixed(2)}',
+                ),
+                TextFormField(
+                  decoration: const InputDecoration(labelText: 'Target CGPA'),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: (v) => rebuild(() => target = v),
+                ),
+                TextFormField(
+                  initialValue: remaining,
+                  decoration: const InputDecoration(
+                    labelText: 'Remaining credits',
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: (v) => rebuild(() => remaining = v),
+                ),
+                DropdownButtonFormField<String>(
+                  initialValue: cap,
+                  decoration: const InputDecoration(
+                    labelText: 'Highest planned grade',
+                  ),
+                  items: [
+                    for (final grade in _gradeOrder)
+                      DropdownMenuItem(value: grade, child: Text(grade)),
+                  ],
+                  onChanged: (v) => rebuild(() => cap = v!),
+                ),
+                Text(answer),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Done'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   bool get _isModified {
@@ -155,6 +253,14 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          TextFormField(
+            initialValue: course.name,
+            maxLength: 100,
+            decoration: const InputDecoration(labelText: 'Course name'),
+            onChanged: (v) {
+              if (v.trim().isNotEmpty) setState(() => course.name = v.trim());
+            },
+          ),
           for (final cr in opts)
             AmraustRow(
               title: '${_formatCreditNumber(cr)} credits',
@@ -168,7 +274,7 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
                 Navigator.of(ctx).pop();
               },
             ),
-          if (_courses.length > 1) ...[
+          if (_courses.length > 1 || _sourceSemester == null) ...[
             const SizedBox(height: 16),
             AmraustButton(
               label: 'Remove course',
@@ -216,7 +322,9 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
         )
         .toList(growable: false);
 
-    final projected = _sourceSemester != null
+    final projected = _sourceSemester != null && !_isModified
+        ? widget.results.cgpa
+        : _sourceSemester != null
         ? CgpaCalculator.recalculateCgpaReplacingSemester(
             currentCgpa: widget.results.cgpa,
             completedCredits: widget.results.completedCredits,
@@ -437,7 +545,7 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
           if (_sourceSemester != null) ...[
             const SizedBox(height: 3),
             Text(
-              'Edit grades from your last semester to see the impact on your GPA & CGPA',
+              'Only published grades are included. Changes are estimates.',
               style: AmraustText.rowSubtitle(color: semantic.inkMuted),
             ),
           ],
@@ -448,6 +556,40 @@ class _CgpaCalculatorScreenState extends State<CgpaCalculatorScreen> {
     final coursesColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Wrap(
+          alignment: WrapAlignment.spaceAround,
+          children: [
+            PopupMenuButton<int>(
+              onSelected: (i) =>
+                  setState(() => _load(i < 0 ? null : _past.elementAt(i))),
+              itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: -1,
+                  child: Text('Project current semester'),
+                ),
+                for (final e in _past.indexed)
+                  PopupMenuItem(
+                    value: e.$1,
+                    child: Text(
+                      'Edit ${e.$2.semesterName} (${e.$2.shortLabel})',
+                    ),
+                  ),
+              ],
+              child: Chip(
+                label: Text(
+                  _sourceSemester == null
+                      ? 'Project current semester ▾'
+                      : 'Edit past semester ▾',
+                ),
+              ),
+            ),
+            TextButton(onPressed: _goal, child: const Text('Target CGPA')),
+          ],
+        ),
+        if (_sourceSemester == null)
+          const Text(
+            'Check estimated credits and grades before using the projection.',
+          ),
         sectionHeader,
         for (var i = 0; i < _courses.length; i++)
           _CalculatorCourseRow(
@@ -709,7 +851,7 @@ class _EditableCourse {
   });
 
   final String code;
-  final String name;
+  String name;
   final String? originalGrade;
   double credits;
   String grade;

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
@@ -351,12 +352,21 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
 
     // Alice withdraws her quiz -> allowed; client delete -> denied.
     const quizRefAlice = doc(aliceDb, 'sections', SECTION_A, 'quizzes', 'q1');
+    await assertFails(updateDoc(quizRefBob, { topic: 'Changed' }));
+    await assertSucceeds(updateDoc(quizRefAlice, { topic: 'Updated', room: '204', dateTime: futureTimestamp(5) }));
+    assert.equal((await getDoc(quizRefAlice)).data().reportCount, 1);
+    for (const change of [{ createdByUid: 'bob' }, { reportCount: 0 }, { subjectName: 'Other' },
+      { room: 'x'.repeat(61) }, { topic: 'x'.repeat(121) }, { dateTime: futureTimestamp(121) },
+      { dateTime: Timestamp.fromMillis(Date.now() - 10000) }]) {
+      await assertFails(updateDoc(quizRefAlice, change));
+    }
     await assertSucceeds(
       updateDoc(quizRefAlice, {
         status: 'withdrawn',
         withdrawnAt: serverTimestamp(),
       }),
     );
+    await assertFails(updateDoc(quizRefAlice, { room: '114' }));
     await assertFails(deleteDoc(quizRefAlice));
   });
 

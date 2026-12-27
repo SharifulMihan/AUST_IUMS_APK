@@ -1,3 +1,5 @@
+import 'notice_links.dart';
+
 import 'package:dio/dio.dart';
 import 'package:html/parser.dart' as html_parser;
 
@@ -167,29 +169,8 @@ class AustNoticeService {
     return results;
   }
 
-  static String? _normalizeNoticeUrl(String href) {
-    final trimmed = href.trim();
-    if (trimmed.isEmpty) return null;
-    final base = Uri.parse('https://aust.edu');
-    final Uri parsed;
-    try {
-      parsed = base.resolve(trimmed);
-    } catch (_) {
-      return null;
-    }
-
-    final host = parsed.host.toLowerCase();
-    final isAustHost =
-        host == 'aust.edu' || host == 'www.aust.edu' || host.endsWith('.aust.edu');
-
-    if (parsed.scheme == 'http' && isAustHost) {
-      return parsed.replace(scheme: 'https').toString();
-    }
-    if (parsed.scheme == 'https' && host.isNotEmpty) {
-      return parsed.toString();
-    }
-    return null;
-  }
+  static String? _normalizeNoticeUrl(String href) =>
+      NoticeLinks.parse(href)?.toString();
 
   /// Parses an AUST notice date string into a [DateTime], or `null` when
   /// the value cannot be parsed cleanly.

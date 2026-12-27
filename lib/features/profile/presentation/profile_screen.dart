@@ -405,121 +405,312 @@ class _ProfileDetailRow extends StatelessWidget {
 }
 
 class _ProfileCgpaCard extends StatelessWidget {
-  const _ProfileCgpaCard({required this.profile, required this.unlocked, required this.onTap, required this.onHide});
+  const _ProfileCgpaCard({
+    required this.profile,
+    required this.unlocked,
+    required this.onTap,
+    required this.onHide,
+  });
 
   final StudentProfile profile;
   final bool unlocked;
   final VoidCallback onTap;
   final VoidCallback onHide;
 
+  static String _formatCredits(double value) {
+    final rounded = (value * 100).round() / 100;
+    if ((rounded - rounded.roundToDouble()).abs() < 0.001) {
+      return rounded.round().toString();
+    }
+    if ((rounded * 10 - (rounded * 10).roundToDouble()).abs() < 0.001) {
+      return rounded.toStringAsFixed(1);
+    }
+    return rounded.toStringAsFixed(2);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final semantic = context.semantic;
-    final remaining = (profile.totalCredits - profile.completedCredits).clamp(0.0, double.infinity);
-    return AmraustCard(
+    final remaining = (profile.totalCredits - profile.completedCredits)
+        .clamp(0.0, double.infinity);
+    final progress = profile.creditCompletionRatio;
+    final highlight = context.semantic.highlight;
+    const muted = AmraustPalette.onFillMutedLight;
+    const ink = AmraustPalette.inkLight;
+
+    return Material(
       key: const Key('profile_cgpa_card'),
-      color: AmraustPalette.fillLight,
-      radius: AmraustRadii.hero,
-      padding: const EdgeInsets.all(14),
-      margin: EdgeInsets.zero,
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text('CGPA', style: AmraustText.style(size: 14, weight: FontWeight.w700, color: Colors.white)),
-                    if (unlocked)
-                      Text(
-                        profile.cgpa > 0 ? profile.cgpa.toStringAsFixed(2) : '—',
-                        style: AmraustText.style(size: 23, weight: FontWeight.w800, color: Colors.white),
-                      )
-                    else
-                      Semantics(
-                        key: const Key('profile_cgpa_hidden_dots'),
-                        label: 'CGPA hidden',
-                        excludeSemantics: true,
-                        child: const Text('••••', style: TextStyle(fontSize: 17, letterSpacing: 2, color: Colors.white)),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Tooltip(
-                message: unlocked ? 'Hide CGPA' : 'Unlock CGPA',
-                child: FilledButton(
-                  onPressed: unlocked ? onHide : onTap,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: AmraustPalette.inkLight,
-                    minimumSize: const Size(78, 40),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    textStyle: AmraustText.style(size: 14, weight: FontWeight.w700),
-                  ),
-                  child: Text(unlocked ? 'Hide' : 'Unlock'),
-                ),
-              ),
-            ],
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(AmraustRadii.card),
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment(-0.9, -1.52),
+            end: Alignment(0.9, 1.52),
+            colors: <Color>[Color(0xFF063D2C), Color(0xFF0D783F)],
+            stops: <double>[0.0, 0.926],
           ),
-          const SizedBox(height: 7),
-          Semantics(
-            label: 'Credit progress',
-            value: '${(profile.creditCompletionRatio * 100).round()}%',
-            child: ExcludeSemantics(
-              child: Row(
-                children: [
-                  for (var i = 0; i < 8; i++) ...[
-                    if (i > 0) const SizedBox(width: 4),
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          minHeight: 6,
-                          value: (profile.creditCompletionRatio * 8 - i).clamp(0.0, 1.0),
-                          backgroundColor: const Color(0x44FFFFFF),
-                          color: semantic.highlight,
+        ),
+        child: Stack(
+          children: [
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _CgpaContourPainter(),
+                ),
+              ),
+            ),
+            InkWell(
+              onTap: onTap,
+              splashColor: Colors.white.withValues(alpha: 0.10),
+              highlightColor: Colors.white.withValues(alpha: 0.06),
+              excludeFromSemantics: true,
+              canRequestFocus: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 13),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OverflowBar(
+                      spacing: 8,
+                      overflowSpacing: 8,
+                      alignment: MainAxisAlignment.spaceBetween,
+                      overflowAlignment: OverflowBarAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'CGPA',
+                                    style: AmraustText.style(
+                                      size: 14,
+                                      weight: FontWeight.w600,
+                                      height: 17 / 14,
+                                      color: muted,
+                                    ),
+                                  ),
+                                  if (unlocked)
+                                    Text(
+                                      profile.cgpa > 0
+                                          ? profile.cgpa.toStringAsFixed(2)
+                                          : '—',
+                                      style: AmraustText.style(
+                                        size: 39,
+                                        weight: FontWeight.w700,
+                                        height: 1,
+                                        color: Colors.white,
+                                        tabular: true,
+                                      ),
+                                    )
+                                  else
+                                    Semantics(
+                                      key: const Key('profile_cgpa_hidden_dots'),
+                                      label: 'CGPA hidden',
+                                      excludeSemantics: true,
+                                      child: SizedBox(
+                                        height: 39,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            for (var i = 0; i < 4; i++) ...[
+                                              if (i > 0) const SizedBox(width: 6),
+                                              const SizedBox.square(
+                                                dimension: 11,
+                                                child: DecoratedBox(
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.white,
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (unlocked) ...[
+                              const SizedBox(width: 6),
+                              IconButton(
+                                tooltip: 'Hide CGPA',
+                                onPressed: onHide,
+                                style: IconButton.styleFrom(
+                                  minimumSize: const Size(44, 44),
+                                  fixedSize: const Size(44, 44),
+                                  padding: const EdgeInsets.only(top: 12),
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  foregroundColor: muted,
+                                  overlayColor: Colors.white.withValues(alpha: 0.12),
+                                ),
+                                icon: const AmraustIcon(
+                                  'eye-off',
+                                  size: 21,
+                                  color: muted,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        FilledButton(
+                          onPressed: onTap,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: unlocked ? highlight : Colors.white,
+                            foregroundColor: ink,
+                            overlayColor: ink.withValues(alpha: 0.08),
+                            elevation: 0,
+                            minimumSize: const Size(0, 42),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 7,
+                            ),
+                            shape: const StadiumBorder(),
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                            textStyle: AmraustText.style(
+                              size: 16,
+                              weight: FontWeight.w700,
+                              height: 21 / 16,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!unlocked) ...[
+                                const AmraustIcon(
+                                  'fingerprint',
+                                  size: 22,
+                                  color: AmraustPalette.fillLight,
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  unlocked ? 'View results' : 'Unlock CGPA',
+                                ),
+                              ),
+                              if (unlocked) ...[
+                                const SizedBox(width: 6),
+                                const AmraustIcon(
+                                  'chevron-right',
+                                  size: 18,
+                                  color: ink,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Semantics(
+                      label: 'Credit progress',
+                      value: '${(progress * 100).round()}%',
+                      child: ExcludeSemantics(
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < 8; i++) ...[
+                              if (i > 0) const SizedBox(width: 4),
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(3),
+                                  child: SizedBox(
+                                    height: 6,
+                                    child: DecoratedBox(
+                                      decoration: const BoxDecoration(
+                                        color: Color(0x38FFFFFF),
+                                      ),
+                                      child: (progress * 8 - i).clamp(0.0, 1.0) > 0
+                                          ? FractionallySizedBox(
+                                              alignment: AlignmentDirectional.centerStart,
+                                              widthFactor: (progress * 8 - i).clamp(0.0, 1.0),
+                                              child: DecoratedBox(
+                                                decoration: BoxDecoration(
+                                                  color: highlight,
+                                                  borderRadius: BorderRadius.circular(3),
+                                                ),
+                                              ),
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ),
+                    const SizedBox(height: 7),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          flex: 2,
+                          child: Text(
+                            '${_formatCredits(profile.completedCredits)} of '
+                            '${_formatCredits(profile.totalCredits)} credits done',
+                            style: AmraustText.style(
+                              size: 14,
+                              weight: FontWeight.w500,
+                              height: 18 / 14,
+                              color: Colors.white,
+                              tabular: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            '${_formatCredits(remaining)} to go',
+                            textAlign: TextAlign.end,
+                            style: AmraustText.style(
+                              size: 14,
+                              weight: FontWeight.w500,
+                              height: 18 / 14,
+                              color: muted,
+                              tabular: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '${profile.completedCredits.toStringAsFixed(1)} of ${profile.totalCredits.toStringAsFixed(0)} credits done',
-                  style: AmraustText.style(size: 13, color: Colors.white),
                 ),
               ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  '${remaining.toStringAsFixed(1)} to go',
-                  textAlign: TextAlign.end,
-                  style: AmraustText.style(size: 12, color: semantic.onFillMuted),
-                ),
-              ),
-            ],
-          ),
-          if (unlocked) ...[
-            const SizedBox(height: 4),
-            Text(
-              'tab for details',
-              textAlign: TextAlign.end,
-              style: AmraustText.style(size: 12, weight: FontWeight.w600, color: semantic.onFillMuted),
             ),
           ],
-        ],
+        ),
       ),
     );
   }
+}
+
+class _CgpaContourPainter extends CustomPainter {
+  const _CgpaContourPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFF90F1A8).withValues(alpha: 0.13)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..isAntiAlias = true;
+
+    for (var i = 0; i < 12; i++) {
+      final w = 116.0 + 15.0 * i;
+      final h = 124.0 + 10.0 * i;
+      final rightInset = 8.0 - 6.0 * i;
+      final left = size.width - rightInset - w;
+      final top = -82.0 - 3.0 * i;
+      canvas.drawOval(Rect.fromLTWH(left, top, w, h).deflate(0.5), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CgpaContourPainter oldDelegate) => false;
 }
