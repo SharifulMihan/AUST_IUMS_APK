@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -33,19 +32,6 @@ class AmraustIntroAnimation extends StatefulWidget {
   static const double fps = 60.0;
   static const double logoWidth = 2066.0;
   static const double logoHeight = 388.0;
-
-  /// Decodes all separated logo PNG layers ahead of the first motion frame so
-  /// low-end devices do not drop or stutter through the opening frames.
-  static Future<void> precacheAssets(BuildContext context) async {
-    try {
-      await Future.wait<void>(
-        _allRasterElements.map(
-          (spec) => precacheImage(AssetImage(spec.asset), context)
-              .catchError((_) {}),
-        ),
-      ).timeout(const Duration(milliseconds: 600), onTimeout: () => const <void>[]);
-    } catch (_) {}
-  }
 
   @override
   State<AmraustIntroAnimation> createState() => _AmraustIntroAnimationState();
@@ -164,7 +150,9 @@ const double _matraStartX = 14.0;
 const double _matraEndX = 1018.0;
 const double _matraTipY = 38.0;
 
-const Cubic _swoopCurve = Cubic(0.18, 0.85, 0.32, 1.0);
+// Keep the same path and landing frame. Distribute the approach across the
+// visible frames instead of spending most of it in the four-frame fade-in.
+const Cubic _swoopCurve = Cubic(0.32, 0.38, 0.60, 1.0);
 const Cubic _drawCurve = Cubic(0.32, 0.0, 0.22, 1.0);
 const Cubic _vaultCurve = Cubic(0.32, 0.04, 0.62, 1.0);
 
@@ -298,6 +286,19 @@ double _det(double seed, int i, double salt) {
   final x = math.sin(seed * 12.9898 + i * 78.233 + salt * 43.123) * 43758.5453;
   return x - x.floorToDouble();
 }
+
+// The points where the pencil sheds sparks never move. Compute the curve
+// and seed values once instead of sampling them again on every frame.
+final _trail = [
+  for (var i = 0; _matraDrawStart + i * 2 <= _matraDrawEnd; i++)
+    (
+      frame: _matraDrawStart + i * 2,
+      x: _getMatraTipX(_matraDrawStart + i * 2),
+      drift: 18.0 + _det(19.0, i, 1.0) * 14.0,
+      velocity: (_det(19.0, i, 2.0) - 0.6) * 110.0,
+      size: 10.0 + _det(19.0, i, 3.0) * 10.0,
+    ),
+];
 
 class _AmraustIntroAnimationState extends State<AmraustIntroAnimation> {
   final ValueNotifier<int> _imagesReadyNotifier = ValueNotifier<int>(0);
@@ -1036,15 +1037,14 @@ class _AmraustIntroPainter extends CustomPainter {
 
   void _paintMatraTrail(Canvas canvas, double frame) {
     const life = 16.0;
-    var idx = 0;
-    for (var sf = _matraDrawStart; sf <= _matraDrawEnd; sf += 2.0) {
-      final age = frame - sf;
+    for (var idx = 0; idx < _trail.length; idx++) {
+      final point = _trail[idx];
+      final age = frame - point.frame;
       if (age >= 0.0 && age <= life) {
         final t = age / life;
-        final sx = _getMatraTipX(sf) - 18.0 * t - _det(19.0, idx, 1.0) * 14.0 * t;
-        final vy = (_det(19.0, idx, 2.0) - 0.6) * 110.0;
-        final sy = _matraTipY + vy * math.pow(t, 0.85).toDouble() + 45.0 * t * t;
-        final sz = (10.0 + _det(19.0, idx, 3.0) * 10.0) * (1.0 - t * 0.78);
+        final sx = point.x - point.drift * t;
+        final sy = _matraTipY + point.velocity * math.pow(t, 0.85).toDouble() + 45.0 * t * t;
+        final sz = point.size * (1.0 - t * 0.78);
         final opacity = _interpStops(
           t,
           const <double>[0.0, 0.15, 1.0],
@@ -1054,7 +1054,6 @@ class _AmraustIntroPainter extends CustomPainter {
             .withValues(alpha: opacity);
         _drawSparkShape(canvas, sx, sy, sz, isDiamond: idx % 2 == 1, t: t, color: color);
       }
-      idx++;
     }
   }
 

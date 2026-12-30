@@ -1,3 +1,4 @@
+import 'schedule_fixtures.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -54,6 +55,7 @@ Future<ProviderScope> _buildApp({
     overrides: [
       appPreferencesProvider.overrideWithValue(prefs),
       skipSplashProvider.overrideWithValue(skipSplash),
+      holidaysProvider.overrideWith((_) async => testHolidays),
       routineCatalogProvider.overrideWith((_) async => catalog),
       cgpaPinStoreProvider.overrideWithValue(
         pinStore ?? CgpaPinStore(useMemoryFallbackForTest: true),
@@ -144,7 +146,7 @@ void main() {
     expect(find.text('Made by students, for AUST students'), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsNothing);
 
-    // Allow precache + endOfFrame + settleDelay before counting the 2s intro.
+    // Wait for the first advancing animation frame.
     final animFinder = find.byType(AmraustIntroAnimation);
     for (var i = 0; i < 30; i++) {
       await tester.pump(const Duration(milliseconds: 50));
@@ -478,11 +480,15 @@ void main() {
 
     // Standard phone viewport (isWideTablet == false)
     var webViewCleared = false;
+    final clearWebView = Completer<void>();
     await tester.binding.setSurfaceSize(const Size(390, 844));
     final phoneApp = await _buildApp(
       initialToken: 'test_live_access_token',
       overrideRepositoryForTest: true,
-      onWebViewClear: () async => webViewCleared = true,
+      onWebViewClear: () async {
+        await clearWebView.future;
+        webViewCleared = true;
+      },
     );
     await tester.pumpWidget(
       KeyedSubtree(
@@ -539,8 +545,17 @@ void main() {
     expect(find.text('Sign out'), findsOneWidget);
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
-    expect(webViewCleared, isTrue);
+    expect(webViewCleared, isFalse);
     expect(find.text('Sign in with your IUMS ID'), findsOneWidget);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(IumsApp)),
+    );
+    expect(container.read(routerProvider).canPop(), isFalse);
+    expect(container.read(iumsApiClientProvider).hasToken, isFalse);
+    expect(container.read(appPreferencesProvider)?.isSignedIn, isFalse);
+    clearWebView.complete();
+    await tester.pumpAndSettle();
+    expect(webViewCleared, isTrue);
     expect(tester.takeException(), isNull);
 
     // Wide tablet viewport (isWideTablet == true)
@@ -1417,6 +1432,10 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
+    expect(
+      tester.getTopLeft(find.text('Appearance')).dy,
+      lessThan(tester.getTopLeft(find.text('Sync')).dy),
+    );
     expect(find.text('Auto-sync'), findsOneWidget);
     expect(find.text('Keeps CGPA and dues up to date'), findsOneWidget);
     expect(find.text('Notify me about'), findsOneWidget);

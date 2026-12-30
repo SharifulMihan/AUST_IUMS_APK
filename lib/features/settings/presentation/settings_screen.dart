@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/notifications/routine_notification.dart';
 import '../../../core/storage/cgpa_pin_store.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/layout/responsive_layout.dart';
@@ -117,9 +118,9 @@ class SettingsScreen extends ConsumerWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                appearanceSection,
                                 syncSection,
                                 privacyLockSection,
-                                appearanceSection,
                                 batteryTip,
                               ],
                             ),
@@ -141,10 +142,10 @@ class SettingsScreen extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            appearanceSection,
                             syncSection,
                             notificationsSection,
                             privacyLockSection,
-                            appearanceSection,
                             batteryTip,
                           ],
                         ),
@@ -445,7 +446,6 @@ class _SyncSectionState extends ConsumerState<_SyncSection> {
       children: [
         const AmraustSectionTitle(
           title: 'Sync',
-          topPadding: 4,
           horizontalPadding: 0,
         ),
         AmraustRow(
@@ -483,6 +483,23 @@ class _NotificationsSection extends ConsumerWidget {
     apply();
   }
 
+  Future<void> _previewRoutine(BuildContext context, WidgetRef ref) async {
+    final granted = await ref
+        .read(examNotificationServiceProvider)
+        .requestPermission();
+    if (!context.mounted) return;
+
+    final posted = granted ? await RoutineNotification.showPreview() : false;
+    if (!context.mounted) return;
+
+    final message = switch (posted) {
+      true => 'Test scheduled. You can close the app and check the shade in about 30 seconds.',
+      false => 'Allow Live class routine notifications in Android settings to preview.',
+      null => 'Could not show the test notification. Try again.',
+    };
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final prefs = ref.watch(notificationPrefsProvider);
@@ -497,6 +514,58 @@ class _NotificationsSection extends ConsumerWidget {
           topPadding: isLargeTablet ? 4 : AmraustSpacing.sectionTop,
           horizontalPadding: 0,
         ),
+        if (RoutineNotification.supported) ...[
+          AmraustRow(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            leading: const AmraustIconTile(iconName: 'routine-calendar'),
+            title: 'Live class routine',
+            subtitle: 'Show classes and rooms on your lock screen',
+            trailing: Switch(
+              key: const Key('settings_notif_routine_switch'),
+              value: prefs.routineEnabled,
+              onChanged: (value) async {
+                if (value) {
+                  final granted = await ref
+                      .read(examNotificationServiceProvider)
+                      .requestPermission();
+                  if (!context.mounted || !granted) return;
+                }
+                await notifier.update(
+                  ref.read(notificationPrefsProvider).copyWith(
+                        routineEnabled: value,
+                      ),
+                );
+              },
+            ),
+          ),
+          AmraustRow(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            leading: const AmraustIconTile(iconName: 'bell'),
+            title: 'Send test notification',
+            subtitle: 'Show a sample class routine after 30 seconds',
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _previewRoutine(context, ref),
+          ),
+          if (prefs.routineEnabled &&
+              ref.watch(routineExactAlarmProvider).valueOrNull == false)
+            AmraustRow(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              leading: const AmraustIconTile(iconName: 'timer'),
+              title: 'Allow precise routine timing',
+              subtitle: 'Enable Alarms & reminders for a live countdown '
+                  'and a reminder 10 minutes before class.',
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                await ref
+                    .read(examNotificationServiceProvider)
+                    .canScheduleExactly(request: true);
+                if (context.mounted) {
+                  ref.invalidate(routineExactAlarmProvider);
+                  ref.invalidate(routineNotificationProvider);
+                }
+              },
+            ),
+        ],
         AmraustRow(
           padding: const EdgeInsets.symmetric(vertical: 6),
           leading: const AmraustIconTile(iconName: 'announcement'),
@@ -826,7 +895,11 @@ class _AppearanceSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const AmraustSectionTitle(title: 'Appearance', horizontalPadding: 0),
+        const AmraustSectionTitle(
+          title: 'Appearance',
+          horizontalPadding: 0,
+          topPadding: 0,
+        ),
         const SizedBox(height: 6),
         AmraustSegmentedSwitch<ThemeMode>(
           height: 48,

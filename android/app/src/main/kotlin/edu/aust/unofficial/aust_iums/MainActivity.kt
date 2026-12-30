@@ -31,6 +31,34 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Repair a missed alarm from the saved timetable before Flutter starts.
+        RoutineReceiver.restore(applicationContext)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "amraust/routine")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "sync" -> {
+                        try {
+                            RoutineReceiver.sync(applicationContext, call.arguments as String?)
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error("routine_sync", e.message, null)
+                        }
+                    }
+                    "showPreview" -> {
+                        try {
+                            result.success(RoutineReceiver.showPreview(applicationContext))
+                        } catch (e: Exception) {
+                            result.error("routine_preview", e.message, null)
+                        }
+                    }
+                    "consumeTap" -> {
+                        val tapped = intent.action == RoutineReceiver.OPEN
+                        if (tapped) intent.action = Intent.ACTION_MAIN
+                        result.success(tapped)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "edu.aust.unofficial.aust_iums/notice_links")
             .setMethodCallHandler { call, result ->
                 if (call.method != "open") {
@@ -55,6 +83,11 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler(::handleUpdateMethodCall)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SECURITY_CHANNEL)
             .setMethodCallHandler(::handleSecurityMethodCall)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 
     private fun handleSecurityMethodCall(call: MethodCall, result: MethodChannel.Result) {

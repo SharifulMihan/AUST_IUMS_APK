@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
+import '../../../core/identity/firebase_session.dart';
+
 import '../domain/club_models.dart';
 import '../domain/coordinator_models.dart';
 
@@ -101,11 +103,7 @@ class WorkerClubCoordinatorApi implements ClubCoordinatorApi {
   static Future<String?> _defaultIdTokenProvider() async {
     if (Firebase.apps.isEmpty) return null;
     final auth = FirebaseAuth.instance;
-    var user = auth.currentUser;
-    if (user == null) {
-      final cred = await auth.signInAnonymously();
-      user = cred.user;
-    }
+    final user = await ensureFirebaseUser(auth);
     return user?.getIdToken();
   }
 

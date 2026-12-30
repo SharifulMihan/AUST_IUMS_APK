@@ -11,8 +11,8 @@ import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
+import '../../bus/presentation/bus_more_tile.dart';
 import '../../clubs/presentation/clubs_providers.dart';
-import '../../exams/domain/exam_models.dart';
 import '../../holidays/domain/holiday_models.dart';
 import '../../update/presentation/app_update_sheet.dart';
 
@@ -31,36 +31,6 @@ class MoreScreen extends ConsumerWidget {
         .replaceAll(RegExp(r'\bSemester\b', caseSensitive: false), 'Sem')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
-  }
-
-  String _nextExamSubtitle(
-    List<ScheduledQuiz> quizzes,
-    AcademicCalendar calendar,
-    DateTime now,
-  ) {
-    final upcomingQuizzes = quizzes
-        .where((q) => q.isUpcomingAt(now))
-        .toList(growable: false)
-      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
-    if (upcomingQuizzes.isNotEmpty) {
-      final rem = upcomingQuizzes.first.remainingAt(now);
-      if (rem.inDays >= 1) {
-        return 'Next quiz in ${rem.inDays} ${rem.inDays == 1 ? "day" : "days"}';
-      }
-      if (rem.inHours >= 1) {
-        return 'Next quiz in ${rem.inHours} ${rem.inHours == 1 ? "hr" : "hrs"}';
-      }
-      return 'Next quiz soon';
-    }
-    final nextMajor = calendar.nextMajorExam(now);
-    if (nextMajor != null) {
-      if (nextMajor.statusAt(now) == ExamStatus.ongoing) {
-        return '${nextMajor.shortTitle} going on';
-      }
-      final days = nextMajor.remainingBeforeStart(now).inDays;
-      return '${nextMajor.shortTitle} in $days ${days == 1 ? "day" : "days"}';
-    }
-    return 'Exam dates and quizzes';
   }
 
   String _holidaySubtitle(AustHoliday? next, DateTime now) {
@@ -82,11 +52,8 @@ class MoreScreen extends ConsumerWidget {
     final unreadClubs = ref.watch(unreadClubPostCountProvider);
     final payments = ref.watch(paymentsProvider).valueOrNull;
     final visitedSections = ref.watch(visitedMoreSectionsProvider);
-    final quizzes = ref.watch(homeQuizzesProvider);
-    final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
-        AustAcademicCalendar.defaultCalendar;
     final holidayCalendar = ref.watch(holidaysProvider).valueOrNull ??
-        AustHolidayCalendar.defaultCalendar;
+        HolidayCalendar.empty;
     final catalog = ref.watch(routineCatalogProvider).valueOrNull;
 
     bool isUnvisited(String sectionId) => !visitedSections.contains(sectionId);
@@ -174,19 +141,6 @@ class MoreScreen extends ConsumerWidget {
       children: [
         const AmraustSectionTitle(title: 'On campus'),
         AmraustRow(
-          leading: const AmraustIconTile(iconName: 'timer'),
-          title: 'Exams and quizzes',
-          subtitle: _nextExamSubtitle(quizzes, calendar, now),
-          trailing: _RowTrailing(
-            showDot: isUnvisited(MoreExplorationSections.exams),
-            dotSectionId: MoreExplorationSections.exams,
-          ),
-          onTap: () {
-            markVisited(MoreExplorationSections.exams);
-            context.push('/exams');
-          },
-        ),
-        AmraustRow(
           leading: const AmraustIconTile(iconName: 'announcement'),
           title: 'Notices',
           subtitle: 'From aust.edu',
@@ -251,6 +205,14 @@ class MoreScreen extends ConsumerWidget {
             context.push('/holidays');
           },
         ),
+        BusMoreTile(onTap: () => context.push('/bus')),
+      ],
+    );
+
+    final toolsSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const AmraustSectionTitle(title: 'Tools'),
         AmraustRow(
           leading: const AmraustIconTile(iconName: 'all-routines'),
           title: 'All department routines',
@@ -397,6 +359,7 @@ class MoreScreen extends ConsumerWidget {
                           children: [
                             profileCard,
                             onCampusSection,
+                            toolsSection,
                           ],
                         ),
                       ),
@@ -421,6 +384,7 @@ class MoreScreen extends ConsumerWidget {
                     header,
                     profileCard,
                     onCampusSection,
+                    toolsSection,
                     accountSection,
                     appSection,
                   ],

@@ -1,0 +1,19 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical">
+    <LinearLayout android:id="@+id/routine_list"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" />
+    <TextView android:layout_width="match_parent" android:layout_height="1dp"
+        android:layout_marginTop="2dp" android:background="@color/routine_line" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="40dp"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/routine_summary"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10dp"
+            android:autoSizeMaxTextSize="13sp" android:autoSizeStepGranularity="1dp"
+            android:maxLines="2" android:textColor="@color/routine_muted"
+            android:drawableStart="@drawable/routine_clock" android:drawablePadding="5dp"
+            android:gravity="center_vertical" android:textSize="12sp" />
+    </LinearLayout>
+</LinearLayout>

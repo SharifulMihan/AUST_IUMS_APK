@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -10,8 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/app.dart';
-import 'app/providers.dart';
-import 'core/notifications/exam_notification_service.dart';
+import 'app/startup.dart';
 import 'core/push/push_service.dart';
 import 'core/storage/app_preferences.dart';
 import 'core/storage/secure_credential_store.dart';
@@ -19,6 +16,7 @@ import 'firebase_options.dart';
 
 Future<void> _initializeFirebase() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  StartupTrace.mark('firebase');
   try {
     FirebaseFirestore.instance.settings = const Settings(
       persistenceEnabled: true,
@@ -55,31 +53,51 @@ Future<String?> _loadSavedToken() async {
   }
 }
 
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+Future<LocalSession> restoreSession() async {
+  final (preferences, token) = await (
+    _loadPreferences().whenComplete(() => StartupTrace.mark('preferences')),
+    _loadSavedToken().whenComplete(() => StartupTrace.mark('secure-token')),
+  ).wait;
+  // Older installs restored a session without persisting the flag read by
+  // headless notification handlers. Always honor an explicit sign-out.
+  if (preferences != null &&
+      !preferences.isSignedIn &&
+      !preferences.isExplicitlySignedOut &&
+      !preferences.isDemoMode &&
+      (token?.trim().isNotEmpty == true ||
+          preferences.appIdentity?.isValid == true)) {
+    try {
+      await preferences.setIsSignedIn(true);
+    } catch (_) {
+      // A failed migration must not prevent opening an existing session.
+    }
+  }
+  return (preferences: preferences, token: token);
+}
 
-  final firebase = _initializeFirebase();
-  final preferences = _loadPreferences();
-  final accessToken = _loadSavedToken();
-  await firebase;
-  final prefs = await preferences;
-  final savedToken = await accessToken;
-
-  final notificationService = ExamNotificationService();
-
+void main() {
+  StartupTrace.start();
+  final binding = WidgetsFlutterBinding.ensureInitialized();
+  if (StartupTrace.enabled) {
+    binding.waitUntilFirstFrameRasterized.then(
+      (_) => StartupTrace.mark('first-frame'),
+    );
+  }
   runApp(
     ProviderScope(
       overrides: [
-        if (prefs != null) appPreferencesProvider.overrideWithValue(prefs),
-        if (savedToken != null)
-          initialAccessTokenProvider.overrideWithValue(savedToken),
-        examNotificationServiceProvider.overrideWithValue(notificationService),
+        firstFrameProvider.overrideWithValue(
+          binding.waitUntilFirstFrameRasterized,
+        ),
+        postLaunchProvider.overrideWith((_) => false),
+        localSessionProvider.overrideWith((_) => restoreSession()),
+        firebaseStartupProvider.overrideWith((_) async {
+          await _initializeFirebase();
+          StartupTrace.mark('app-check');
+          return true;
+        }),
       ],
       child: const IumsApp(),
     ),
   );
-
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    unawaited(notificationService.initialize());
-  });
 }

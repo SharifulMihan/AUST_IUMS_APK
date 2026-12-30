@@ -16,8 +16,8 @@ import 'iums_repository.dart';
 import 'routine_catalog_service.dart';
 
 /// Live repository connected to AUST's `/ums-webservice-academic/` JSON endpoints,
-/// official public notices on `https://aust.edu/notice`, and the bundled
-/// 6-department routine database (`assets/data/aust_routines.json`).
+/// official public notices on `https://aust.edu/notice`, and the
+/// verified remote routine catalog.
 class LiveIumsRepository implements IumsRepository {
   LiveIumsRepository(
     this._client, {
@@ -35,6 +35,8 @@ class LiveIumsRepository implements IumsRepository {
 
   String? _cachedStudentId;
   StudentProfile? _cachedProfile;
+  Future<StudentProfile>? _pendingProfile;
+  Future<AcademicResults>? _pendingResults;
 
   @override
   bool get isDemo => false;
@@ -160,10 +162,17 @@ class LiveIumsRepository implements IumsRepository {
   }
 
   @override
-  Future<StudentProfile> fetchProfile() async {
+  Future<StudentProfile> fetchProfile() {
+    // Home and the routine fallback may need the same student at once.
+    // Each signed-in session owns its repository, including this request.
+    return _pendingProfile ??= _loadProfile().whenComplete(() => _pendingProfile = null);
+  }
+
+  Future<StudentProfile> _loadProfile() async {
     _ensureSession();
 
     Map<String, dynamic> profileMap = <String, dynamic>{};
+    var usedSummary = false;
     try {
       final response = await _client.getJson(IumsEndpoints.studentProfile);
       profileMap = Map<String, dynamic>.from(JsonParse.asMap(response.data));
@@ -172,6 +181,7 @@ class LiveIumsRepository implements IumsRepository {
     } catch (_) {
       final fallback = await _client.getJson(IumsEndpoints.studentSummary);
       profileMap = Map<String, dynamic>.from(JsonParse.asMap(fallback.data));
+      usedSummary = true;
     }
 
     // Fill missing identity/section/program fields from summary endpoint when
@@ -198,7 +208,7 @@ class LiveIumsRepository implements IumsRepository {
             0);
 
     Map<String, dynamic> summaryMap = const <String, dynamic>{};
-    if (needsSummary) {
+    if (needsSummary && !usedSummary) {
       try {
         final summaryRes = await _client.getJson(IumsEndpoints.studentSummary);
         summaryMap = JsonParse.asMap(summaryRes.data);
@@ -419,7 +429,10 @@ class LiveIumsRepository implements IumsRepository {
   }
 
   @override
-  Future<AcademicResults> fetchResults() async {
+  Future<AcademicResults> fetchResults() =>
+      _pendingResults ??= _loadResults().whenComplete(() => _pendingResults = null);
+
+  Future<AcademicResults> _loadResults() async {
     _ensureSession();
     final studentId = await _resolveStudentId();
     List<Map<String, dynamic>> rawList;
@@ -536,6 +549,12 @@ class LiveIumsRepository implements IumsRepository {
       } catch (_) {}
     }
 
+    if (profile != null) {
+      final published = (await _routineCatalog.loadCatalog())
+          .findRoutineForProfile(profile, allGroups: true);
+      if (published != null && published.isNotEmpty) return published;
+    }
+
     if (!sawSessionExpired &&
         profile != null &&
         profile.programId.isNotEmpty &&
@@ -572,8 +591,8 @@ class LiveIumsRepository implements IumsRepository {
     }
 
     // Check the live student routine first; if it already contains current
-    // year/semester courses use it, otherwise serve the verified 6-department
-    // Spring 2026 routine catalog matched by Department + Semester + Section.
+    // year/semester courses use it, otherwise serve the verified
+    // remote routine catalog matched by Department + Semester + Section.
     List<RoutineClass> serverSlots = const <RoutineClass>[];
     if (!sawSessionExpired) {
       try {

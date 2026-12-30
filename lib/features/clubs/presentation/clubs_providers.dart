@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
-import '../../../core/cache/media_disk_cache.dart';
+import '../../../app/startup.dart';
 import '../../../core/storage/app_preferences.dart';
 import '../data/clubs_repository.dart';
 import '../domain/club_models.dart';
@@ -24,25 +24,18 @@ final clubsListProvider = StreamProvider<List<ClubInfo>>((ref) async* {
   final isLive = ref.watch(
     appSessionProvider.select((s) => s.isAuthenticated && !s.isDemo),
   );
+  final canStream = !isLive ||
+      (ref.watch(postLaunchProvider) && ref.watch(firebaseReadyProvider));
   if (isLive && prefs != null) {
     final cached = prefs.getCachedClubs();
     if (cached.isNotEmpty) {
       yield cached;
-      unawaited(
-        MediaDiskCache.instance.prefetchUrls(
-          cached.map((c) => c.logoUrl ?? ''),
-        ),
-      );
     }
   }
+  if (!canStream) return;
   await for (final clubs in repo.watchClubs()) {
     if (isLive && prefs != null && clubs.isNotEmpty) {
       unawaited(prefs.saveCachedClubs(clubs));
-      unawaited(
-        MediaDiskCache.instance.prefetchUrls(
-          clubs.map((c) => c.logoUrl ?? ''),
-        ),
-      );
     }
     yield clubs;
   }
@@ -61,25 +54,18 @@ final clubPostsProvider = StreamProvider<List<ClubPost>>((ref) async* {
   final isLive = ref.watch(
     appSessionProvider.select((s) => s.isAuthenticated && !s.isDemo),
   );
+  final canStream = !isLive ||
+      (ref.watch(postLaunchProvider) && ref.watch(firebaseReadyProvider));
   if (isLive && prefs != null) {
     final cached = prefs.getCachedClubPosts();
     if (cached.isNotEmpty) {
       yield cached;
-      unawaited(
-        MediaDiskCache.instance.prefetchUrls(
-          cached.map((p) => p.posterUrl ?? ''),
-        ),
-      );
     }
   }
+  if (!canStream) return;
   await for (final posts in repo.watchRecentPosts(limit: 30)) {
     if (isLive && prefs != null) {
       unawaited(prefs.saveCachedClubPosts(posts));
-      unawaited(
-        MediaDiskCache.instance.prefetchUrls(
-          posts.map((p) => p.posterUrl ?? ''),
-        ),
-      );
     }
     yield posts;
   }

@@ -1,0 +1,83 @@
+final container = ProviderScope.containerOf(tester.element(find.byType(IumsApp)), listen:false);
+    final router = container.read(routerProvider);
+    Future<void> snap(String name) async {
+      await _saveScreenshot(tester,boundaryMain,'$outDir/$name.png');
+      print('Captured $name');
+    }
+    Future<void> shot(String name) async {
+      await settle(tester);
+      await snap(name);
+    }
+    Future<void> tap(String name) async {
+      await tester.tap(find.text(name).last);
+      await settle(tester);
+    }
+    final carousel=find.byType(HomeBannerCarousel);
+    final pager = tester.widget<PageView>(find.descendant(of:carousel,matching:find.byType(PageView))).controller!;
+    print('Banner rectangle: ${tester.getRect(find.byType(HomeClubPosterBannerContent).first)}');
+    for (var i=0;i<3;i++){
+      pager.jumpToPage(i);
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds:350)));
+      await tester.pump(const Duration(milliseconds:380));
+      await snap('carousel-$i');
+    }
+    router.push('/clubs');
+    await shot('club-feed');
+    router.push('/clubs/follow');
+    await shot('club-follow');
+    container.read(followedClubIdsProvider.notifier).state={'austidc','austrc'};
+    await shot('club-before');
+    container.read(followedClubIdsProvider.notifier).state={'austpic','austidc','austrc'};
+    router.pop();
+    await settle(tester);
+    router.pop();
+    await settle(tester);
+    router.push('/notifications');
+    await shot('story-alerts');
+    router.pop();
+    container.read(feed.notifier).state=false;
+    container.read(dueDemo.notifier).state=true;
+    for(final days in [7,3,1]){
+      container.read(daysBeforeDue.notifier).state=days;
+      await shot('fee-$days');
+    }
+    router.push('/payments');
+    await shot('fee-list');
+    router.pop();
+    await settle(tester);
+    container.read(daysBeforeDue.notifier).state=0;
+    container.read(newNotice.notifier).state=false;
+    router.push('/notices');
+    await shot('notice-before');
+    container.read(newNotice.notifier).state=true;
+    await shot('notice-after');
+    router.pop();
+    await settle(tester);
+    router.push('/all-routines');
+    await shot('all-cse');
+    await tap('EEE');
+    await snap('all-eee');
+    await tap('Semester');
+    await snap('all-semesters');
+    await tap('3.1 (3Y 1S)');
+    await snap('all-eee-31');
+    router.pop();
+    await settle(tester);
+    router.go('/quizzes');
+    await shot('section-quizzes');
+    await tap('Add quiz');
+    await snap('quiz-empty');
+    if(find.text('CSE 2104').evaluate().isNotEmpty) await tap('CSE 2104');
+    await tester.enterText(find.byKey(const Key('quiz_subject_field')), 'Data Structures Lab Quiz');
+    await tap('In 3 days');
+    await tester.enterText(find.byType(TextField).last, 'Stacks and queues · Room 7B06');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.ensureVisible(find.text('Share with section'));
+    await shot('quiz-compose');
+    await tap('Only me');
+    await snap('quiz-private');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds:200));
+  });
+}

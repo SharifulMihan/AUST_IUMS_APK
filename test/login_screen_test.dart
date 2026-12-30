@@ -440,7 +440,8 @@ void main() {
     expect(find.text('Enable Notifications'), findsOneWidget);
     expect(
       find.text(
-        'Get alerts for AUST notices, shared quizzes, exam reminders, and fee deadlines. '
+        'See your class routine on the lock screen and get alerts for '
+        'notices, quizzes, exams and fees. '
         'You can change this anytime in Settings.',
       ),
       findsOneWidget,

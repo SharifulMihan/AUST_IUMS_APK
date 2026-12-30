@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../features/clubs/domain/club_models.dart';
 import '../../features/quizzes/domain/shared_quiz.dart';
@@ -15,6 +16,7 @@ class NotificationPreferences {
     required this.paymentsEnabled,
     required this.syncUpdatesEnabled,
     this.clubsEnabled = true,
+    this.routineEnabled = true,
     this.appUpdatesEnabled = true,
   });
 
@@ -24,6 +26,7 @@ class NotificationPreferences {
         paymentsEnabled = true,
         syncUpdatesEnabled = true,
         clubsEnabled = true,
+        routineEnabled = true,
         appUpdatesEnabled = true;
 
   final bool noticesEnabled;
@@ -31,6 +34,7 @@ class NotificationPreferences {
   final bool paymentsEnabled;
   final bool syncUpdatesEnabled;
   final bool clubsEnabled;
+  final bool routineEnabled;
   final bool appUpdatesEnabled;
 
   NotificationPreferences copyWith({
@@ -39,6 +43,7 @@ class NotificationPreferences {
     bool? paymentsEnabled,
     bool? syncUpdatesEnabled,
     bool? clubsEnabled,
+    bool? routineEnabled,
     bool? appUpdatesEnabled,
   }) {
     return NotificationPreferences(
@@ -47,6 +52,7 @@ class NotificationPreferences {
       paymentsEnabled: paymentsEnabled ?? this.paymentsEnabled,
       syncUpdatesEnabled: syncUpdatesEnabled ?? this.syncUpdatesEnabled,
       clubsEnabled: clubsEnabled ?? this.clubsEnabled,
+      routineEnabled: routineEnabled ?? this.routineEnabled,
       appUpdatesEnabled: appUpdatesEnabled ?? this.appUpdatesEnabled,
     );
   }
@@ -60,6 +66,7 @@ class NotificationPreferences {
             other.paymentsEnabled == paymentsEnabled &&
             other.syncUpdatesEnabled == syncUpdatesEnabled &&
             other.clubsEnabled == clubsEnabled &&
+            other.routineEnabled == routineEnabled &&
             other.appUpdatesEnabled == appUpdatesEnabled);
   }
 
@@ -70,6 +77,7 @@ class NotificationPreferences {
         paymentsEnabled,
         syncUpdatesEnabled,
         clubsEnabled,
+        routineEnabled,
         appUpdatesEnabled,
       );
 }
@@ -106,6 +114,7 @@ class AppPreferences {
   static const String _keyNotifPayments = 'notif_payments_enabled_v1';
   static const String _keyNotifSync = 'notif_sync_enabled_v1';
   static const String _keyNotifClubs = 'notif_clubs_enabled_v1';
+  static const String _keyNotifRoutine = 'notif_routine_enabled_v1';
   static const String _keyNotifAppUpdates = 'notif_app_updates_enabled_v1';
   static const String _keyDesiredSectionTopic = 'desired_section_topic_v1';
   static const String _keySubscribedSectionTopic =
@@ -116,10 +125,15 @@ class AppPreferences {
   static const String _keySeenClubPostIds = 'seen_club_post_ids_v1';
   static const String _keySeenWhatsNewVersion = 'seen_whats_new_version_v1';
   static const String _keyClubRemindersJson = 'club_event_reminders_v1';
+  static const String busRemindersKey = 'bus_departure_reminders_v1';
   static const String _keyVisitedMoreSections = 'visited_more_sections_v1';
   static const String _keyThemeMode = 'theme_mode_v1';
   static const String _keyFirebaseUidOwnerStudentId =
       'firebase_uid_owner_student_id_v1';
+  static const String _keyInstallId = 'device_install_id_v1';
+  static const String _keyPendingSignedOutUid = 'pending_signed_out_uid_v1';
+  static final RegExp _validInstallIdPattern =
+      RegExp(r'^[a-zA-Z0-9_-]{16,64}$');
   static const String _keyCoordinatorRecoveredKey =
       'clubs_coordinator_recovered_v1';
   static const String _keyHasUserCustomizedClubs =
@@ -157,6 +171,9 @@ class AppPreferences {
 
   bool get isSignedIn => _prefs.getBool(_keyIsSignedIn) ?? false;
 
+  // Older installs can have a saved session without this preference.
+  bool get isExplicitlySignedOut => _prefs.getBool(_keyIsSignedIn) == false;
+
   Future<void> setIsSignedIn(bool value) async {
     await _prefs.setBool(_keyIsSignedIn, value);
   }
@@ -173,16 +190,22 @@ class AppPreferences {
       await _prefs.remove(_keyLastStudentId);
       return;
     }
-    await _prefs.setString(_keyLastStudentId, clean);
+    await _setIfChanged(_keyLastStudentId, clean);
   }
 
   AppIdentity? get appIdentity =>
       AppIdentity.tryDecode(_prefs.getString(_keyAppIdentity));
 
+  Future<void> _setIfChanged(String key, String value) async {
+    if (_prefs.getString(key) != value) await _prefs.setString(key, value);
+  }
+
   Future<void> saveAppIdentity(AppIdentity identity) async {
     if (!identity.isValid) return;
-    await _prefs.setString(_keyAppIdentity, identity.encode());
-    await setLastStudentId(identity.studentId);
+    await Future.wait([
+      _setIfChanged(_keyAppIdentity, identity.encode()),
+      setLastStudentId(identity.studentId),
+    ]);
   }
 
   Future<void> clearAppIdentity() async {
@@ -254,6 +277,7 @@ class AppPreferences {
       _keyHasUserCustomizedClubs,
       _keySeenClubPostIds,
       _keyClubRemindersJson,
+      busRemindersKey,
       _keyVisitedMoreSections,
       _keyCachedClubs,
       _keyCachedClubPosts,
@@ -289,6 +313,28 @@ class AppPreferences {
   }
 
   Set<String> get seenNoticeIds => seenNoticeIdsFor(null);
+
+  // Notification delivery must not mark the notice as read in the app.
+  String? get noticeAccount => appIdentity?.studentId ?? lastStudentId;
+
+  String _deliveryKey(String? account) =>
+      'delivered_${_seenKeyForAccount(account)}';
+
+  Set<String>? deliveredNoticeIds(String? account) =>
+      _prefs.getStringList(_deliveryKey(account))?.toSet();
+
+  Future<void> recordNoticeDelivery(String? account, Iterable<String> ids) async {
+    await _prefs.reload();
+    if (!isSignedIn || isDemoMode || noticeAccount != account) return;
+    final known = {
+      ...(deliveredNoticeIds(account) ?? getCachedNotices().map((n) => n.id)),
+      ...ids,
+    };
+    await _prefs.setStringList(
+      _deliveryKey(account),
+      known.skip(known.length > 250 ? known.length - 250 : 0).toList(),
+    );
+  }
 
   Set<String> seenNoticeIdsFor(String? studentId) {
     final key = _seenKeyForAccount(studentId);
@@ -465,7 +511,7 @@ class AppPreferences {
     if (clean.isEmpty) {
       await _prefs.remove(_keyCachedCurrentTermId);
     } else {
-      await _prefs.setString(_keyCachedCurrentTermId, clean);
+      await _setIfChanged(_keyCachedCurrentTermId, clean);
     }
   }
 
@@ -486,6 +532,7 @@ class AppPreferences {
         paymentsEnabled: _prefs.getBool(_keyNotifPayments) ?? true,
         syncUpdatesEnabled: _prefs.getBool(_keyNotifSync) ?? true,
         clubsEnabled: _prefs.getBool(_keyNotifClubs) ?? true,
+        routineEnabled: _prefs.getBool(_keyNotifRoutine) ?? true,
         appUpdatesEnabled: _prefs.getBool(_keyNotifAppUpdates) ?? true,
       );
 
@@ -497,6 +544,7 @@ class AppPreferences {
     await _prefs.setBool(_keyNotifPayments, value.paymentsEnabled);
     await _prefs.setBool(_keyNotifSync, value.syncUpdatesEnabled);
     await _prefs.setBool(_keyNotifClubs, value.clubsEnabled);
+    await _prefs.setBool(_keyNotifRoutine, value.routineEnabled);
     await _prefs.setBool(_keyNotifAppUpdates, value.appUpdatesEnabled);
   }
 
@@ -666,6 +714,39 @@ class AppPreferences {
     await _prefs.setString(_keyFirebaseUidOwnerStudentId, clean);
   }
 
+  // ── Stable Install ID & Offline Sign-Out Retry (persisted across logout) ──
+
+  String? get installId {
+    final val = _prefs.getString(_keyInstallId)?.trim() ?? '';
+    if (!_validInstallIdPattern.hasMatch(val)) return null;
+    return val;
+  }
+
+  Future<String> getOrCreateInstallId({String Function()? idGenerator}) async {
+    final existing = installId;
+    if (existing != null) return existing;
+    final generated = (idGenerator?.call() ?? const Uuid().v4()).trim();
+    if (!_validInstallIdPattern.hasMatch(generated)) {
+      throw ArgumentError.value(generated, 'installId', 'Invalid install ID.');
+    }
+    await _prefs.setString(_keyInstallId, generated);
+    return generated;
+  }
+
+  String? get pendingSignedOutUid {
+    final val = _prefs.getString(_keyPendingSignedOutUid)?.trim() ?? '';
+    return val.isEmpty ? null : val;
+  }
+
+  Future<void> setPendingSignedOutUid(String? uid) async {
+    final clean = uid?.trim() ?? '';
+    if (clean.isEmpty) {
+      await _prefs.remove(_keyPendingSignedOutUid);
+      return;
+    }
+    await _prefs.setString(_keyPendingSignedOutUid, clean);
+  }
+
   String? get coordinatorRecoveredKey {
     final val = _prefs.getString(_keyCoordinatorRecoveredKey)?.trim() ?? '';
     return val.isEmpty ? null : val;
@@ -716,7 +797,7 @@ class AppPreferences {
   ) async {
     if (sectionKey.trim().isEmpty) return;
     final trimmed = items.length > 30 ? items.sublist(0, 30) : items;
-    await _prefs.setString(
+    await _setIfChanged(
       _sharedQuizCacheKey(sectionKey),
       SharedQuizDoc.encodeList(trimmed),
     );
@@ -737,7 +818,7 @@ class AppPreferences {
 
   Future<void> saveCachedClubs(List<ClubInfo> clubs) async {
     if (clubs.isEmpty) return;
-    await _prefs.setString(_keyCachedClubs, ClubInfo.encodeList(clubs));
+    await _setIfChanged(_keyCachedClubs, ClubInfo.encodeList(clubs));
   }
 
   List<ClubPost> getCachedClubPosts() =>
@@ -745,7 +826,7 @@ class AppPreferences {
 
   Future<void> saveCachedClubPosts(List<ClubPost> posts) async {
     final trimmed = posts.length > 30 ? posts.sublist(0, 30) : posts;
-    await _prefs.setString(_keyCachedClubPosts, ClubPost.encodeList(trimmed));
+    await _setIfChanged(_keyCachedClubPosts, ClubPost.encodeList(trimmed));
   }
 
   List<NoticeItem> getCachedNotices() =>

@@ -3,7 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
-import '../../../core/remote_config/data_manifest_service.dart';
+import '../../../app/schedule_sync.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/components/class_timeline_tile.dart';
 import '../../../design/components/state_views.dart';
@@ -37,13 +37,8 @@ class _RoutineScreenState extends ConsumerState<RoutineScreen> {
   }
 
   Future<void> _onRefresh() async {
-    final refresh =
-        await ref.read(dataManifestServiceProvider).refresh(force: true);
-    ref.read(routineCatalogServiceProvider).clearMemoryCache();
-    if (refresh.updatedKeys.contains(DataManifestService.keyRoutine) ||
-        !ref.read(iumsApiClientProvider).hasToken) {
-      await ref.read(snapshotCacheProvider).clearRoutine();
-    }
+    await syncSchedules(context, ref);
+    if (!mounted) return;
     requestForceRefreshScopes(
       ref,
       const <String>[
@@ -167,7 +162,7 @@ class _RoutineScreenState extends ConsumerState<RoutineScreen> {
           error: (err, _) => ErrorStateView(
             title: 'Could not load class routine',
             message: err.toString(),
-            onRetry: () => ref.invalidate(routineProvider),
+            onRetry: _onRefresh,
             onOpenPortal: () => context.push('/portal'),
           ),
           data: (allClasses) {

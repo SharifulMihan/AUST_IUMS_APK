@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/about/presentation/about_screen.dart';
 import '../features/auth/presentation/cgpa_pin_setup_screen.dart';
 import '../features/auth/presentation/login_screen.dart';
+import '../features/bus/presentation/bus_screen.dart';
 import '../features/clubs/domain/club_models.dart';
 import '../features/clubs/presentation/club_post_detail_screen.dart';
 import '../features/clubs/presentation/clubs_screen.dart';
@@ -162,9 +163,21 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const ResultsScreen(showBackButton: true),
       ),
       GoRoute(
+        path: '/bus',
+        parentNavigatorKey: _rootNavigatorKey,
+        pageBuilder: (context, state) => MaterialPage<void>(
+          key: state.pageKey,
+          name: '/bus',
+          child: const BusScreen(),
+        ),
+      ),
+      GoRoute(
         path: '/clubs',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const ClubsScreen(),
+        builder: (context, state) {
+          final clubId = state.uri.queryParameters['club'];
+          return ClubsScreen(key: ValueKey(clubId), initialClubId: clubId);
+        },
       ),
       GoRoute(
         path: '/clubs/follow',

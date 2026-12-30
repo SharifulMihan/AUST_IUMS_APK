@@ -1,3 +1,4 @@
+import 'schedule_fixtures.dart';
 import 'dart:typed_data';
 
 import 'package:aust_iums/app/providers.dart';
@@ -193,10 +194,10 @@ Future<void> _pumpHome(
         iumsRepositoryProvider.overrideWithValue(repository),
         routineClockProvider.overrideWithValue(() => now),
         academicCalendarProvider.overrideWith(
-          (_) async => calendar ?? AustAcademicCalendar.defaultCalendar,
+          (_) async => calendar ?? testCalendar,
         ),
         holidaysProvider.overrideWith(
-          (_) async => holidays ?? AustHolidayCalendar.defaultCalendar,
+          (_) async => holidays ?? testHolidays,
         ),
         homeQuizzesProvider.overrideWith((_) => quizzes),
         iumsSessionStateProvider.overrideWith((_) => sessionState),
@@ -293,6 +294,20 @@ void main() {
       expect(find.text('30 min left'), findsOneWidget);
       expect(find.text('Electronic Devices and Circuits'), findsOneWidget);
       expect(find.text('7A04'), findsWidgets);
+      final currentTime = find.text('1:00 to 1:50 PM');
+      expect(tester.widget<Text>(currentTime).style?.fontWeight, FontWeight.w800);
+      expect(
+        find.ancestor(
+          of: currentTime,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Container &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration as BoxDecoration).color ==
+                    AppSemanticColors.light.onFillMuted,
+          ),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Later today'), findsOneWidget);
       expect(find.text('Data Structures Lab'), findsNothing); // done hidden on phone
       expect(find.text('4 days'), findsOneWidget);
@@ -318,7 +333,8 @@ void main() {
         ),
         findsNothing,
       );
-      expect(find.byKey(const Key('home_quiz_total_badge')), findsNothing);
+      expect(find.byKey(const Key('home_quiz_total_badge')), findsOneWidget);
+      expect(find.text('1 quiz'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -326,7 +342,9 @@ void main() {
       final now = DateTime(2026, 12, 27, 13, 20);
       await _pumpHome(
         tester,
-        size: const Size(390, 844),
+        size: const Size(320, 640),
+        textScale: 1.3,
+        theme: AppTheme.dark,
         now: now,
         repository: _StubHomeRepository(routine: _sampleSundayRoutine),
         quizzes: [
@@ -348,10 +366,15 @@ void main() {
         ],
       );
 
-      expect(find.byKey(const Key('home_quiz_total_badge')), findsOneWidget);
+      final badge = find.byKey(const Key('home_quiz_total_badge'));
+      expect(badge, findsOneWidget);
+      expect(
+        (tester.widget<Container>(badge).decoration as BoxDecoration).color,
+        AppSemanticColors.dark.fill,
+      );
       expect(find.text('3 quizzes'), findsOneWidget);
-      expect(tester.getTopLeft(find.text('3 quizzes')).dy,
-          tester.getTopLeft(find.text('Quiz')).dy);
+      expect(tester.getCenter(find.text('3 quizzes')).dy,
+          tester.getCenter(find.text('Quiz')).dy);
       expect(tester.takeException(), isNull);
     });
 
@@ -439,12 +462,20 @@ void main() {
       );
 
       final row = find.byKey(const Key('home_upcoming_classes_row'));
+      final cards = find.descendant(of: row, matching: find.byType(AmraustCard));
+      final previousCardWidth = (tester.getSize(row).width - 12) / 3;
+      expect(tester.getSize(cards.first).width, greaterThan(previousCardWidth));
       final hero = tester.widget<AmraustCard>(
         find.byKey(const Key('home_up_next_card')),
       );
       expect(hero.color, AmraustPalette.fillLight);
       final firstRoom = find.descendant(of: row, matching: find.text('7A04')).first;
       expect(tester.widget<Text>(firstRoom).style?.fontSize, 17);
+      final firstTime = find.descendant(
+        of: row,
+        matching: find.text('1:00 to 1:50 PM'),
+      );
+      expect(tester.widget<Text>(firstTime).style?.fontWeight, FontWeight.w800);
       expect(
         tester.getBottomLeft(firstRoom).dy,
         lessThan(tester.getTopLeft(find.text('Electronic Devices and Circuits')).dy),
@@ -506,6 +537,7 @@ void main() {
       expect(find.text('Holiday'), findsOneWidget);
       expect(find.text('Martyr Day & International Mother Language Day'), findsOneWidget);
       expect(find.text('Add a quiz'), findsOneWidget);
+      expect(find.text('0 quizzes'), findsOneWidget);
       expect(find.text('No exam dates'), findsOneWidget);
       expect(find.byType(HomeBannerCarousel), findsNothing);
       expect(tester.takeException(), isNull);
@@ -623,7 +655,7 @@ void main() {
       expect(find.bySemanticsLabel('Show slide 1 of 1'), findsNothing);
     });
 
-    testWidgets('auto-advances after 2s, pauses while held, resumes on release', (tester) async {
+    testWidgets('auto-advances after 3s, pauses while held, resumes on release', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light,
@@ -633,7 +665,7 @@ void main() {
 
       expect(find.text('Slide 1'), findsOneWidget);
 
-      // Hold down across the 2s tick -> stays on Slide 1
+      // Hold down across the 3s tick -> stays on Slide 1
       final gesture = await tester.startGesture(
         tester.getCenter(find.text('Slide 1')),
       );
@@ -641,9 +673,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Slide 1'), findsOneWidget);
 
-      // Release -> resumes timer and advances after 2s
+      // Release starts a fresh three-second interval.
       await gesture.up();
       await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 999));
+      expect(find.text('Slide 1'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
       await tester.pumpAndSettle();
       expect(find.text('Slide 2'), findsOneWidget);

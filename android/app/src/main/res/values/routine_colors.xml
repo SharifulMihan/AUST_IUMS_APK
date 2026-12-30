@@ -1,0 +1,12 @@
+<resources>
+    <color name="routine_ink">#10201A</color>
+    <color name="routine_muted">#50635A</color>
+    <color name="routine_done">#62746A</color>
+    <color name="routine_green">#0F7039</color>
+    <color name="routine_action">#0E6B37</color>
+    <color name="routine_tint">#EDF7F1</color>
+    <color name="routine_line">#DBE8E0</color>
+    <color name="routine_lab">#EAF0F7</color>
+    <color name="routine_blue">#2B4C7E</color>
+    <color name="routine_quiet">#F1F4F2</color>
+</resources>

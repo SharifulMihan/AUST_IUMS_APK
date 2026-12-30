@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/providers.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../design/components/amraust_components.dart';
-import '../../../design/components/state_views.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
@@ -123,7 +122,7 @@ class HomeScreen extends ConsumerWidget {
     final clubsMap = ref.watch(clubsMapProvider);
     final scheduledQuizzes = ref.watch(homeQuizzesProvider);
     final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
-        AustAcademicCalendar.defaultCalendar;
+        AcademicCalendar.empty;
     final availableUpdate = ref.watch(availableAppUpdateProvider);
     final session = ref.watch(appSessionProvider);
     final syncState = ref.watch(iumsSessionStateProvider);
@@ -138,31 +137,10 @@ class HomeScreen extends ConsumerWidget {
         bottom: false,
         child: RefreshIndicator(
           onRefresh: () => _refreshAll(ref),
-          child: profileAsync.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            error: (err, _) {
-              final expired = err is SessionExpiredFailure;
-              return ListView(
-                children: [
-                  const SizedBox(height: 80),
-                  ErrorStateView(
-                    title: expired
-                        ? 'Session Expired'
-                        : 'Could not load dashboard',
-                    message: err.toString(),
-                    onRetry: () async {
-                      if (expired) {
-                        await _onSyncChipTap(context, ref);
-                      } else {
-                        await _refreshAll(ref);
-                      }
-                    },
-                    onOpenPortal: () => context.push('/portal'),
-                  ),
-                ],
-              );
-            },
-            data: (profile) {
+          child: Builder(
+            builder: (context) {
+              final profile = profileAsync.valueOrNull;
+              final studentId = profile?.id ?? session.studentId;
               final payments = paymentsAsync.valueOrNull;
               final allClasses =
                   routineAsync.valueOrNull ?? const <RoutineClass>[];
@@ -202,21 +180,21 @@ class HomeScreen extends ConsumerWidget {
                   () {
                     final posterClub = clubsMap[poster.clubId] ??
                         ClubInfo.fallbackForId(poster.clubId);
+                    final clubLocation = Uri(
+                      path: '/clubs',
+                      queryParameters: {'club': poster.clubId},
+                    ).toString();
+                    void openClub() => context.push(clubLocation);
+
                     return HomeBannerSlide(
                       id: 'club_poster_${poster.id}',
-                      semanticLabel: '${posterClub.name}: ${poster.title}',
+                      semanticLabel: '${poster.title}. Open ${posterClub.name}',
                       lightDots: true,
-                      onTap: () => context.push(
-                        '/clubs/${poster.clubId}/posts/${poster.id}',
-                        extra: poster,
-                      ),
+                      onTap: openClub,
                       builder: (_) => HomeClubPosterBannerContent(
                         post: poster,
                         club: posterClub,
-                        onTap: () => context.push(
-                          '/clubs/${poster.clubId}/posts/${poster.id}',
-                          extra: poster,
-                        ),
+                        onTap: openClub,
                       ),
                     );
                   }(),
@@ -234,7 +212,8 @@ class HomeScreen extends ConsumerWidget {
 
               final statusBanners = <Widget>[
                 if (!session.isDemo &&
-                    syncState == IumsSessionState.expired) ...[
+                    (syncState == IumsSessionState.expired ||
+                     profileAsync.error is SessionExpiredFailure)) ...[
                   _HomeStatusBanner(
                     iconName: 'cloud-off',
                     title: 'Your IUMS session ended',
@@ -242,7 +221,7 @@ class HomeScreen extends ConsumerWidget {
                     onTap: () => _onSyncChipTap(
                       context,
                       ref,
-                      studentId: profile.id,
+                      studentId: studentId,
                     ),
                   ),
                 ] else if (!session.isDemo &&
@@ -253,6 +232,15 @@ class HomeScreen extends ConsumerWidget {
                     subtitle: 'Checking for your latest updates',
                   ),
                 ],
+                if (profileAsync.hasError &&
+                    profileAsync.error is! SessionExpiredFailure &&
+                    syncState != IumsSessionState.expired)
+                  _HomeStatusBanner(
+                    iconName: 'cloud-off',
+                    title: 'Could not load profile',
+                    subtitle: 'Tap to retry.',
+                    onTap: () => ref.invalidate(profileProvider),
+                  ),
                 if (availableUpdate != null)
                   _HomeStatusBanner(
                     iconName: 'download',
@@ -276,13 +264,14 @@ class HomeScreen extends ConsumerWidget {
 
               final greetingWidget = _HomeGreetingHeader(
                 profile: profile,
+                savedName: session.identity?.name,
                 photoBytes: photoBytes,
                 unreadCount: unreadCount,
                 now: now,
                 isExamWeek: isExamWeek,
                 isLargeTablet: isLargeTablet,
-                showProfileHint: !visitedSections.contains(
-                  MoreExplorationSections.profileForStudent(profile.id),
+                showProfileHint: studentId != null && !visitedSections.contains(
+                  MoreExplorationSections.profileForStudent(studentId),
                 ),
                 onNoticesTap: () => context.push('/notifications'),
                 onProfileTap: () => context.push('/profile'),
@@ -382,6 +371,7 @@ class HomeScreen extends ConsumerWidget {
                 currentClass: currentClass,
                 nextClassToday: upcomingToday.firstOrNull,
                 hasClassesToday: todayClasses.isNotEmpty,
+                routineUnavailable: routineAsync.hasError && !routineAsync.hasValue,
                 isRoutineLoading:
                     routineAsync.isLoading && !routineAsync.hasValue,
                 nowMinutes: nowMinutes,
@@ -581,6 +571,7 @@ class HomeScreen extends ConsumerWidget {
 class _HomeGreetingHeader extends StatelessWidget {
   const _HomeGreetingHeader({
     required this.profile,
+    required this.savedName,
     required this.photoBytes,
     required this.unreadCount,
     required this.now,
@@ -591,7 +582,8 @@ class _HomeGreetingHeader extends StatelessWidget {
     required this.onProfileTap,
   });
 
-  final StudentProfile profile;
+  final StudentProfile? profile;
+  final String? savedName;
   final Uint8List? photoBytes;
   final int unreadCount;
   final DateTime now;
@@ -604,11 +596,13 @@ class _HomeGreetingHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
-    final shortName =
-        profile.shortName.trim().isNotEmpty ? profile.shortName.trim() : profile.name;
+    final profile = this.profile;
+    final shortName = profile == null
+        ? (savedName ?? '').trim()
+        : profile.shortName.trim().isNotEmpty ? profile.shortName.trim() : profile.name;
     final title = isExamWeek
         ? DateFormat('EEEE').format(now)
-        : 'Hi, $shortName';
+        : shortName.isEmpty ? 'Welcome' : 'Hi, $shortName';
     final subtitle = isExamWeek
         ? DateFormat('d MMMM').format(now)
         : DateFormat('EEEE d MMMM').format(now);
@@ -714,12 +708,13 @@ class _HomeGreetingHeader extends StatelessWidget {
                     child: photoBytes != null && photoBytes!.isNotEmpty
                         ? Image.memory(
                             photoBytes!,
+                            cacheWidth: (avatarSize * MediaQuery.devicePixelRatioOf(context)).ceil(),
                             width: avatarSize,
                             height: avatarSize,
                             fit: BoxFit.cover,
                           )
                         : Text(
-                            profile.initials,
+                            profile?.initials ?? (shortName.isEmpty ? '' : shortName.characters.first.toUpperCase()),
                             style: AmraustText.style(
                               size: (isLargeTablet ? 18 : 16) * 1.2,
                               weight: FontWeight.w700,
@@ -837,6 +832,7 @@ class _TodayHeroCard extends StatelessWidget {
     required this.nextClassToday,
     required this.hasClassesToday,
     required this.isRoutineLoading,
+    required this.routineUnavailable,
     required this.nowMinutes,
     required this.nextClassHint,
     required this.onRoutineTap,
@@ -848,6 +844,7 @@ class _TodayHeroCard extends StatelessWidget {
   final RoutineClass? nextClassToday;
   final bool hasClassesToday;
   final bool isRoutineLoading;
+  final bool routineUnavailable;
   final int nowMinutes;
   final String? nextClassHint;
   final VoidCallback onRoutineTap;
@@ -942,35 +939,7 @@ class _TodayHeroCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 14),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        slot.timeRangeLabel,
-                        maxLines: 2,
-                        style: AmraustText.style(
-                          size: 16,
-                          weight: FontWeight.w500,
-                          height: 1.2,
-                          color: semantic.onFillMuted,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.bottomRight,
-                        child: Text(
-                          slot.compactRoom,
-                          maxLines: 1,
-                          style: AmraustText.roomNow(color: Colors.white),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                _HomeClassDetails(slot: slot),
               ],
             ),
           ),
@@ -1037,44 +1006,20 @@ class _TodayHeroCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Text(
-                    slot.timeRangeLabel,
-                    maxLines: 2,
-                    style: AmraustText.style(
-                      size: 14,
-                      weight: FontWeight.w500,
-                      height: 1.2,
-                      color: semantic.onFillMuted,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      slot.compactRoom,
-                      maxLines: 1,
-                      style: AmraustText.roomNow(color: Colors.white),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            _HomeClassDetails(slot: slot),
           ],
         ),
       );
     }
 
-    final headline = isRoutineLoading
+    final headline = routineUnavailable
+        ? 'Routine unavailable'
+        : isRoutineLoading
         ? "Loading today's classes..."
         : (hasClassesToday ? 'All done for today' : 'No classes today');
-    final subtitle = isRoutineLoading
+    final subtitle = routineUnavailable
+        ? 'Open Routine to retry.'
+        : isRoutineLoading
         ? 'Checking your routine'
         : (nextClassHint ??
             (hasClassesToday
@@ -1121,6 +1066,41 @@ class _TodayHeroCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _HomeClassDetails extends StatelessWidget {
+  const _HomeClassDetails({required this.slot});
+
+  final RoutineClass slot;
+
+  @override
+  Widget build(BuildContext context) {
+    final room = slot.compactRoom;
+    return Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ClassTimeBadge(label: slot.timeRangeLabel, onGreen: true),
+          ),
+        ),
+        if (room.isNotEmpty) ...[
+          const SizedBox(width: 12),
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                room,
+                maxLines: 1,
+                style: AmraustText.roomNow(color: context.semantic.onFill),
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -1197,14 +1177,18 @@ class _UpcomingClassesRowState extends State<_UpcomingClassesRow> {
   Widget build(BuildContext context) {
     final minimumWidth = MediaQuery.textScalerOf(context).scale(90);
     const gap = 6.0;
+    const extraCardWidth = 10.0;
     return LayoutBuilder(
       builder: (context, constraints) {
         final available = constraints.maxWidth;
         final columns = ((available + gap) / (minimumWidth + gap))
             .floor()
             .clamp(1, 4);
-        final cardWidth = (available - gap * (columns - 1)) / columns;
-        final needsScroll = widget.slots.length > columns;
+        final baseCardWidth = (available - gap * (columns - 1)) / columns;
+        final cardWidth = (baseCardWidth + extraCardWidth).clamp(0.0, available);
+        final cardCount = widget.slots.length;
+        final needsScroll = cardCount * cardWidth + (cardCount - 1) * gap >
+            available;
 
         final row = SingleChildScrollView(
           key: const Key('home_upcoming_classes_row'),
@@ -1298,15 +1282,10 @@ class _UpcomingClassCard extends StatelessWidget {
               ],
             ),
             Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Text(
-                slot.timeRangeLabel,
-                style: AmraustText.style(
-                  size: 11.5,
-                  height: 1.15,
-                  weight: FontWeight.w500,
-                  color: semantic.inkMuted,
-                ),
+              padding: const EdgeInsets.only(top: 5),
+              child: ClassTimeBadge(
+                label: slot.timeRangeLabel,
+                size: ClassTimeBadgeSize.compact,
               ),
             ),
           ],
@@ -1388,7 +1367,7 @@ class _CompactCountdownTile extends StatelessWidget {
     required this.title,
     required this.detail,
     required this.onTap,
-    this.quizCount = 0,
+    this.quizCount,
     this.titleIsAction = false,
   });
 
@@ -1397,13 +1376,15 @@ class _CompactCountdownTile extends StatelessWidget {
   final String title;
   final String detail;
   final VoidCallback onTap;
-  final int quizCount;
+  final int? quizCount;
   final bool titleIsAction;
 
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
     final days = this.days;
+    final count = quizCount;
+    final quizLabel = count == 1 ? 'quiz' : 'quizzes';
     final metric = days == null ? 'None' : _countdownLabel(days);
     final metricStyle = AmraustText.style(
       size: 25,
@@ -1435,18 +1416,32 @@ class _CompactCountdownTile extends StatelessWidget {
             Row(
               children: [
                 Text(label, style: labelStyle),
-                if (quizCount > 1) ...[
-                  Text(' · ', style: labelStyle),
+                if (count != null) ...[
+                  const SizedBox(width: 6),
                   Flexible(
                     child: Semantics(
-                      label: '$quizCount upcoming quizzes total',
+                      label: '$count upcoming $quizLabel',
                       excludeSemantics: true,
-                      child: Text(
-                        '$quizCount quizzes',
+                      child: Container(
                         key: const Key('home_quiz_total_badge'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: labelStyle,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: semantic.fill,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '$count $quizLabel',
+                          style: AmraustText.style(
+                            size: 13,
+                            weight: FontWeight.w800,
+                            height: 1.15,
+                            color: semantic.onFill,
+                            tabular: true,
+                          ),
+                        ),
                       ),
                     ),
                   ),

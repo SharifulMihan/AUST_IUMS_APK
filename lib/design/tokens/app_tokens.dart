@@ -142,7 +142,7 @@ abstract final class AmraustSizes {
 
 /// Motion timings defined by the Amraust design system.
 abstract final class AmraustMotion {
-  static const Duration bannerEvery = Duration(seconds: 2);
+  static const Duration bannerEvery = Duration(seconds: 3);
   static const Duration bannerSlide = Duration(milliseconds: 450);
   static const Duration bannerDot = Duration(milliseconds: 300);
   static const Curve curve = Curves.ease;

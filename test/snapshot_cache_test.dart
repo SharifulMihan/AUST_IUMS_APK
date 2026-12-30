@@ -5,6 +5,7 @@ import 'package:aust_iums/core/cache/snapshot_cache.dart';
 import 'package:aust_iums/core/errors/app_failure.dart';
 import 'package:aust_iums/core/identity/app_identity.dart';
 import 'package:aust_iums/core/network/iums_api_client.dart';
+import 'package:aust_iums/core/network/iums_endpoints.dart';
 import 'package:aust_iums/features/shared/data/cached_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/iums_repository.dart';
@@ -19,6 +20,16 @@ import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _CountingCache extends SnapshotCache {
+  int profileReads = 0;
+
+  @override
+  Future<CachedSnapshot<StudentProfile>?> readProfile({String? studentId}) async {
+    profileReads++;
+    return null;
+  }
+}
 
 class _StubCatalogService extends RoutineCatalogService {
   _StubCatalogService(this._catalog);
@@ -307,6 +318,13 @@ void main() {
   });
 
   group('SnapshotCache', () {
+    test('large photos round-trip off the UI isolate and remain account scoped', () async {
+      final cache = SnapshotCache(directoryProvider: () async => tempDir);
+      final bytes = Uint8List.fromList(List.generate(32768, (i) => i % 256));
+      await cache.writeProfilePhoto('test-a', bytes);
+      expect((await cache.readProfilePhoto('test-a'))?.data, bytes);
+      expect(await cache.readProfilePhoto('test-b'), isNull);
+    });
     test('stores and restores profile, results, payments, routine, and encrypted photo',
         () async {
       const demo = DemoIumsRepository();
@@ -583,6 +601,21 @@ void main() {
       expect(fromProfile, isNotEmpty);
       expect(remote.routineCalls, 0);
 
+      // A matching saved identity takes the fast path even when the profile
+      // store is busy serving Home's parallel profile request.
+      final counting = _CountingCache();
+      final fast = CachedIumsRepository(
+        remote: remote,
+        cache: counting,
+        routineCatalog: catalogService,
+        readIdentity: () => identity,
+        readActiveStudentId: () => identity.studentId,
+        hasLiveToken: () => true,
+      );
+      expect((await fast.fetchRoutine()).length, fromProfile.length);
+      expect(counting.profileReads, 0);
+      expect(remote.routineCalls, 0);
+
       // Clear all snapshots and verify fallback via persistent AppIdentity alone.
       await cache.clearAll();
       final repoWithIdentity = CachedIumsRepository(
@@ -628,6 +661,30 @@ void main() {
       expect(bgResult.length, 1);
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect((await cache.readRoutine())?.data.length, 1);
+    });
+
+    test('profile and routine share the same pending portal profile request', () async {
+      final dio = Dio(BaseOptions(
+        baseUrl: 'https://iums.aust.edu/ums-webservice-academic/',
+        validateStatus: (status) => status != null && status < 500,
+      ))..httpClientAdapter = _FixedStatusAdapter(401);
+      final requests = <String>[];
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        requests.add(options.path);
+        handler.next(options);
+      }));
+      final repo = LiveIumsRepository(IumsApiClient(
+        initialAccessToken: 'Bearer expired',
+        dioOverride: dio,
+      ));
+      final profile = repo.fetchProfile();
+      expect(repo.fetchProfile(), same(profile));
+      await Future.wait([
+        expectLater(profile, throwsA(isA<SessionExpiredFailure>())),
+        expectLater(repo.fetchRoutine(), throwsA(isA<SessionExpiredFailure>())),
+      ]);
+      // An expired token requires a separate session recovery call.
+      expect(requests, [IumsEndpoints.studentProfile, IumsEndpoints.refreshToken]);
     });
 
     test('LiveIumsRepository.fetchRoutine rethrows SessionExpiredFailure on 401 instead of returning empty list',

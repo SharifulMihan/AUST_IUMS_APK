@@ -272,6 +272,11 @@ void main() {
       expect(find.text('7A04'), findsOneWidget);
       expect(find.text('7B06'), findsOneWidget);
       expect(
+        tester.widgetList<ClassTimeBadge>(find.byType(ClassTimeBadge))
+            .map((badge) => (badge.label, badge.onGreen)),
+        [('10:30 AM to 1:00 PM', false), ('1:00 to 1:50 PM', true)],
+      );
+      expect(
         find.text(
           'Electronic Devices and Circuits with Very Long Course Name That Wraps',
         ),
@@ -313,10 +318,11 @@ void main() {
       expect(find.text('Lab'), findsOneWidget);
       expect(find.text('Quiz'), findsOneWidget);
       // Specific class and lab time ranges appear inside week blocks right after room code.
-      expect(find.text('10:30–1:00'), findsOneWidget);
-      expect(find.text('1:00–1:50'), findsOneWidget);
-      expect(find.text('8:30–11:00'), findsOneWidget);
-      expect(find.text('12:30–1:20'), findsOneWidget);
+      expect(
+        tester.widgetList<ClassTimeBadge>(find.byType(ClassTimeBadge))
+            .map((badge) => badge.label),
+        unorderedEquals(['10:30–1:00', '1:00–1:50', '8:30–11:00', '12:30–1:20']),
+      );
       expect(
         tester.getTopLeft(find.text('1:00–1:50')).dy,
         greaterThan(tester.getTopLeft(find.text('7A04').first).dy),
@@ -327,6 +333,99 @@ void main() {
       );
 
       // Tap Monday's CSE 2100 block -> switches back to Day view on Monday
+      await tester.tap(find.text('CSE 2100'));
+      await tester.pumpAndSettle();
+      expect(find.text('Monday'), findsOneWidget);
+      expect(find.text('Software Development II'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Week view zoom controls, pinch-to-zoom, horizontal pan with pinned axis, and block tap while zoomed', (tester) async {
+      await _pumpRoutine(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2026, 12, 27, 13, 20), // Sunday
+      );
+
+      await tester.tap(find.text('Week'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('100%'), findsOneWidget);
+      expect(find.text('Pinch to zoom'), findsOneWidget);
+
+      Finder blockFinder(String code) => find
+          .ancestor(of: find.text(code), matching: find.byType(Material))
+          .first;
+
+      final initialBlockSize = tester.getSize(blockFinder('CSE 2100'));
+      final initialAxisDx = tester.getTopLeft(find.text('8 AM')).dx;
+
+      // Zoom in twice (100% -> 125% -> 150%).
+      await tester.tap(find.byKey(const Key('week_zoom_in_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('week_zoom_in_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('150%'), findsOneWidget);
+      expect(find.text('Pinch or drag to pan'), findsOneWidget);
+      final zoomedBlockSize = tester.getSize(blockFinder('CSE 2100'));
+      expect(zoomedBlockSize.width, greaterThan(initialBlockSize.width * 1.4));
+      expect(zoomedBlockSize.height, greaterThan(initialBlockSize.height * 1.4));
+
+      // Horizontal pan keeps time axis pinned while blocks shift left.
+      final blockDxBeforePan = tester.getTopLeft(find.text('CSE 2100')).dx;
+      await tester.drag(
+        find.byKey(const Key('week_grid_horizontal_scroll')),
+        const Offset(-120, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('8 AM')).dx, initialAxisDx);
+      expect(
+        tester.getTopLeft(find.text('CSE 2100')).dx,
+        lessThan(blockDxBeforePan - 20),
+      );
+
+      // Reset zoom returns to 100% and original block dimensions.
+      await tester.tap(find.byKey(const Key('week_zoom_reset_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+      expect(find.text('Pinch to zoom'), findsOneWidget);
+      final resetBlockSize = tester.getSize(blockFinder('CSE 2100'));
+      expect(resetBlockSize.width, closeTo(initialBlockSize.width, 0.5));
+      expect(resetBlockSize.height, closeTo(initialBlockSize.height, 0.5));
+
+      // 2-finger pinch out zooms in and does not leave Week view on release.
+      final gridRect = tester.getRect(
+        find.byKey(const Key('week_grid_horizontal_scroll')),
+      );
+      final pinchY = (gridRect.top + 160).clamp(gridRect.top + 20, 760.0);
+      final p1Start = Offset(gridRect.left + 90, pinchY);
+      final p2Start = Offset(gridRect.left + 170, pinchY);
+      final g1 = await tester.startGesture(p1Start, pointer: 1);
+      final g2 = await tester.startGesture(p2Start, pointer: 2);
+      await tester.pump();
+      await g1.moveBy(const Offset(-30, 0));
+      await g2.moveBy(const Offset(50, 0));
+      await tester.pump();
+      await g1.up();
+      await g2.up();
+      await tester.pumpAndSettle();
+
+      // Still on Week view with zoom > 100% and larger block.
+      expect(find.text('8 AM'), findsOneWidget);
+      expect(find.text('Pinch or drag to pan'), findsOneWidget);
+      expect(find.text('100%'), findsNothing);
+      expect(
+        tester.getSize(blockFinder('CSE 2100')).width,
+        greaterThan(initialBlockSize.width * 1.2),
+      );
+
+      // Pan back to start so Monday's block is tappable while still zoomed.
+      await tester.drag(
+        find.byKey(const Key('week_grid_horizontal_scroll')),
+        const Offset(200, 0),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('CSE 2100'));
       await tester.pumpAndSettle();
       expect(find.text('Monday'), findsOneWidget);
@@ -527,6 +626,144 @@ void main() {
           expect(find.text('8:30–9:20'), findsOneWidget);
           expect(tester.takeException(), isNull,
               reason: 'AllRoutines overflow at $size ${theme.brightness}');
+        }
+      }
+    });
+
+    testWidgets('supports zoom controls, horizontal pan with pinned axis, pinch, double-tap, and slot detail sheet while zoomed', (tester) async {
+      await _pumpAllRoutines(tester, size: const Size(390, 844));
+
+      Finder blockFinder(String code) => find
+          .ancestor(of: find.text(code), matching: find.byType(Material))
+          .first;
+
+      expect(find.text('100%'), findsOneWidget);
+      final initialBlockSize = tester.getSize(blockFinder('CSE 2103'));
+      final initialAxisDx = tester.getTopLeft(find.text('8 AM')).dx;
+
+      // Zoom in three times (100% -> 125% -> 150% -> 175%).
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(find.byKey(const Key('week_zoom_in_button')));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('175%'), findsOneWidget);
+      final zoomedBlockSize = tester.getSize(blockFinder('CSE 2103'));
+      expect(zoomedBlockSize.width, greaterThan(initialBlockSize.width * 1.6));
+      expect(zoomedBlockSize.height, greaterThan(initialBlockSize.height * 1.6));
+
+      // Horizontal pan shifts blocks while keeping time axis pinned.
+      final blockDxBeforePan = tester.getTopLeft(find.text('CSE 2103')).dx;
+      final zoomedGridRect = tester.getRect(
+        find.byKey(const Key('week_grid_horizontal_scroll')),
+      );
+      final dragStart = Offset(
+        zoomedGridRect.left + 140,
+        (zoomedGridRect.top + 160).clamp(zoomedGridRect.top + 20, 760.0),
+      );
+      await tester.dragFrom(dragStart, const Offset(-80, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('8 AM')).dx, initialAxisDx);
+      expect(
+        tester.getTopLeft(find.text('CSE 2103')).dx,
+        lessThan(blockDxBeforePan - 20),
+      );
+
+      // Pan back to the start and tap CSE 2103 while zoomed -> opens detail sheet cleanly.
+      await tester.dragFrom(dragStart, const Offset(300, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('CSE 2103'));
+      await tester.pumpAndSettle();
+      expect(find.text('Data Structures'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      // Reset to 100%.
+      await tester.tap(find.byKey(const Key('week_zoom_reset_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+
+      // 2-finger pinch out & back in starting on CSE 2103 does not open detail sheet.
+      final blockCenter = tester.getCenter(find.text('CSE 2103'));
+      final g1 = await tester.startGesture(blockCenter, pointer: 10);
+      final g2 = await tester.startGesture(
+        blockCenter + const Offset(100, 0),
+        pointer: 11,
+      );
+      await tester.pump();
+      await g1.moveBy(const Offset(-20, 0));
+      await g2.moveBy(const Offset(80, 0));
+      await tester.pump();
+      expect(find.text('100%'), findsNothing);
+      await g1.moveBy(const Offset(25, 0));
+      await g2.moveBy(const Offset(-85, 0));
+      await tester.pump();
+      await g1.up();
+      await g2.up();
+      await tester.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+      expect(find.text('Data Structures'), findsNothing);
+
+      // Double-tap empty space on the grid toggles 100% -> 175% -> 100%.
+      final gridRect = tester.getRect(
+        find.byKey(const Key('week_grid_horizontal_scroll')),
+      );
+      final emptyPoint = Offset(gridRect.right - 40, gridRect.top + 220);
+      await tester.tapAt(emptyPoint);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(emptyPoint);
+      await tester.pumpAndSettle();
+      expect(find.text('175%'), findsOneWidget);
+
+      await tester.tapAt(emptyPoint);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(emptyPoint);
+      await tester.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('renders zoomed weekly grid cleanly across 360/390/800/1024 light & dark at 1.3x scale', (tester) async {
+      for (final size in <Size>[
+        const Size(360, 800),
+        const Size(390, 844),
+        const Size(800, 1024),
+        const Size(1024, 768),
+      ]) {
+        for (final theme in <ThemeData>[AppTheme.light, AppTheme.dark]) {
+          await _pumpAllRoutines(
+            tester,
+            size: size,
+            theme: theme,
+            textScale: 1.3,
+          );
+          // 100% -> 175% (3 taps)
+          for (var i = 0; i < 3; i++) {
+            await tester.tap(find.byKey(const Key('week_zoom_in_button')));
+            await tester.pumpAndSettle();
+          }
+          expect(find.text('175%'), findsOneWidget);
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'AllRoutines 175% overflow at $size ${theme.brightness}',
+          );
+
+          // 175% -> 250% (3 more taps)
+          for (var i = 0; i < 3; i++) {
+            await tester.tap(find.byKey(const Key('week_zoom_in_button')));
+            await tester.pumpAndSettle();
+          }
+          expect(find.text('250%'), findsOneWidget);
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'AllRoutines 250% overflow at $size ${theme.brightness}',
+          );
+
+          // Reset zoom so the next size/theme iteration starts cleanly at 100%.
+          await tester.tap(find.byKey(const Key('week_zoom_reset_button')));
+          await tester.pumpAndSettle();
+          expect(find.text('100%'), findsOneWidget);
         }
       }
     });

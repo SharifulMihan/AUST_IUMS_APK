@@ -273,6 +273,10 @@ void main() {
       expect(find.text('Auto'), findsOneWidget);
       expect(find.text('Light'), findsOneWidget);
       expect(find.text('Dark'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Appearance')).dy,
+        lessThan(tester.getTopLeft(find.text('Sync')).dy),
+      );
 
       await tester.tap(find.text('Dark'));
       await tester.pumpAndSettle();

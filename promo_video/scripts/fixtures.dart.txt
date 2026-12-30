@@ -1,0 +1,72 @@
+import 'package:aust_iums/core/cache/media_disk_cache.dart';
+import 'package:aust_iums/core/identity/app_identity.dart';
+import 'package:aust_iums/features/clubs/domain/club_models.dart';
+import 'package:aust_iums/features/clubs/presentation/clubs_providers.dart';
+import 'package:aust_iums/features/home/presentation/home_banner_carousel.dart';
+import 'package:aust_iums/features/quizzes/data/shared_quiz_repository.dart';
+
+final now = DateTime.now();
+final labTime = DateTime(now.year, now.month, now.day+3, 10, 30);
+final theoryQuiz = SharedQuizDoc(
+  id:'theory_demo',sectionKey:'spring2026_cse_2_1_b',
+  subjectName:'Digital Logic Theory Quiz',
+  topic:'Boolean algebra · Room 7A04',
+  dateTime:labTime.add(const Duration(days:1,hours:4)),
+  createdByUid:'second_classmate',status:'active',reportCount:0,
+);
+const clubEvents = {
+  'austpic':'Software Engineering in the AI Era',
+  'austidc':'Spring ’26 Batch Ambassador',
+  'austrc':'Airborne: Bangladesh’s Path to the Drone Era',
+};
+String media(String id,String kind) => 'https://fixture.invalid/$id-$kind.png';
+Future<void> prepareClubs(WidgetTester tester) async {
+  final cache=MediaDiskCache.instance;
+  for(final id in clubEvents.keys){
+    for(final kind in ['logo','poster']){
+      final data=File('../public/assets/clubs/$id-$kind.png').readAsBytesSync();
+      cache.seedFixture(media(id,kind),data);
+      await tester.runAsync(() async {
+        final decoded=await ui.instantiateImageCodec(data);
+        final frame=await decoded.getNextFrame();
+        frame.image.dispose();
+        decoded.dispose();
+      });
+    }
+  }
+}
+final dueDemo = StateProvider<bool>((ref)=>false);
+final daysBeforeDue = StateProvider<int>((ref)=>0);
+final newNotice = StateProvider<bool>((ref)=>true);
+final feed = StateProvider<bool>((ref)=>true);
+const sample = PaymentSummary(
+  totalDueBdt:25500,totalPaidThisYearBdt:0,nextDeadlineLabel:'29 Dec 2026',
+  records:[
+    PaymentRecord(id:'tuition',title:'Tuition fee',semester:'Spring 2026',amountBdt:22500,dueDateLabel:'29 Dec 2026',status:PaymentStatus.due),
+    PaymentRecord(id:'transport',title:'Transport fee',semester:'Spring 2026',amountBdt:3000,dueDateLabel:'03 Jan 2027',status:PaymentStatus.due),
+  ],
+);
+class _LocalQuizRepo extends Fake implements SharedQuizRepository {
+  @override
+  String get currentUid => 'viewer_demo';
+}
+List<Override> storyOverrides()=>[
+  noticesProvider.overrideWith((ref)async {
+    final skip=ref.watch(newNotice)?0:1;
+    return (await const DemoIumsRepository().fetchNotices()).skip(skip).toList();
+  }),
+  clubsListProvider.overrideWith((ref)=>Stream.value([
+    for(final c in ClubInfo.defaults) ClubInfo.fromMap(c.id,{...c.toJson(),'logoUrl':media(c.id,'logo')})
+  ])),
+  clubPostsProvider.overrideWith((ref)=> Stream.value([
+    if(ref.watch(feed)) for(final entry in clubEvents.entries) ClubPost(
+      id:'promo_${entry.key}',clubId:entry.key,kind:ClubPostKind.poster,
+      title:entry.value,createdAt:now,updatedAt:now,posterUrl:media(entry.key,'poster'),
+    )
+  ])),
+  paymentsProvider.overrideWith((ref)async=>ref.watch(dueDemo)?sample:const PaymentSummary(totalDueBdt:0,totalPaidThisYearBdt:0,nextDeadlineLabel:null,records:[])),
+  sharedQuizRepositoryProvider.overrideWithValue(_LocalQuizRepo()),
+  appIdentityProvider.overrideWithValue(const AppIdentity(studentId:'20230104088',name:'Tanvir Ahmed Chowdhury',
+    department:'Computer Science & Engineering',departmentCode:'CSE',yearSemester:'2nd Year · 1st Semester',year:2,
+    academicSemester:1,section:'B',theorySection:'B',termId:'spring2026')),
+];

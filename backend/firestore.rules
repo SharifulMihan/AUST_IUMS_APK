@@ -15,6 +15,8 @@ rules_version = '2';
 //   - lastSeenAt: timestamp (optional, == request.time or unchanged on update)
 //   - appVersion: string (optional, length 1..32)
 //   - platform: string (optional, 'android' | 'ios' | 'web')
+//   - installId: string (optional, matches ^[a-zA-Z0-9_-]{16,64}$; immutable once set)
+//   - signedOutAt: timestamp (optional, == request.time or unchanged on update)
 //
 // Collection: admins
 // Document ID: {uid} (Firebase Auth non-anonymous Admin UID; server-managed)
@@ -160,7 +162,9 @@ service cloud.firestore {
           'isLoggedIn',
           'lastSeenAt',
           'appVersion',
-          'platform'
+          'platform',
+          'installId',
+          'signedOutAt'
         ]) &&
         hasRequiredFields(data, ['sectionKey', 'quizCreatesToday', 'quizCreateDay']) &&
         isValidSectionKey(data.sectionKey) &&
@@ -199,6 +203,26 @@ service cloud.firestore {
         (!('platform' in data) || (
           data.platform is string &&
           data.platform in ['android', 'ios', 'web']
+        )) &&
+        (!('installId' in data) || (
+          data.installId is string &&
+          data.installId.matches('^[a-zA-Z0-9_-]{16,64}$')
+        )) &&
+        (
+          resource == null ||
+          !('installId' in resource.data) ||
+          ('installId' in data && data.installId == resource.data.installId)
+        ) &&
+        (!('signedOutAt' in data) || (
+          data.signedOutAt is timestamp &&
+          (
+            data.signedOutAt == request.time ||
+            (
+              resource != null &&
+              'signedOutAt' in resource.data &&
+              data.signedOutAt == resource.data.signedOutAt
+            )
+          )
         ));
     }
 
@@ -207,11 +231,13 @@ service cloud.firestore {
         data.quizCreateDay == currentUtcDay() &&
         data.quizCreatesToday >= 0 &&
         data.quizCreatesToday <= 1 &&
-        (!('sectionChangedAt' in data) || data.sectionChangedAt == request.time);
+        (!('sectionChangedAt' in data) || data.sectionChangedAt == request.time) &&
+        (!('signedOutAt' in data) || data.signedOutAt == request.time);
     }
 
     function isValidUserUpdate(next, prev) {
       return isValidUserDoc(next) &&
+        (!('installId' in prev) || ('installId' in next && next.installId == prev.installId)) &&
         next.quizCreateDay >= prev.quizCreateDay &&
         next.quizCreateDay <= currentUtcDay() &&
         (

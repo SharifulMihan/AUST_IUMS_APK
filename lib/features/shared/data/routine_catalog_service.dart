@@ -1,64 +1,45 @@
 import 'dart:convert';
 
-import 'package:flutter/services.dart';
-
 import '../../../core/identity/app_identity.dart';
 import '../../../core/identity/section_key.dart';
 import '../domain/models/routine_models.dart';
 import '../domain/models/student_profile.dart';
 
-typedef RoutineRemoteDataSource = Future<String?> Function();
+typedef RoutineRemoteDataSource = Future<RoutineCatalog?> Function();
 
-/// Structured offline-first database of AUST department-wise class routines.
-///
-/// Resolution order: **downloaded remote cache → bundled asset
-/// (`assets/data/aust_routines.json`) → empty catalog**.
+/// One shared read for the splash, Home, and the department browser.
+/// Invalidating drops the future itself, so an old read cannot refill the cache.
 class RoutineCatalogService {
-  RoutineCatalogService({
-    AssetBundle? bundle,
-    this._remoteDataSource,
-  }) : _bundle = bundle ?? rootBundle;
+  RoutineCatalogService({this._remoteDataSource});
 
-  static const String assetPath = 'assets/data/aust_routines.json';
-
-  final AssetBundle _bundle;
   final RoutineRemoteDataSource? _remoteDataSource;
-  RoutineCatalog? _cache;
+  Future<RoutineCatalog>? _load;
 
-  void clearMemoryCache() {
-    _cache = null;
-  }
+  void clearMemoryCache() => _load = null;
 
   Future<RoutineCatalog> loadCatalog({
     RoutineRemoteDataSource? dataSource,
     bool forceReload = false,
-  }) async {
-    if (_cache != null && !forceReload) return _cache!;
+  }) {
+    if (!forceReload && _load != null) return _load!;
+    final request = _read(dataSource ?? _remoteDataSource);
+    _load = request;
+    request.then((catalog) {
+      if (catalog.departments.isEmpty && identical(_load, request)) {
+        _load = null;
+      }
+    });
+    return request;
+  }
 
-    final source = dataSource ?? _remoteDataSource;
-    if (source != null) {
-      try {
-        final remoteRaw = await source();
-        if (remoteRaw != null && remoteRaw.trim().isNotEmpty) {
-          final parsed = RoutineCatalog.fromJsonString(remoteRaw);
-          if (parsed.departments.isNotEmpty) {
-            _cache = parsed;
-            return parsed;
-          }
-        }
-      } catch (_) {}
-    }
-
+  Future<RoutineCatalog> _read(RoutineRemoteDataSource? source) async {
     try {
-      final raw = await _bundle.loadString(assetPath);
-      _cache = RoutineCatalog.fromJsonString(raw);
-      return _cache!;
+      final catalog = await source?.call();
+      if (catalog != null) return catalog;
     } catch (_) {
-      return const RoutineCatalog(
-        updatedAt: '',
-        departments: <DepartmentRoutine>[],
-      );
+      // A missing or unreadable download can be retried on the next read.
     }
+    return const RoutineCatalog(updatedAt: '', departments: []);
   }
 }
 
@@ -78,7 +59,7 @@ class RoutineCatalog {
         .map(DepartmentRoutine.fromJson)
         .toList(growable: false);
     return RoutineCatalog(
-      updatedAt: (map['updatedAt'] as String?) ?? 'Spring 2026',
+      updatedAt: (map['updatedAt'] as String?) ?? '',
       departments: depts,
     );
   }

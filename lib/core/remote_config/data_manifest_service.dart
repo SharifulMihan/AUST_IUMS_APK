@@ -4,9 +4,10 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+
 import 'package:path_provider/path_provider.dart';
 
+import '../../features/bus/domain/bus_timetable.dart';
 import '../../features/exams/domain/exam_models.dart';
 import '../../features/holidays/domain/holiday_models.dart';
 import '../../features/shared/data/routine_catalog_service.dart';
@@ -33,6 +34,7 @@ class DataFileEntry {
     final hash = JsonParse.asString(json['sha256']).trim().toLowerCase();
     if (path.isEmpty ||
         path.contains('..') ||
+        !RegExp(r'^[a-zA-Z0-9_./-]+\.json$').hasMatch(path) ||
         path.startsWith('/') ||
         version <= 0 ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
@@ -42,10 +44,10 @@ class DataFileEntry {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'path': path,
-        'version': version,
-        'sha256': sha256,
-      };
+    'path': path,
+    'version': version,
+    'sha256': sha256,
+  };
 }
 
 @immutable
@@ -71,8 +73,10 @@ class DataManifest {
     if (schemaVersion != 1) return null;
 
     final currentTermId = JsonParse.asString(json['currentTermId']).trim();
-    final minAppVersion =
-        JsonParse.asString(json['minAppVersion'], fallback: '1.0.0').trim();
+    final minAppVersion = JsonParse.asString(
+      json['minAppVersion'],
+      fallback: '1.0.0',
+    ).trim();
     final filesRaw = JsonParse.asMap(json['files']);
     final parsedFiles = <String, DataFileEntry>{};
     for (final key in DataManifestService.knownKeys) {
@@ -81,7 +85,10 @@ class DataManifest {
         parsedFiles[key] = entry;
       }
     }
-    if (parsedFiles.isEmpty) return null;
+    if (parsedFiles.length != DataManifestService.knownKeys.length ||
+        !RegExp(r'^[a-z0-9_-]{3,24}$').hasMatch(currentTermId)) {
+      return null;
+    }
 
     final windows = JsonParse.asMapList(json['syncWindows'])
         .map(SyncWindow.tryFromJson)
@@ -99,13 +106,13 @@ class DataManifest {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'schemaVersion': schemaVersion,
-        'currentTermId': currentTermId,
-        'minAppVersion': minAppVersion,
-        'files': files.map((k, v) => MapEntry(k, v.toJson())),
-        'syncWindows': syncWindows.map((w) => w.toJson()).toList(growable: false),
-        'updatedAt': updatedAt,
-      };
+    'schemaVersion': schemaVersion,
+    'currentTermId': currentTermId,
+    'minAppVersion': minAppVersion,
+    'files': files.map((k, v) => MapEntry(k, v.toJson())),
+    'syncWindows': syncWindows.map((w) => w.toJson()).toList(growable: false),
+    'updatedAt': updatedAt,
+  };
 }
 
 class DataRefreshResult {
@@ -122,31 +129,29 @@ class DataRefreshResult {
   final bool requiresAppUpdate;
 }
 
-/// Fetches, verifies (SHA-256 + schema parse), caches, and resolves owner-published
-/// static datasets (routines, academic calendar, holidays) from GitHub Pages.
-///
-/// Resolution order: **downloaded cache → bundled asset fallback → empty state**.
+/// A release becomes visible only after every changed file passes verification.
+/// The manifest is the atomic pointer to the active offline release.
 class DataManifestService {
   DataManifestService({
     Dio? dio,
     this._prefs,
     Future<Directory> Function()? directoryProvider,
-    AssetBundle? bundle,
     DateTime Function()? clock,
-  })  : _dio = dio ?? _createSecureDio(),
-        _directoryProvider = directoryProvider ?? getApplicationDocumentsDirectory,
-        _bundle = bundle ?? rootBundle,
-        _clock = clock ?? DateTime.now {
+  }) : _dio = dio ?? _createSecureDio(),
+       _directoryProvider =
+           directoryProvider ?? getApplicationDocumentsDirectory,
+       _clock = clock ?? DateTime.now {
     if (dio != null) {
       _dio.interceptors.add(_DataHostAllowlistInterceptor());
     }
   }
 
-  static const String baseUrl = 'https://sharifulmihan.github.io/aust-iums-data/';
-  static const String allowedHost = 'sharifulmihan.github.io';
-  static const Duration minRefreshInterval = Duration(hours: 6);
-  static const Duration requestTimeout = Duration(seconds: 5);
+  static const String baseUrl = 'https://amraust-data.pages.dev/';
+  static const String allowedHost = 'amraust-data.pages.dev';
+  static const Duration minRefreshInterval = Duration(minutes: 15);
+  static const Duration requestTimeout = Duration(seconds: 15);
 
+  static const String keyBus = 'bus';
   static const String keyRoutine = 'routine';
   static const String keyCalendar = 'calendar';
   static const String keyHolidays = 'holidays';
@@ -154,23 +159,19 @@ class DataManifestService {
     keyRoutine,
     keyCalendar,
     keyHolidays,
+    keyBus,
   ];
-
-  static const String calendarFallbackAsset =
-      'assets/data/calendar_fallback.json';
-  static const String holidaysFallbackAsset =
-      'assets/data/holidays_fallback.json';
 
   final Dio _dio;
   final AppPreferences? _prefs;
   final Future<Directory> Function() _directoryProvider;
-  final AssetBundle _bundle;
   final DateTime Function() _clock;
 
   static Dio _createSecureDio() {
     final dio = Dio(
       BaseOptions(
         baseUrl: baseUrl,
+        followRedirects: false,
         connectTimeout: requestTimeout,
         receiveTimeout: requestTimeout,
         sendTimeout: requestTimeout,
@@ -195,11 +196,16 @@ class DataManifestService {
     return File('${dir.path}${Platform.pathSeparator}$name');
   }
 
-  Future<DataManifest?> readCachedManifest() async {
+  Future<DataManifest?>? _manifestRead;
+
+  Future<DataManifest?> readCachedManifest() =>
+      _manifestRead ??= _readManifest().whenComplete(() => _manifestRead = null);
+
+  Future<DataManifest?> _readManifest() async {
     try {
       final file = await _fileFor('manifest.json');
-      if (!file.existsSync()) return null;
-      final decoded = jsonDecode(file.readAsStringSync());
+      if (!await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
       if (decoded is! Map) return null;
       return DataManifest.tryFromJson(
         decoded.map((k, v) => MapEntry(k.toString(), v)),
@@ -209,13 +215,61 @@ class DataManifestService {
     }
   }
 
+  (String, RoutineCatalog)? _verifiedRoutine;
+
+  Future<RoutineCatalog?> loadRoutineCatalog() async {
+    final entry = (await readCachedManifest())?.files[keyRoutine];
+    if (entry == null) return null;
+    final ready = _verifiedRoutine;
+    if (ready != null && ready.$1 == entry.sha256) return ready.$2;
+    final file = await _fileFor('$keyRoutine-${entry.sha256}.json');
+    if (!await file.exists()) return null;
+    // File I/O is asynchronous. Move hashing and thousands of JSON records
+    // off the UI isolate so the intro can keep drawing frames.
+    return compute(_decodeRoutine, (await file.readAsBytes(), entry.sha256));
+  }
+
+  static RoutineCatalog? _decodeRoutine((List<int>, String) input) {
+    final (bytes, expected) = input;
+    if (sha256.convert(bytes).toString() != expected) return null;
+    final text = utf8.decode(bytes);
+    final catalog = RoutineCatalog.fromJsonString(text);
+    if (catalog.departments.isEmpty ||
+        catalog.departments.any(
+          (d) =>
+              d.code.isEmpty ||
+              d.semesters.isEmpty ||
+              d.semesters.any(
+                (s) =>
+                    s.sections.isEmpty ||
+                    s.sections.values.any(
+                      (slots) => slots.any(
+                        (x) =>
+                            x.dayIndex < 0 ||
+                            x.dayIndex > 6 ||
+                            x.startMinutes < 0 ||
+                            x.endMinutes > 1440 ||
+                            x.endMinutes <= x.startMinutes,
+                      ),
+                    ),
+              ),
+        )) {
+      return null;
+    }
+    return catalog;
+  }
+
   Future<String?> readCachedJson(String key) async {
     if (!knownKeys.contains(key)) return null;
     try {
-      final file = await _fileFor('$key.json');
-      if (!file.existsSync()) return null;
-      final content = file.readAsStringSync();
-      return content.trim().isEmpty ? null : content;
+      final entry = (await readCachedManifest())?.files[key];
+      if (entry == null) return null;
+      final file = await _fileFor('$key-${entry.sha256}.json');
+      if (!await file.exists()) return null;
+      final bytes = await file.readAsBytes();
+      final hash = bytes.length > 64 * 1024 ? await compute(_hash, bytes) : _hash(bytes);
+      if (hash != entry.sha256) return null;
+      return utf8.decode(bytes);
     } catch (_) {
       return null;
     }
@@ -223,17 +277,25 @@ class DataManifestService {
 
   bool _needsRetry = false;
 
-  /// Checks `manifest.json` (at most once per 6h unless [force] is true),
-  /// downloads any dataset whose `version` increased, verifies SHA-256,
-  /// validates JSON parsing before committing to disk, and checks `minAppVersion`.
+  Future<DataRefreshResult>? _pending;
   Future<DataRefreshResult> refresh({
     bool force = false,
     String? currentAppVersion,
-  }) async {
+  }) {
+    return _pending ??= _refresh(
+      force,
+      currentAppVersion,
+    ).whenComplete(() => _pending = null);
+  }
+
+  Future<DataRefreshResult> _refresh(
+    bool force,
+    String? currentAppVersion,
+  ) async {
     final cachedManifest = await readCachedManifest();
     final now = _clock().toUtc();
 
-    if (!force && _prefs != null) {
+    if (!force && _prefs != null && cachedManifest != null && !_needsRetry) {
       final lastFetch = _prefs.lastManifestFetchAt;
       if (lastFetch != null &&
           now.difference(lastFetch.toUtc()) < minRefreshInterval) {
@@ -243,7 +305,7 @@ class DataManifestService {
           manifest: cachedManifest,
           requiresAppUpdate: _isBelowMinVersion(
             currentAppVersion,
-            cachedManifest?.minAppVersion,
+            cachedManifest.minAppVersion,
           ),
         );
       }
@@ -291,91 +353,103 @@ class DataManifestService {
       );
     }
 
-    var allDownloadsSucceeded = true;
     final updatedKeys = <String>{};
-    final persistedEntries = <String, DataFileEntry>{
-      ...?cachedManifest?.files,
-    };
-
-    final dir = await _storageDir();
-    if (!dir.existsSync()) {
-      dir.createSync(recursive: true);
-    }
-
-    for (final key in knownKeys) {
-      final remoteEntry = remoteManifest.files[key];
-      if (remoteEntry == null) continue;
-
-      final cachedEntry = cachedManifest?.files[key];
-      if (cachedEntry != null && remoteEntry.version < cachedEntry.version) {
-        allDownloadsSucceeded = false;
-        continue;
-      }
-      final localFile = await _fileFor('$key.json');
-      final needsDownload = force ||
-          cachedEntry == null ||
-          remoteEntry.version > cachedEntry.version ||
-          remoteEntry.sha256 != cachedEntry.sha256 ||
-          !localFile.existsSync();
-
-      if (!needsDownload) continue;
-
-      final downloaded = await _downloadVerifyAndValidate(
-        key,
-        remoteEntry,
-        bypassCache: bypassCache,
-      );
-      if (downloaded == null) {
-        allDownloadsSucceeded = false;
-        continue;
-      }
-      try {
-        await _writeAtomically(localFile, downloaded);
-        persistedEntries[key] = remoteEntry;
-        updatedKeys.add(key);
-      } on FileSystemException {
-        allDownloadsSucceeded = false;
-      }
-    }
-
-    final metadata = allDownloadsSucceeded
-        ? remoteManifest
-        : cachedManifest ?? remoteManifest;
-    final mergedManifest = DataManifest(
-      schemaVersion: metadata.schemaVersion,
-      currentTermId: metadata.currentTermId,
-      minAppVersion: metadata.minAppVersion,
-      files: persistedEntries,
-      syncWindows: metadata.syncWindows,
-      updatedAt: metadata.updatedAt,
-    );
-
     try {
-      final manifestFile = await _fileFor('manifest.json');
+      final dir = await _storageDir();
+      await dir.create(recursive: true);
+      for (final key in knownKeys) {
+        final entry = remoteManifest.files[key]!;
+        final old = cachedManifest?.files[key];
+        if (old != null &&
+            (entry.version < old.version ||
+                (entry.version == old.version && entry.sha256 != old.sha256))) {
+          throw const FormatException('Invalid release version');
+        }
+        final file = await _fileFor('$key-${entry.sha256}.json');
+        if (old?.sha256 == entry.sha256 &&
+            await file.exists() &&
+            await _matchesHash(file, entry.sha256)) {
+          continue;
+        }
+        final bytes = await _downloadVerifyAndValidate(
+          key,
+          entry,
+          bypassCache: bypassCache,
+        );
+        if (bytes == null) throw const FormatException('Invalid schedule');
+        await _writeAtomically(file, bytes);
+        updatedKeys.add(key);
+      }
+      final active = await readCachedManifest();
+      if (active?.updatedAt != cachedManifest?.updatedAt) {
+        // Another isolate completed a refresh while we were downloading.
+        _needsRetry = true;
+        return DataRefreshResult(
+          fetched: true,
+          updatedKeys: knownKeys.toSet(),
+          manifest: active,
+        );
+      }
       await _writeAtomically(
-        manifestFile,
-        utf8.encode(jsonEncode(mergedManifest.toJson())),
+        await _fileFor('manifest.json'),
+        utf8.encode(jsonEncode(remoteManifest.toJson())),
       );
-    } on FileSystemException {
-      allDownloadsSucceeded = false;
-    }
-
-    _needsRetry = !allDownloadsSucceeded;
-    if (allDownloadsSucceeded) {
-      await _prefs?.setLastManifestFetchAt(now);
-    } else {
+    } on Exception {
+      _needsRetry = true;
       await _prefs?.setLastManifestFetchAt(null);
+      return DataRefreshResult(
+        fetched: true,
+        updatedKeys: const {},
+        manifest: cachedManifest,
+      );
     }
-
+    _needsRetry = false;
+    await _prefs?.setLastManifestFetchAt(now);
+    if (updatedKeys.isNotEmpty) {
+      await _pruneOldDownloads();
+    }
     return DataRefreshResult(
       fetched: true,
       updatedKeys: updatedKeys,
-      manifest: mergedManifest,
+      manifest: remoteManifest,
       requiresAppUpdate: _isBelowMinVersion(
         currentAppVersion,
-        mergedManifest.minAppVersion,
+        remoteManifest.minAppVersion,
       ),
     );
+  }
+
+  // Allow time for concurrent readers and in-flight background updates.
+  Future<void> _pruneOldDownloads() async {
+    try {
+      final active = await readCachedManifest();
+      if (active == null) return;
+      final cutoff = _clock().subtract(const Duration(days: 1));
+      final pattern = RegExp(
+        r'^(routine|bus|holidays|calendar)-([0-9a-f]{64})\.json$',
+      );
+      await for (final file in (await _storageDir()).list(followLinks: false)) {
+        if (file is! File) continue;
+        final match = pattern.firstMatch(file.uri.pathSegments.last);
+        if (match != null &&
+            active.files[match[1]]?.sha256 != match[2] &&
+            (await file.lastModified()).isBefore(cutoff)) {
+          await file.delete();
+        }
+      }
+    } on FileSystemException {
+      // Cache housekeeping is optional.
+    }
+  }
+
+  static String _hash(List<int> bytes) => sha256.convert(bytes).toString();
+
+  static Future<bool> _matchesHash(File file, String digest) async {
+    final bytes = await file.readAsBytes();
+    final actual = bytes.length > 64 * 1024
+        ? await compute(_hash, bytes)
+        : _hash(bytes);
+    return actual == digest;
   }
 
   Future<void> _writeAtomically(File target, List<int> bytes) async {
@@ -410,6 +484,13 @@ class DataManifestService {
         return null;
       }
 
+      if (key == keyRoutine) {
+        final catalog = await compute(_decodeRoutine, (bytes, entry.sha256));
+        if (catalog == null) return null;
+        // Reuse this parse only once the active manifest points to its digest.
+        _verifiedRoutine = (entry.sha256, catalog);
+        return bytes;
+      }
       // 1. Verify SHA-256 digest before parsing or storing.
       final actualHash = sha256.convert(bytes).toString().toLowerCase();
       if (actualHash != entry.sha256.toLowerCase()) {
@@ -419,9 +500,8 @@ class DataManifestService {
       // 2. Parse & validate schema before writing to cache.
       final text = utf8.decode(bytes);
       switch (key) {
-        case keyRoutine:
-          final catalog = RoutineCatalog.fromJsonString(text);
-          if (catalog.departments.isEmpty) return null;
+        case keyBus:
+          BusTimetable.decode(text);
         case keyCalendar:
           final calendar = AcademicCalendar.fromJsonString(text);
           if (calendar.events.isEmpty) return null;
@@ -436,36 +516,32 @@ class DataManifestService {
     }
   }
 
-  /// Resolution order: downloaded cache → bundled asset → empty state.
   Future<AcademicCalendar> loadAcademicCalendar() async {
-    final cached = await readCachedJson(keyCalendar);
-    if (cached != null) {
-      try {
-        return AcademicCalendar.fromJsonString(cached);
-      } catch (_) {}
-    }
     try {
-      final bundled = await _bundle.loadString(calendarFallbackAsset);
-      return AcademicCalendar.fromJsonString(bundled);
+      return AcademicCalendar.fromJsonString(
+        await readCachedJson(keyCalendar) ?? '',
+      );
     } catch (_) {
       return AcademicCalendar.empty;
     }
   }
 
-  /// Resolution order: downloaded cache → bundled asset → empty state.
   Future<HolidayCalendar> loadHolidayCalendar() async {
-    final cached = await readCachedJson(keyHolidays);
-    if (cached != null) {
-      try {
-        return HolidayCalendar.fromJsonString(cached);
-      } catch (_) {}
-    }
     try {
-      final bundled = await _bundle.loadString(holidaysFallbackAsset);
-      return HolidayCalendar.fromJsonString(bundled);
+      return HolidayCalendar.fromJsonString(
+        await readCachedJson(keyHolidays) ?? '',
+      );
     } catch (_) {
       return HolidayCalendar.empty;
     }
+  }
+
+  Future<BusTimetable> loadBusTimetable() async {
+    final raw = await readCachedJson(keyBus);
+    if (raw == null) {
+      throw const FormatException('Connect to download the bus schedule.');
+    }
+    return BusTimetable.decode(raw);
   }
 
   static bool _isBelowMinVersion(String? currentRaw, String? minRaw) {
@@ -486,11 +562,13 @@ class _DataHostAllowlistInterceptor extends Interceptor {
       handler.reject(
         DioException(
           requestOptions: options,
-          error: 'Blocked remote data request outside HTTPS ${DataManifestService.allowedHost}.',
+          error:
+              'Blocked remote data request outside HTTPS ${DataManifestService.allowedHost}.',
         ),
       );
       return;
     }
+    options.followRedirects = false;
     handler.next(options);
   }
 }

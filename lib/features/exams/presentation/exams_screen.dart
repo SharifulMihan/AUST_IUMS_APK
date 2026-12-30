@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/identity/section_key.dart';
+import '../../../app/schedule_sync.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
@@ -274,7 +275,7 @@ class ExamsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final now = DateTime.now();
     final calendar = ref.watch(academicCalendarProvider).valueOrNull ??
-        AustAcademicCalendar.defaultCalendar;
+        AcademicCalendar.empty;
     final majorExams = calendar.activeAndUpcomingMajorExams(now);
     final quizzes = ref.watch(homeQuizzesProvider);
     final privateQuizzes = ref.watch(scheduledQuizzesProvider);
@@ -349,6 +350,8 @@ class ExamsScreen extends ConsumerWidget {
           child: Column(
             children: [
               header,
+              if (calendar.events.isEmpty && !ref.watch(academicCalendarProvider).isLoading)
+                TextButton(onPressed: () => syncSchedules(context, ref), child: const Text('Connect to download the calendar')),
               Expanded(
                 child: Center(
                   child: SingleChildScrollView(
@@ -504,6 +507,8 @@ class ExamsScreen extends ConsumerWidget {
         child: Column(
           children: [
             header,
+            if (calendar.events.isEmpty && !ref.watch(academicCalendarProvider).isLoading)
+              TextButton(onPressed: () => syncSchedules(context, ref), child: const Text('Connect to download the calendar')),
             Expanded(
               child: isLargeTablet
                   ? SingleChildScrollView(

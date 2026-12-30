@@ -216,6 +216,10 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
   }
 
   Future<void> _clearSessionAndLoad(Uri targetUri) async {
+    final cleanup = ref.read(appSessionProvider.notifier).localSignOut;
+    if (cleanup != null) await cleanup;
+    if (!mounted) return;
+
     try {
       await WebViewCookieManager().clearCookies();
     } catch (_) {}
@@ -285,7 +289,7 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
         '(function(){ try { return window.sessionStorage.getItem("${IumsEndpoints.sessionStorageTokenKey}") || ""; } catch(e) { return ""; } })();',
       );
       final parsed = _parseSessionStorageResult(rawResult);
-      if (parsed == null) return;
+      if (parsed == null || !mounted) return;
 
       if (widget.captureSessionMode) {
         _handoffCompleted = true;
@@ -307,6 +311,7 @@ class _IumsPortalScreenState extends ConsumerState<IumsPortalScreen> {
           );
         }
       } else {
+        if (!ref.read(appSessionProvider).isAuthenticated) return;
         ref.read(iumsApiClientProvider).setAccessToken(parsed.accessToken);
         try {
           await ref.read(secureCredentialStoreProvider).saveSessionToken(

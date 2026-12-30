@@ -1,0 +1,30 @@
+{
+  "name": "aust-iums-promo",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "render:wide": "remotion render src/index.ts AustIumsPromo-16x9-90s out/aust-iums-wide.mp4 --codec=h264 --muted",
+    "render:tall": "remotion render src/index.ts AustIumsPromo-9x16-90s out/aust-iums-tall.mp4 --codec=h264 --muted",
+    "studio": "remotion studio src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "stills": "node scripts/stills.mjs",
+    "render:short:wide": "remotion render src/index.ts AustIumsPromo-16x9 out/short-wide.mp4 --codec=h264 --muted",
+    "render:short:tall": "remotion render src/index.ts AustIumsPromo-9x16 out/short-tall.mp4 --codec=h264 --muted"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.551",
+    "@remotion/google-fonts": "4.0.551",
+    "@remotion/transitions": "4.0.551",
+    "lucide-react": "0.468.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.551"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "prettier": "^3.6.2",
+    "qrcode": "^1.5.4",
+    "typescript": "~5.9.3"
+  }
+}

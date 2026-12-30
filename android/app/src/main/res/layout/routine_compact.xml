@@ -1,0 +1,24 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="48dp" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="24dp"
+        android:gravity="center_vertical">
+        <TextView android:id="@+id/routine_title" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10dp"
+            android:autoSizeMaxTextSize="16sp" android:autoSizeStepGranularity="1dp"
+            android:ellipsize="end" android:maxLines="1" android:textStyle="bold"
+            android:textSize="15sp" android:textColor="@color/routine_ink"
+            android:layout_marginEnd="5dp" />
+        <include layout="@layout/routine_countdown" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent"
+        android:layout_height="20dp" android:layout_marginTop="4dp"
+        android:gravity="center_vertical">
+        <LinearLayout android:id="@+id/routine_strip" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="match_parent" />
+        <ImageView android:layout_width="24dp" android:layout_height="20dp"
+            android:scaleType="center" android:src="@drawable/routine_details_chevron"
+            android:contentDescription="Open full timetable" />
+    </LinearLayout>
+</LinearLayout>

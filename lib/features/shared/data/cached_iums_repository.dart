@@ -244,6 +244,20 @@ class CachedIumsRepository implements IumsRepository {
       final catalog = await _routineCatalog.loadCatalog(
         forceReload: forceReload,
       );
+      if (catalog.departments.isEmpty) return null;
+      // A saved section avoids a second secure-storage read during startup.
+      final identity = _readIdentity?.call();
+      if (identity != null && identity.isValid &&
+          identity.studentId.trim() == _activeStudentId()) {
+        final byIdentity = catalog.findRoutineForIdentity(
+          identity,
+          allGroups: true,
+        );
+        if (byIdentity != null && byIdentity.isNotEmpty) {
+          return byIdentity;
+        }
+      }
+
       final cachedProfile = await _cache.readProfile(
         studentId: _activeStudentId(),
       );
@@ -254,17 +268,6 @@ class CachedIumsRepository implements IumsRepository {
         );
         if (byProfile != null && byProfile.isNotEmpty) {
           return byProfile;
-        }
-      }
-
-      final identity = _readIdentity?.call();
-      if (identity != null && identity.isValid) {
-        final byIdentity = catalog.findRoutineForIdentity(
-          identity,
-          allGroups: true,
-        );
-        if (byIdentity != null && byIdentity.isNotEmpty) {
-          return byIdentity;
         }
       }
     } catch (_) {}
@@ -326,6 +329,9 @@ class CachedIumsRepository implements IumsRepository {
   @override
   Future<List<RoutineClass>> fetchRoutine() async {
     final force = _consumeForceRefresh(scopeRoutine);
+    // The published section takes precedence over older student snapshots.
+    final published = await _resolveCatalogRoutine(forceReload: force);
+    if (published != null) return published;
     final studentId = _activeStudentId();
     final cached = await _cache.readRoutine(studentId: studentId);
     final validCached =
@@ -349,10 +355,6 @@ class CachedIumsRepository implements IumsRepository {
     }
 
     if (!_hasLiveToken()) {
-      final catalogSlots = await _resolveCatalogRoutine(forceReload: force);
-      if (catalogSlots != null && catalogSlots.isNotEmpty) {
-        return catalogSlots;
-      }
       if (validCached != null) {
         _onSynced?.call(validCached.syncedAt);
         return validCached.data;

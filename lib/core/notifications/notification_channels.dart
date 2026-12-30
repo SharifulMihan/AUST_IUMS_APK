@@ -10,6 +10,7 @@ abstract final class NotificationChannels {
   static const String examsId = 'exams';
   static const String syncId = 'sync';
   static const String clubsId = 'clubs';
+  static const String busesId = 'bus_departures';
 
   static const AndroidNotificationChannel notices = AndroidNotificationChannel(
     noticesId,
@@ -54,6 +55,13 @@ abstract final class NotificationChannels {
     importance: Importance.high,
   );
 
+  static const AndroidNotificationChannel buses = AndroidNotificationChannel(
+    busesId,
+    'Bus departures',
+    description: 'Scheduled reminders for selected AUST bus departures.',
+    importance: Importance.high,
+  );
+
   static const List<AndroidNotificationChannel> all =
       <AndroidNotificationChannel>[
     notices,
@@ -62,6 +70,7 @@ abstract final class NotificationChannels {
     exams,
     sync,
     clubs,
+    buses,
   ];
 
   static AndroidNotificationChannel byId(String id) {
@@ -71,7 +80,7 @@ abstract final class NotificationChannels {
     return notices;
   }
 
-  /// Creates all 5 Android notification channels at app startup.
+  /// Creates Android notification channels at app startup.
   static Future<void> registerAll(
     FlutterLocalNotificationsPlugin plugin,
   ) async {
@@ -94,7 +103,8 @@ Future<bool> showNotificationPermissionDialog(BuildContext context) async {
       icon: const Icon(Icons.notifications_active_outlined, size: 32),
       title: const Text('Enable Notifications'),
       content: const Text(
-        'Get alerts for AUST notices, shared quizzes, exam reminders, and fee deadlines. '
+        'See your class routine on the lock screen and get alerts for '
+        'notices, quizzes, exams and fees. '
         'You can change this anytime in Settings.',
       ),
       actions: [

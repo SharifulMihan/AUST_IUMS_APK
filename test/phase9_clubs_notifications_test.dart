@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:aust_iums/app/providers.dart';
+import 'package:aust_iums/app/router.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/push/push_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
@@ -12,6 +13,7 @@ import 'package:aust_iums/design/tokens/app_tokens.dart';
 import 'package:aust_iums/features/clubs/data/clubs_repository.dart';
 import 'package:aust_iums/features/clubs/domain/club_models.dart';
 import 'package:aust_iums/features/clubs/presentation/club_post_detail_screen.dart';
+import 'package:aust_iums/features/clubs/presentation/club_widgets.dart';
 import 'package:aust_iums/features/clubs/presentation/clubs_providers.dart';
 import 'package:aust_iums/features/clubs/presentation/clubs_screen.dart';
 import 'package:aust_iums/features/clubs/presentation/follow_clubs_screen.dart';
@@ -491,7 +493,7 @@ void main() {
     });
 
     testWidgets(
-      'HomeScreen shows all running followed club posters, rotates every 2s, and removes deleted poster live',
+      'Home posters open the matching club feed and disappear when deleted',
       (tester) async {
         final prefs = await _makePrefs(
           initial: <String, Object>{'is_signed_in': true, 'is_demo_mode': true},
@@ -514,20 +516,35 @@ void main() {
           ProviderScope(
             overrides: [
               appPreferencesProvider.overrideWithValue(prefs),
+              skipSplashProvider.overrideWithValue(true),
               cgpaPinStoreProvider.overrideWithValue(
                 CgpaPinStore(useMemoryFallbackForTest: true),
               ),
               iumsRepositoryProvider
                   .overrideWithValue(const DemoIumsRepository()),
+              clubsRepositoryProvider.overrideWithValue(
+                _FakeClubsRepository(),
+              ),
+              paymentsProvider.overrideWith(
+                (_) async => const PaymentSummary(
+                  totalDueBdt: 0,
+                  totalPaidThisYearBdt: 0,
+                  nextDeadlineLabel: '',
+                  records: [],
+                ),
+              ),
               clubPostsProvider.overrideWith((_) => postsController.stream),
               routineClockProvider.overrideWithValue(() => _now),
             ],
-            child: MaterialApp(
-              theme: AppTheme.light,
-              home: const HomeScreen(),
+            child: Consumer(
+              builder: (_, ref, _) => MaterialApp.router(
+                theme: AppTheme.light,
+                routerConfig: ref.watch(routerProvider),
+              ),
             ),
           ),
         );
+        await tester.pumpAndSettle();
         postsController.add(<ClubPost>[_posterPost, secondPoster]);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
@@ -543,7 +560,35 @@ void main() {
           initialPosterIds,
           <String>['club_poster_post_pic_1', 'club_poster_post_idc_2'],
         );
-        expect(carousel.autoAdvanceInterval, const Duration(seconds: 2));
+        expect(carousel.autoAdvanceInterval, const Duration(seconds: 3));
+
+        final clubScreen = find.byType(ClubsScreen);
+        Iterable<String> displayedPostIds() => tester
+            .widgetList<ClubPostCard>(
+              find.descendant(
+                of: clubScreen,
+                matching: find.byType(ClubPostCard),
+              ),
+            )
+            .map((card) => card.post.id);
+        String selectedClub() => tester
+            .widgetList<AmraustChip>(
+              find.descendant(
+                of: clubScreen,
+                matching: find.byType(AmraustChip),
+              ),
+            )
+            .singleWhere((chip) => chip.selected)
+            .label;
+
+        await tester.tap(find.byKey(const ValueKey('club_poster_post_pic_1')));
+        await tester.pumpAndSettle();
+        expect(clubScreen, findsOneWidget);
+        expect(find.byType(ClubPostDetailScreen), findsNothing);
+        expect(selectedClub(), 'AUSTPIC');
+        expect(displayedPostIds(), [_posterPost.id]);
+        await tester.tap(find.byTooltip('Back'));
+        await tester.pumpAndSettle();
 
         // Remove the first poster -> Home carousel drops it immediately.
         postsController.add(<ClubPost>[secondPoster]);
@@ -558,6 +603,13 @@ void main() {
             .where((id) => id.startsWith('club_poster_'))
             .toList();
         expect(updatedPosterIds, <String>['club_poster_post_idc_2']);
+
+        await tester.tap(find.byKey(const ValueKey('club_poster_post_idc_2')));
+        await tester.pumpAndSettle();
+        expect(clubScreen, findsOneWidget);
+        expect(find.byType(ClubPostDetailScreen), findsNothing);
+        expect(selectedClub(), 'AUSTIDC');
+        expect(displayedPostIds(), [secondPoster.id]);
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();

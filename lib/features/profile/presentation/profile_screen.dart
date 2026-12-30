@@ -272,12 +272,8 @@ class ProfileScreen extends ConsumerWidget {
                     child: AmraustButton(
                       label: 'Sign out',
                       variant: AmraustButtonVariant.danger,
-                      onPressed: () async {
-                        await ref.read(appSessionProvider.notifier).signOut();
-                        if (context.mounted) {
-                          context.go('/login');
-                        }
-                      },
+                      onPressed: () =>
+                          ref.read(appSessionProvider.notifier).signOut(),
                     ),
                   );
 

@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
-import 'package:timezone/data/latest_10y.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../design/tokens/app_tokens.dart';
@@ -57,7 +56,7 @@ abstract final class ExamNotificationPlanner {
     final timeFmt = DateFormat('EEE, d MMM · h:mm a');
 
     // 1. Official Major Exams (Midterm, Semester Final) -> 24 hours before start
-    final exams = majorExams ?? AustAcademicCalendar.spring2026MajorExams;
+    final exams = majorExams ?? const <AcademicExamEvent>[];
     for (var i = 0; i < exams.length; i++) {
       final exam = exams[i];
       final triggerAt = exam.startDate.subtract(const Duration(hours: 24));
@@ -213,7 +212,6 @@ class ExamNotificationService {
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
   Future<void>? _initializing;
-  bool _tzInitialized = false;
   Future<void> _serialQueue = Future<void>.value();
   void Function(String? payload)? _onTapPayload;
   final Set<int> _scheduledExamAndQuizIds = <int>{};
@@ -239,11 +237,8 @@ class ExamNotificationService {
 
   Future<void> _initialize() async {
     try {
-      if (!_tzInitialized) {
-        tz_data.initializeTimeZones();
-        _tzInitialized = true;
-      }
-
+      // Scheduled reminders use tz.UTC, which needs no time-zone database.
+      // Avoid parsing the database during the intro and on each headless push.
       const androidInit = AndroidInitializationSettings(smallIconName);
       const initSettings = InitializationSettings(android: androidInit);
       await _plugin.initialize(
@@ -261,44 +256,49 @@ class ExamNotificationService {
   }
 
   /// Displays an immediate local notification in the given [channelId].
-  Future<void> showImmediate({
+  Future<bool> showImmediate({
     required int id,
     required String channelId,
     required String title,
     required String body,
     String? payload,
-  }) =>
-      _enqueue(() async {
-        if (kIsWeb) return;
-        try {
-          if (!_initialized) await initialize();
-          if (!_initialized) return;
+  }) async {
+    var posted = false;
+    await _enqueue(() async {
+      if (kIsWeb) return;
+      try {
+        if (!_initialized) await initialize();
+        if (!_initialized) return;
 
-          final channel = NotificationChannels.byId(channelId);
-          final priority = switch (channel.importance) {
-            Importance.high || Importance.max => Priority.high,
-            Importance.low || Importance.min => Priority.low,
-            _ => Priority.defaultPriority,
-          };
+        final channel = NotificationChannels.byId(channelId);
+        final priority = switch (channel.importance) {
+          Importance.high || Importance.max => Priority.high,
+          Importance.low || Importance.min => Priority.low,
+          _ => Priority.defaultPriority,
+        };
 
-          final androidDetails = AndroidNotificationDetails(
-            channel.id,
-            channel.name,
-            channelDescription: channel.description,
-            importance: channel.importance,
-            priority: priority,
-            color: AmraustPalette.fillLight,
-            icon: smallIconName,
-          );
-          await _plugin.show(
-            id,
-            title,
-            body,
-            NotificationDetails(android: androidDetails),
-            payload: payload,
-          );
-        } catch (_) {}
-      });
+        final androidDetails = AndroidNotificationDetails(
+          channel.id,
+          channel.name,
+          channelDescription: channel.description,
+          importance: channel.importance,
+          priority: priority,
+          onlyAlertOnce: channel.id == NotificationChannels.noticesId,
+          color: AmraustPalette.fillLight,
+          icon: smallIconName,
+        );
+        await _plugin.show(
+          id,
+          title,
+          body,
+          NotificationDetails(android: androidDetails),
+          payload: payload,
+        );
+        posted = true;
+      } catch (_) {}
+    });
+    return posted;
+  }
 
   /// Immediately posts a high-priority confirmation notification in the phone
   /// notification panel when a student adds or shares a quiz schedule.
@@ -350,6 +350,21 @@ class ExamNotificationService {
       return await androidImpl.areNotificationsEnabled();
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<bool> canScheduleExactly({bool request = false}) async {
+    if (kIsWeb) return false;
+    try {
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (android == null) return false;
+      return (request
+              ? await android.requestExactAlarmsPermission()
+              : await android.canScheduleExactNotifications()) ??
+          false;
+    } catch (_) {
+      return false;
     }
   }
 

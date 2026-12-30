@@ -5,19 +5,22 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
+import '../storage/app_preferences.dart';
+import 'firebase_session.dart';
 import 'section_key.dart';
 import 'user_section_coordinator.dart';
 
 /// Privacy-preserving login & activity heartbeat writer for `users/{uid}`.
 ///
 /// Never stores student ID, name, or email — only `sectionKey`, `isLoggedIn`,
-/// `lastSeenAt`, `platform`, and optional `appVersion` so the Admin app can
-/// count active/logged-in devices per section.
+/// `lastSeenAt`, `signedOutAt`, `installId`, `platform`, and optional
+/// `appVersion` so the Admin app can count active/signed-in devices accurately.
 class StudentPresenceService {
   StudentPresenceService({
     this._auth,
     this._firestore,
     this._coordinator,
+    this._prefs,
     this.throttle = const Duration(minutes: 15),
     DateTime Function()? nowProvider,
     this._onWriteActive,
@@ -27,6 +30,7 @@ class StudentPresenceService {
   final FirebaseAuth? _auth;
   final FirebaseFirestore? _firestore;
   final UserSectionCoordinator? _coordinator;
+  final AppPreferences? _prefs;
   final Duration throttle;
   final DateTime Function() _nowProvider;
   final Future<void> Function({
@@ -38,6 +42,8 @@ class StudentPresenceService {
 
   DateTime? _lastHeartbeatAt;
   String? _lastSectionKey;
+  int _generation = 0;
+  String? _confirmedSignedOutUid;
 
   static String _resolvePlatform() {
     if (kIsWeb) return 'web';
@@ -49,6 +55,72 @@ class StudentPresenceService {
 
   bool get _hasFirebaseReady =>
       _auth != null || _firestore != null || Firebase.apps.isNotEmpty;
+
+  Future<String?> _resolveInstallId() async {
+    final prefs = _prefs;
+    if (prefs == null) return null;
+    try {
+      return await prefs.getOrCreateInstallId();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _setPendingSignedOutUidSafely(String? uid) async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    try {
+      await prefs.setPendingSignedOutUid(uid);
+    } catch (_) {}
+  }
+
+  Future<void> _updateActiveDoc({
+    required DocumentReference<Map<String, dynamic>> userRef,
+    required Map<String, dynamic> payload,
+    required bool includeSectionChangedRetry,
+  }) async {
+    try {
+      await userRef.update(payload);
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied' && includeSectionChangedRetry) {
+        // If the server-side sectionKey differs from cleanKey, Firestore
+        // requires sectionChangedAt == request.time on section updates.
+        await userRef.update(<String, dynamic>{
+          ...payload,
+          'sectionChangedAt': FieldValue.serverTimestamp(),
+        });
+      } else {
+        rethrow;
+      }
+    }
+  }
+
+  Future<void> _createActiveDoc({
+    required DocumentReference<Map<String, dynamic>> userRef,
+    required DateTime now,
+    required Map<String, dynamic> basePayload,
+  }) async {
+    FirebaseException? lastPermissionError;
+    for (final candidateDay in UserSectionCoordinator.utcDayCandidates(now)) {
+      try {
+        await userRef.set(
+          <String, dynamic>{
+            ...basePayload,
+            'quizCreatesToday': 0,
+            'quizCreateDay': candidateDay,
+          },
+          SetOptions(merge: true),
+        );
+        return;
+      } on FirebaseException catch (err) {
+        if (err.code != 'permission-denied') rethrow;
+        lastPermissionError = err;
+      }
+    }
+    if (lastPermissionError != null) {
+      throw lastPermissionError;
+    }
+  }
 
   /// Records that the current student device is logged in and active.
   Future<void> recordActive({
@@ -68,6 +140,9 @@ class StudentPresenceService {
       return;
     }
 
+    final generation = _generation;
+    _confirmedSignedOutUid = null;
+
     final cleanVersion = appVersion?.trim();
     final normalizedVersion = (cleanVersion != null &&
             cleanVersion.isNotEmpty &&
@@ -82,6 +157,7 @@ class StudentPresenceService {
         appVersion: normalizedVersion,
         platform: platform,
       );
+      if (_generation != generation) return;
       _lastHeartbeatAt = now;
       _lastSectionKey = cleanKey;
       return;
@@ -89,71 +165,76 @@ class StudentPresenceService {
 
     if (!_hasFirebaseReady) return;
 
+    final installId = await _resolveInstallId();
+    if (_generation != generation) return;
+
     Future<void> writePresence() async {
+      if (_generation != generation) return;
       if (_coordinator?.isStaleSectionKey(cleanKey) == true) return;
 
       final auth = _auth ?? FirebaseAuth.instance;
       final firestore = _firestore ?? FirebaseFirestore.instance;
 
-      var user = auth.currentUser;
-      if (user == null) {
-        final cred = await auth.signInAnonymously();
-        user = cred.user;
-      }
+      final user = await ensureFirebaseUser(auth);
       if (user == null) return;
+      if (_generation != generation) return;
       if (_coordinator?.isStaleSectionKey(cleanKey) == true) return;
 
+      if (_prefs?.pendingSignedOutUid == user.uid) {
+        await _setPendingSignedOutUidSafely(null);
+      }
+
       final userRef = firestore.collection('users').doc(user.uid);
-      final updatePayload = <String, dynamic>{
+      final legacyPayload = <String, dynamic>{
         'sectionKey': cleanKey,
         'isLoggedIn': true,
         'lastSeenAt': FieldValue.serverTimestamp(),
         'platform': platform,
         'appVersion': ?normalizedVersion,
       };
+      final updatePayload = <String, dynamic>{
+        ...legacyPayload,
+        'installId': ?installId,
+      };
 
       try {
-        await userRef.update(updatePayload);
+        await _updateActiveDoc(
+          userRef: userRef,
+          payload: updatePayload,
+          includeSectionChangedRetry: true,
+        );
       } on FirebaseException catch (e) {
-        if (e.code == 'permission-denied') {
-          // If the server-side sectionKey differs from cleanKey, Firestore
-          // requires sectionChangedAt == request.time on section updates.
-          await userRef.update(<String, dynamic>{
-            ...updatePayload,
-            'sectionChangedAt': FieldValue.serverTimestamp(),
-          });
+        if (e.code == 'permission-denied' && installId != null) {
+          // Graceful fallback if APK ships before updated firestore.rules deploy.
+          await _updateActiveDoc(
+            userRef: userRef,
+            payload: legacyPayload,
+            includeSectionChangedRetry: true,
+          );
         } else if (e.code == 'not-found') {
-          FirebaseException? lastPermissionError;
-          var created = false;
-          for (final candidateDay in UserSectionCoordinator.utcDayCandidates(now)) {
-            try {
-              await userRef.set(
-                <String, dynamic>{
-                  'sectionKey': cleanKey,
-                  'quizCreatesToday': 0,
-                  'quizCreateDay': candidateDay,
-                  'isLoggedIn': true,
-                  'lastSeenAt': FieldValue.serverTimestamp(),
-                  'platform': platform,
-                  'appVersion': ?normalizedVersion,
-                },
-                SetOptions(merge: true),
+          try {
+            await _createActiveDoc(
+              userRef: userRef,
+              now: now,
+              basePayload: updatePayload,
+            );
+          } on FirebaseException catch (createErr) {
+            if (createErr.code == 'permission-denied' && installId != null) {
+              await _createActiveDoc(
+                userRef: userRef,
+                now: now,
+                basePayload: legacyPayload,
               );
-              created = true;
-              break;
-            } on FirebaseException catch (err) {
-              if (err.code != 'permission-denied') rethrow;
-              lastPermissionError = err;
+            } else {
+              rethrow;
             }
-          }
-          if (!created && lastPermissionError != null) {
-            throw lastPermissionError;
           }
         } else {
           rethrow;
         }
       }
 
+      if (_generation != generation) return;
       _coordinator?.markServerConfirmed(uid: user.uid, sectionKey: cleanKey);
       _lastHeartbeatAt = now;
       _lastSectionKey = cleanKey;
@@ -171,8 +252,9 @@ class StudentPresenceService {
     }
   }
 
-  /// Marks the current device as signed out (best-effort with 3s timeout).
+  /// Marks the current device as signed out (best-effort with 4s timeout).
   Future<void> recordSignedOut({String? sectionKey}) async {
+    _generation++;
     _lastHeartbeatAt = null;
     _lastSectionKey = null;
     _coordinator?.reset();
@@ -184,17 +266,46 @@ class StudentPresenceService {
 
     if (!_hasFirebaseReady) return;
 
+    final auth = _auth ?? FirebaseAuth.instance;
+    final uid = auth.currentUser?.uid;
+    if (uid == null) return;
+    if (_confirmedSignedOutUid == uid && _prefs?.pendingSignedOutUid != uid) {
+      return;
+    }
+
+    await _setPendingSignedOutUidSafely(uid);
+    final installId = await _resolveInstallId();
+
     Future<void> writeSignOut() async {
-      final auth = _auth ?? FirebaseAuth.instance;
-      final user = auth.currentUser;
-      if (user == null) return;
+      if (auth.currentUser?.uid != uid) return;
 
       final firestore = _firestore ?? FirebaseFirestore.instance;
-      final userRef = firestore.collection('users').doc(user.uid);
-      await userRef.update(<String, dynamic>{
+      final userRef = firestore.collection('users').doc(uid);
+      final payload = <String, dynamic>{
         'isLoggedIn': false,
         'lastSeenAt': FieldValue.serverTimestamp(),
-      }).timeout(const Duration(seconds: 3));
+        'signedOutAt': FieldValue.serverTimestamp(),
+        'installId': ?installId,
+      };
+      try {
+        await userRef.update(payload).timeout(const Duration(seconds: 4));
+      } on FirebaseException catch (e) {
+        if (e.code == 'permission-denied') {
+          // Graceful fallback if APK ships before updated firestore.rules deploy.
+          await userRef.update(<String, dynamic>{
+            'isLoggedIn': false,
+            'lastSeenAt': FieldValue.serverTimestamp(),
+          }).timeout(const Duration(seconds: 4));
+        } else if (e.code == 'not-found') {
+          _confirmedSignedOutUid = uid;
+          await _setPendingSignedOutUidSafely(null);
+          return;
+        } else {
+          rethrow;
+        }
+      }
+      _confirmedSignedOutUid = uid;
+      await _setPendingSignedOutUidSafely(null);
     }
 
     try {
@@ -205,7 +316,19 @@ class StudentPresenceService {
         await writeSignOut();
       }
     } catch (_) {
-      // No-op if offline, doc does not exist, or request times out.
+      // Leave pendingSignedOutUid persisted so the next cold start can retry.
     }
+  }
+
+  /// Retries any sign-out presence write that failed while offline.
+  Future<void> flushPendingSignOut() async {
+    final pendingUid = _prefs?.pendingSignedOutUid;
+    if (pendingUid == null || !_hasFirebaseReady) return;
+    final currentUid = (_auth ?? FirebaseAuth.instance).currentUser?.uid;
+    if (currentUid == null || currentUid != pendingUid) {
+      await _setPendingSignedOutUidSafely(null);
+      return;
+    }
+    await recordSignedOut();
   }
 }

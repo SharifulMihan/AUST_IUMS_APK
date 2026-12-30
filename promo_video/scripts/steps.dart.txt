@@ -1,0 +1,64 @@
+final router = ProviderScope.containerOf(tester.element(find.byType(IumsApp)),listen:false).read(routerProvider);
+    Future<void> shot(String name) async {
+      await settle(tester);
+      await _saveScreenshot(tester, boundaryMain, '$outDir/$name.png');
+      print('Captured $name');
+    }
+    router.go('/routine');
+    await shot('03_spring26_routine');
+    await tester.tap(find.text('Week').first);
+    await shot('07_week');
+    router.go('/quizzes');
+    await shot('08_quiz');
+    router.go('/more');
+    await shot('05_more_services');
+    for (final path in ['holidays','clubs','notices','notifications','settings','whats-new','exams','profile','payments','all-routines','results']) {
+      router.push('/$path');
+      await shot(path == 'holidays' ? '06_holidays_2027' : path);
+      if(path == 'results') {
+        for(final digit in ['1','2','3','4']){
+          await tester.tap(find.text(digit).last);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds:320));
+          await _saveScreenshot(tester,boundaryMain,'$outDir/pin$digit.png');
+        }
+        await shot('04_results_analytics');
+      }
+      router.pop();
+      await settle(tester);
+    }
+    final theme = ProviderScope.containerOf(tester.element(find.byType(IumsApp)),listen:false).read(themeModeProvider.notifier);
+    await theme.setMode(ThemeMode.dark);
+    await shot('more-dark');
+    router.push('/clubs/follow');
+    await shot('clubs-dark');
+    router.pop();
+    await settle(tester);
+    await theme.setMode(ThemeMode.light);
+    router.go('/home');
+    tester.view.physicalSize = const Size(2560,1600);
+    tester.view.devicePixelRatio = 2;
+    await shot('tablet');
+    router.go('/routine');
+    await shot('tablet-week');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds:200));
+  });
+}
+
+// Hold the existing verification UI long enough to capture all four dots.
+class _DemoPinStore extends CgpaPinStore {
+  _DemoPinStore():super(useMemoryFallbackForTest:true);
+  @override
+  Future<bool> verifyPin(String studentId,String pin,{DateTime? now}) async {
+    await Future<void>.delayed(const Duration(milliseconds:500));
+    return super.verifyPin(studentId,pin,now:now);
+  }
+}
+
+Future<void> settle(WidgetTester tester) async {
+  for (var i=0;i<10;i++) {
+    await tester.pump(const Duration(milliseconds:100));
+    if(i==0 || i==5) await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds:110)));
+  }
+}

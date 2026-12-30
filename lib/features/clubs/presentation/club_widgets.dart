@@ -74,8 +74,9 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
       _resolved = true;
       return;
     }
-    MediaDiskCache.instance.getOrFetch(widget.url).then((fetched) {
-      if (!mounted) return;
+    final url = widget.url;
+    MediaDiskCache.instance.getOrFetch(url).then((fetched) {
+      if (!mounted || url != widget.url) return;
       setState(() {
         _bytes = fetched;
         _resolved = true;
@@ -87,8 +88,12 @@ class _CachedMediaImageState extends State<CachedMediaImage> {
   Widget build(BuildContext context) {
     final bytes = _bytes;
     if (bytes != null && bytes.isNotEmpty) {
+      final width = widget.width;
       return Image.memory(
         bytes,
+        cacheWidth: width != null && width.isFinite && width > 0
+            ? (width * MediaQuery.devicePixelRatioOf(context)).ceil()
+            : null,
         width: widget.width,
         height: widget.height,
         fit: widget.fit,

@@ -32,7 +32,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    final savedId = ref.read(appPreferencesProvider)?.lastStudentId?.trim();
+    final prefs = ref.read(appPreferencesProvider);
+    final savedId =
+        prefs?.isExplicitlySignedOut == true ? null : prefs?.lastStudentId;
     final initialId =
         (savedId != null && savedId.isNotEmpty && savedId != 'N/A')
             ? savedId
@@ -67,6 +69,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _submitting = true;
       _errorMessage = null;
     });
+
+    final cleanup = ref.read(appSessionProvider.notifier).localSignOut;
+    if (cleanup != null) await cleanup;
+    if (!mounted) return;
 
     final result = await ref.read(iumsApiClientProvider).loginWithCredentials(
           studentId: id,

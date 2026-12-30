@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 import '../../../core/network/aust_notice_service.dart';
 import '../domain/models/attendance_models.dart';
 import '../domain/models/notice_models.dart';
@@ -8,10 +10,12 @@ import '../domain/models/result_models.dart';
 import '../domain/models/routine_models.dart';
 import '../domain/models/student_profile.dart';
 import 'iums_repository.dart';
+import 'routine_catalog_service.dart';
 
 /// Sample AUST CSE dataset used only by automated widget tests.
 class DemoIumsRepository implements IumsRepository {
-  const DemoIumsRepository();
+  const DemoIumsRepository({this.catalog});
+  final RoutineCatalogService? catalog;
 
   @override
   bool get isDemo => true;
@@ -285,6 +289,13 @@ class DemoIumsRepository implements IumsRepository {
 
   @override
   Future<List<RoutineClass>> fetchRoutine() async {
+    final source = catalog;
+    if (source != null) {
+      return (await source.loadCatalog()).findRoutineForProfile(
+            await fetchProfile(), allGroups: true) ?? const [];
+    }
+    // Only standalone test fixtures omit the catalog.
+    if (!kDebugMode) return const [];
     return const <RoutineClass>[
       // Saturday (dayIndex: 0)
       RoutineClass(

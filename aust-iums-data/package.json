@@ -1,0 +1,12 @@
+{
+  "name": "amraust-schedules",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tools/*.test.mjs"
+  },
+  "dependencies": {
+    "ajv": "^8.21.0",
+    "read-excel-file": "^6.0.3"
+  }
+}

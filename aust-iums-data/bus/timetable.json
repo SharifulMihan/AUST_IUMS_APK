@@ -1,0 +1,746 @@
+[
+  {
+    "name": "Padma",
+    "bn": "পদ্মা",
+    "from": false,
+    "stops": [
+      "Mirpur-12",
+      "Mirpur-11½",
+      "Mirpur-11",
+      "Mirpur-10 (Original)",
+      "Mirpur-10",
+      "Kazipara",
+      "Shewrapara",
+      "Taltola",
+      "Agargaon",
+      "Rangs Bhaban",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        390,
+        465
+      ],
+      [
+        495,
+        615
+      ]
+    ],
+    "id": 0,
+    "tripIds": [
+      "390",
+      "495"
+    ]
+  },
+  {
+    "name": "Padma",
+    "bn": "পদ্মা",
+    "from": true,
+    "stops": [
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        945,
+        null
+      ],
+      [
+        1095,
+        null
+      ]
+    ],
+    "id": 1,
+    "tripIds": [
+      "945",
+      "1095"
+    ]
+  },
+  {
+    "name": "Meghna",
+    "bn": "মেঘনা",
+    "from": false,
+    "stops": [
+      "Proshika Bhaban",
+      "Sheyalbari More",
+      "Rynkhola",
+      "Sony Cinema Hall",
+      "Mirpur-1",
+      "Ansar Camp",
+      "Tolarbagh",
+      "Technical More",
+      "Kallyanpur",
+      "Shyamoli",
+      "Asadgate",
+      "Manik Mia Avenue",
+      "Rangs Bhaban",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        390,
+        465
+      ],
+      [
+        495,
+        615
+      ]
+    ],
+    "id": 2,
+    "tripIds": [
+      "390",
+      "495"
+    ]
+  },
+  {
+    "name": "Meghna",
+    "bn": "মেঘনা",
+    "from": true,
+    "stops": [
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        945,
+        null
+      ],
+      [
+        1095,
+        null
+      ]
+    ],
+    "id": 3,
+    "tripIds": [
+      "945",
+      "1095"
+    ]
+  },
+  {
+    "name": "Jamuna",
+    "bn": "যমুনা",
+    "from": false,
+    "stops": [
+      "Mohammadpur",
+      "Jigatola",
+      "Nilkhet",
+      "City College",
+      "Rasel Square",
+      "Panthapath",
+      "Sonargaon Hotel",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        405,
+        465
+      ],
+      [
+        510,
+        615
+      ]
+    ],
+    "id": 4,
+    "tripIds": [
+      "405",
+      "510"
+    ]
+  },
+  {
+    "name": "Jamuna",
+    "bn": "যমুনা",
+    "from": true,
+    "stops": [
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        945,
+        null
+      ],
+      [
+        1095,
+        null
+      ]
+    ],
+    "id": 5,
+    "tripIds": [
+      "945",
+      "1095"
+    ]
+  },
+  {
+    "name": "Surma",
+    "bn": "সুরমা",
+    "from": false,
+    "stops": [
+      "Sutrapur",
+      "Dayagonj",
+      "Joykali Mondir",
+      "Ittefaq Office",
+      "Kamolapur",
+      "Shahjahanpur",
+      "Mouchak",
+      "Moghbazar More",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        390,
+        465
+      ],
+      [
+        495,
+        615
+      ]
+    ],
+    "id": 6,
+    "tripIds": [
+      "390",
+      "495"
+    ]
+  },
+  {
+    "name": "Surma",
+    "bn": "সুরমা",
+    "from": true,
+    "stops": [
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        945,
+        null
+      ],
+      [
+        1095,
+        null
+      ]
+    ],
+    "id": 7,
+    "tripIds": [
+      "945",
+      "1095"
+    ]
+  },
+  {
+    "name": "Kornofuli",
+    "bn": "কর্ণফুলি",
+    "from": false,
+    "stops": [
+      "Chashara",
+      "Signboard",
+      "Jatrabari (Flyover)",
+      "Khilgaon",
+      "Malibagh",
+      "Moghbazar",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        375,
+        465
+      ],
+      [
+        490,
+        615
+      ]
+    ],
+    "id": 8,
+    "tripIds": [
+      "375",
+      "490"
+    ]
+  },
+  {
+    "name": "Kornofuli",
+    "bn": "কর্ণফুলি",
+    "from": true,
+    "stops": [
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        945,
+        null
+      ],
+      [
+        1095,
+        null
+      ]
+    ],
+    "id": 9,
+    "tripIds": [
+      "945",
+      "1095"
+    ]
+  },
+  {
+    "name": "Brahmaputra",
+    "bn": "ব্রহ্মপুত্র",
+    "from": false,
+    "stops": [
+      "Demra Staff Quarter",
+      "Meradia",
+      "Banasree",
+      "Rampura Bridge",
+      "Badda",
+      "Gulshan Link Road",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        390,
+        465
+      ],
+      [
+        480,
+        615
+      ]
+    ],
+    "id": 10,
+    "tripIds": [
+      "390",
+      "480"
+    ]
+  },
+  {
+    "name": "Brahmaputra",
+    "bn": "ব্রহ্মপুত্র",
+    "from": true,
+    "stops": [
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        945,
+        null
+      ],
+      [
+        1095,
+        null
+      ]
+    ],
+    "id": 11,
+    "tripIds": [
+      "945",
+      "1095"
+    ]
+  },
+  {
+    "name": "Kopotakkha-1",
+    "bn": "কপোতাক্ষ-১",
+    "from": false,
+    "stops": [
+      "Tongi College Gate",
+      "Abdullahpur",
+      "ECB Chattar",
+      "Banani",
+      "Mohakhali",
+      "Nabisco",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        390,
+        465
+      ]
+    ],
+    "id": 12,
+    "tripIds": [
+      "390"
+    ]
+  },
+  {
+    "name": "Kopotakkha-1",
+    "bn": "কপোতাক্ষ-১",
+    "from": true,
+    "stops": [
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        945,
+        null
+      ]
+    ],
+    "id": 13,
+    "tripIds": [
+      "945"
+    ]
+  },
+  {
+    "name": "Kopotakkha-2",
+    "bn": "কপোতাক্ষ-২",
+    "from": false,
+    "stops": [
+      "Tongi College Gate",
+      "Abdullahpur",
+      "Airport",
+      "Kawla (Expressway)",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        540,
+        615
+      ]
+    ],
+    "id": 14,
+    "tripIds": [
+      "540"
+    ]
+  },
+  {
+    "name": "Kopotakkha-2",
+    "bn": "কপোতাক্ষ-২",
+    "from": true,
+    "stops": [
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        1095,
+        null
+      ]
+    ],
+    "id": 15,
+    "tripIds": [
+      "1095"
+    ]
+  },
+  {
+    "name": "Korotoa",
+    "bn": "করতোয়া",
+    "from": false,
+    "stops": [
+      "Khilkhet",
+      "Bishowrod",
+      "MES",
+      "ECB",
+      "Kalshi (U-Turn)",
+      "MES",
+      "Banani",
+      "Mohakhali",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        530,
+        605
+      ]
+    ],
+    "id": 16,
+    "tripIds": [
+      "530"
+    ]
+  },
+  {
+    "name": "Korotoa",
+    "bn": "করতোয়া",
+    "from": true,
+    "stops": [
+      "Campus",
+      "Mohakhali",
+      "Banani",
+      "ECB",
+      "Khilkhet",
+      "Airport",
+      "House Building"
+    ],
+    "sh": false,
+    "times": [
+      [
+        810,
+        null
+      ]
+    ],
+    "id": 17,
+    "tripIds": [
+      "810"
+    ]
+  },
+  {
+    "name": "Modhumoti",
+    "bn": "মধুমতি",
+    "from": false,
+    "stops": [
+      "Shyamoli",
+      "Kallyanpur",
+      "Mirpur-1",
+      "Mirpur-10",
+      "Kazipara",
+      "Bijoy Sarani",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        630,
+        705
+      ]
+    ],
+    "id": 18,
+    "tripIds": [
+      "630"
+    ]
+  },
+  {
+    "name": "Modhumoti",
+    "bn": "মধুমতি",
+    "from": true,
+    "stops": [
+      "Campus",
+      "Bijoy Sarani",
+      "Manikmia (U-Turn)",
+      "Agargaon",
+      "Shishumela (U-Turn)",
+      "IDB",
+      "Shewra Para",
+      "Mirpur-10",
+      "Mirpur-1",
+      "Technical",
+      "Kallyanpur"
+    ],
+    "sh": false,
+    "times": [
+      [
+        810,
+        null
+      ]
+    ],
+    "id": 19,
+    "tripIds": [
+      "810"
+    ]
+  },
+  {
+    "name": "Rupsha",
+    "bn": "রূপসা",
+    "from": false,
+    "stops": [
+      "Sign Board",
+      "Sonirakhra Flyover",
+      "Golapbagh",
+      "Basabo",
+      "Khilgaon",
+      "Railgate Flyover",
+      "Rajarbagh",
+      "Shantinagar",
+      "Mouchak",
+      "Moghbazar",
+      "Campus"
+    ],
+    "sh": false,
+    "times": [
+      [
+        630,
+        705
+      ]
+    ],
+    "id": 20,
+    "tripIds": [
+      "630"
+    ]
+  },
+  {
+    "name": "Rupsha",
+    "bn": "রূপসা",
+    "from": true,
+    "stops": [
+      "Campus",
+      "Wireless",
+      "Mouchak",
+      "Rajarbagh",
+      "Kamalapur",
+      "Motijheel",
+      "Ittefaq (Rajdhani Flyover)",
+      "Kajla",
+      "Sonir Akhra",
+      "Sign Board"
+    ],
+    "sh": false,
+    "times": [
+      [
+        810,
+        null
+      ]
+    ],
+    "id": 21,
+    "tripIds": [
+      "810"
+    ]
+  },
+  {
+    "name": "Tista",
+    "bn": "তিস্তা",
+    "from": true,
+    "stops": [
+      "Campus",
+      "Mohakhali",
+      "Banani",
+      "ECB",
+      "Khilkhet"
+    ],
+    "sh": false,
+    "times": [
+      [
+        1095,
+        null
+      ]
+    ],
+    "id": 22,
+    "tripIds": [
+      "1095"
+    ]
+  },
+  {
+    "name": "Shitolaksha",
+    "bn": "শীতলক্ষ্যা",
+    "from": true,
+    "stops": [
+      "Campus",
+      "Shanta Tower",
+      "Nikunja",
+      "Police Plaza",
+      "Hatir Jheel",
+      "Rampura Bridge",
+      "Modhubug",
+      "Campus"
+    ],
+    "sh": true,
+    "times": [
+      [
+        440,
+        null
+      ],
+      [
+        525,
+        null
+      ],
+      [
+        645,
+        null
+      ],
+      [
+        740,
+        null
+      ],
+      [
+        800,
+        null
+      ],
+      [
+        1095,
+        null
+      ]
+    ],
+    "id": 23,
+    "tripIds": [
+      "440",
+      "525",
+      "645",
+      "740",
+      "800",
+      "1095"
+    ],
+    "destination": "Nikunja loop"
+  },
+  {
+    "name": "Tista",
+    "bn": "তিস্তা",
+    "from": false,
+    "stops": [
+      "Kuril",
+      "Jamuna Future Park",
+      "Norda",
+      "Notun bazar",
+      "Shahjadpur",
+      "Link road",
+      "Gulshan-1",
+      "Police Plaza",
+      "Shanta Tower",
+      "Campus"
+    ],
+    "sh": true,
+    "times": [
+      [
+        405,
+        null
+      ]
+    ],
+    "id": 24,
+    "tripIds": [
+      "405"
+    ]
+  },
+  {
+    "name": "Tista",
+    "bn": "তিস্তা",
+    "from": true,
+    "stops": [
+      "Campus",
+      "Kuril"
+    ],
+    "sh": true,
+    "times": [
+      [
+        945,
+        null
+      ]
+    ],
+    "id": 25,
+    "tripIds": [
+      "945"
+    ]
+  },
+  {
+    "name": "Tista",
+    "bn": "তিস্তা",
+    "from": true,
+    "stops": [
+      "Campus",
+      "Bijoy Sarani",
+      "Metro Station",
+      "Ganobhaban",
+      "Asadgate",
+      "Manikmia Avenue",
+      "Khamarbari",
+      "Farmgate",
+      "Rangs",
+      "Campus"
+    ],
+    "sh": true,
+    "times": [
+      [
+        510,
+        null
+      ],
+      [
+        640,
+        null
+      ]
+    ],
+    "id": 26,
+    "tripIds": [
+      "510",
+      "640"
+    ],
+    "destination": "Farmgate loop"
+  }
+]

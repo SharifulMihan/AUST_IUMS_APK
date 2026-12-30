@@ -13,8 +13,7 @@ const String noticeFallbackUniqueName = 'aust_notice_poll_fallback_periodic';
 
 /// Top-level WorkManager background dispatcher.
 ///
-/// **Disabled by default** — only scheduled on Android devices where FCM token
-/// retrieval fails (e.g. devices without Google Play Services).
+/// A valid FCM token doesn't guarantee delivery to a stopped process.
 @pragma('vm:entry-point')
 void backgroundTaskDispatcher() {
   Workmanager().executeTask((task, inputData) async {
@@ -29,10 +28,12 @@ void backgroundTaskDispatcher() {
         return true;
       }
 
+      final accountId = BackgroundTasks.resolveAccountId(prefs);
+      final notifications = ExamNotificationService();
+      if (await notifications.areNotificationsEnabled() != true) return true;
       final service = AustNoticeService();
       final rawNotices = await service.fetchOfficialNotices();
       final recent = AustNoticeService.filterRecent(rawNotices, DateTime.now());
-      final accountId = BackgroundTasks.resolveAccountId(prefs);
       await sp.reload();
       if (!prefs.isSignedIn ||
           prefs.isDemoMode ||
@@ -40,39 +41,47 @@ void backgroundTaskDispatcher() {
           BackgroundTasks.resolveAccountId(prefs) != accountId) {
         return true;
       }
+      final known = prefs.deliveredNoticeIds(accountId);
+      if (known == null) {
+        // On first install establish a baseline without replaying the archive.
+        final cached = prefs.getCachedNotices();
+        final baseline = cached.isEmpty ? recent : cached;
+        await prefs.recordNoticeDelivery(accountId, baseline.map((n) => n.id));
+        if (cached.isEmpty) return true;
+      }
       final unseen = BackgroundTasks.findUnseenRecentNotices(
         recentNotices: recent,
-        seenIds: prefs.seenNoticeIdsFor(accountId),
+        seenIds: {
+          ...prefs.seenNoticeIdsFor(accountId),
+          ...?prefs.deliveredNoticeIds(accountId),
+        },
       );
 
       if (unseen.isEmpty) return true;
 
-      final notifications = ExamNotificationService();
-      await notifications.initialize();
-
       if (unseen.length <= 3) {
         for (final notice in unseen) {
-          await notifications.showImmediate(
-            id: ('bg_notice_${notice.id}'.hashCode) & 0x7FFFFFFF,
-            channelId: NotificationChannels.noticesId,
+          await BackgroundTasks.postNotice(
+            prefs,
+            notifications,
+            accountId,
+            [notice.id],
             title: 'New AUST Notice',
             body: notice.title,
-            payload: 'route:/notices',
           );
         }
       } else {
-        await notifications.showImmediate(
-          id: ('bg_notice_batch_${unseen.first.id}'.hashCode) & 0x7FFFFFFF,
-          channelId: NotificationChannels.noticesId,
+        await BackgroundTasks.postNotice(
+          prefs,
+          notifications,
+          accountId,
+          unseen.map((n) => n.id).toList(),
           title: '${unseen.length} New AUST Notices',
           body: unseen.first.title,
-          payload: 'route:/notices',
         );
       }
-
-      await prefs.markNoticesSeenFor(accountId, unseen.map((n) => n.id));
     } catch (_) {
-      // Never crash WorkManager; let Android retry on the next 6h window.
+      // The next connected periodic run can retry without a busy loop.
     }
     return true;
   });
@@ -80,11 +89,48 @@ void backgroundTaskDispatcher() {
 
 abstract final class BackgroundTasks {
   static bool _initialized = false;
+  static Future<void> _pollingChanges = Future.value();
+
+  static Future<void> setNoticePolling(bool enabled) {
+    return _pollingChanges = _pollingChanges.then(
+      (_) => enabled
+          ? enableNoticeFallbackPolling()
+          : disableNoticeFallbackPolling(),
+    );
+  }
 
   /// Resolves the active student account ID used to scope `seen_notice_ids_v2_*`
   /// storage keys consistently with the foreground notices screen.
-  static String? resolveAccountId(AppPreferences prefs) =>
-      prefs.appIdentity?.studentId ?? prefs.lastStudentId;
+  static String? resolveAccountId(AppPreferences prefs) => prefs.noticeAccount;
+
+  static Future<void> postNotice(
+    AppPreferences prefs,
+    ExamNotificationService service,
+    String? account,
+    List<String> ids, {
+    required String title,
+    required String body,
+  }) async {
+    if (ids.isEmpty || await service.areNotificationsEnabled() != true) return;
+    await prefs.rawPreferences.reload();
+    if (!prefs.isSignedIn ||
+        prefs.isDemoMode ||
+        prefs.noticeAccount != account ||
+        !prefs.notificationPreferences.noticesEnabled ||
+        prefs.seenNoticeIdsFor(account).contains(ids.first) ||
+        (prefs.deliveredNoticeIds(account)?.contains(ids.first) ?? false)) {
+      return;
+    }
+    // A simultaneous push and poll replace the same tray item.
+    final posted = await service.showImmediate(
+      id: 6000000 + (ids.first.hashCode % 1000000),
+      channelId: NotificationChannels.noticesId,
+      title: title,
+      body: body,
+      payload: 'route:/notices',
+    );
+    if (posted) await prefs.recordNoticeDelivery(account, ids);
+  }
 
   /// Pure filter identifying recent notices not yet recorded in [seenIds].
   static List<NoticeItem> findUnseenRecentNotices({
@@ -96,8 +142,7 @@ abstract final class BackgroundTasks {
         .toList(growable: false);
   }
 
-  /// Registers the 6-hour periodic notice fallback worker on Android ONLY when
-  /// FCM is unavailable (no Play Services).
+  /// Keep one connected job even when FCM registration succeeded.
   static Future<void> enableNoticeFallbackPolling() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
@@ -108,9 +153,9 @@ abstract final class BackgroundTasks {
       await Workmanager().registerPeriodicTask(
         noticeFallbackUniqueName,
         noticeFallbackTaskName,
-        frequency: const Duration(hours: 6),
+        frequency: const Duration(hours: 1),
         constraints: Constraints(networkType: NetworkType.connected),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
       );
     } catch (_) {}
   }

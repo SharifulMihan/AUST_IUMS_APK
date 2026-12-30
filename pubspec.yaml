@@ -45,14 +45,17 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/images/app_logo.png
     - assets/icons/
-    - assets/logo/
+    - assets/logo/logo-on-dark.png
+    - assets/logo/logo-on-light.png
     - assets/logo/elements/
-    - assets/app-icon/
-    - assets/data/aust_routines.json
-    - assets/data/calendar_fallback.json
-    - assets/data/holidays_fallback.json
+    - assets/app-icon/app-icon.svg
+    - assets/bus/amber.svg
+    - assets/bus/blue.svg
+    - assets/bus/hero.svg
+    - assets/bus/lilac.svg
+    - assets/bus/mint.svg
+    - assets/bus/more.svg
   fonts:
     - family: Anek Bangla
       fonts:

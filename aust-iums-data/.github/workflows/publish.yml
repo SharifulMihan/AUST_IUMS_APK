@@ -1,104 +1,17 @@
-name: Validate & Publish AUST IUMS Data
-
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-concurrency:
-  group: data-pages
-  cancel-in-progress: false
-
+# Standalone data repository checks. The Cloudflare Worker publishes the private Sheet.
+# Mirroring a fixture must never overwrite the live data.
+name: Check schedule fixtures
+on: [push, pull_request, workflow_dispatch]
 permissions:
-  contents: write
-  pages: write
-  id-token: write
-
+  contents: read
 jobs:
-  validate-and-publish:
-    if: github.ref == 'refs/heads/main'
+  validate:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    env:
-      WORKER_URL: ${{ secrets.WORKER_URL }}
-      ADMIN_PUSH_KEY: ${{ secrets.ADMIN_PUSH_KEY }}
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Validate datasets and update the manifest
-        run: |
-          npm install --no-save --ignore-scripts ajv-cli@5.0.0
-          for dataset in routine calendar holidays; do
-            directory="$dataset"
-            if [ "$dataset" = routine ]; then directory=routines; fi
-            for f in "$directory"/*.json; do
-              npx --no-install ajv validate -s "schemas/$dataset.schema.json" -d "$f"
-            done
-          done
-          node tools/update_manifest.mjs
-          npx --no-install ajv validate -s schemas/manifest.schema.json -d manifest.json
-
-      - name: Save dataset versions on main
-        run: |
-          if git diff --quiet manifest.json; then exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add manifest.json
-          git commit -m "chore(manifest): recompute sha256 and bump changed data versions"
-          git push origin HEAD:main
-
-      - name: Prepare Pages files
-        run: |
-          mkdir site
-          cp -R manifest.json routines calendar holidays schemas site/
-          printf '%s\n' '<!doctype html><title>AUST IUMS data</title><a href="manifest.json">Data manifest</a>' > site/index.html
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-      - name: Deploy Pages
-        id: deploy
-        uses: actions/deploy-pages@v4
-
-      - name: Verify that Pages serves the deployed data
-        if: env.WORKER_URL != '' && env.ADMIN_PUSH_KEY != ''
-        env:
-          PAGES_URL: ${{ steps.deploy.outputs.page_url }}
-        run: |
-          verify_file() {
-            local relative_path="$1"
-            for attempt in {1..18}; do
-              if curl --fail --silent --show-error --max-time 15 \
-                -H 'Cache-Control: no-cache' \
-                "${PAGES_URL%/}/$relative_path?t=$(date +%s)" -o "$RUNNER_TEMP/pages-check" \
-                && cmp --silent "site/$relative_path" "$RUNNER_TEMP/pages-check"; then
-                return 0
-              fi
-              sleep 10
-            done
-            echo "::error::Pages is not serving the deployed $relative_path"
-            return 1
-          }
-          verify_file manifest.json
-          while IFS= read -r path; do
-            verify_file "$path"
-          done < <(jq -r '.files[].path' site/manifest.json)
-
-      - name: Notify Cloudflare Worker to refresh data on devices
-        if: env.WORKER_URL != '' && env.ADMIN_PUSH_KEY != ''
-        run: |
-          curl --fail-with-body -sS -X POST "${WORKER_URL%/}/admin/data-updated" \
-            -H "Authorization: Bearer $ADMIN_PUSH_KEY" \
-            -H "Content-Type: application/json" \
-            -d '{"source":"github-actions"}'
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: node tools/publish.mjs

@@ -169,7 +169,7 @@ void main() {
   });
 
   group('AppShell responsive navigation', () {
-    Future<void> pumpShell(WidgetTester tester, Size size) async {
+    Future<GoRouter> pumpShell(WidgetTester tester, Size size) async {
       SharedPreferences.setMockInitialValues(const <String, Object>{});
       final prefs = AppPreferences(await SharedPreferences.getInstance());
       tester.view.physicalSize = size;
@@ -179,6 +179,10 @@ void main() {
       final router = GoRouter(
         initialLocation: '/home',
         routes: <RouteBase>[
+          GoRoute(
+            path: '/detail',
+            builder: (_, _) => const Scaffold(body: Text('Detail page')),
+          ),
           StatefulShellRoute(
             builder: (_, _, shell) => AppShell(navigationShell: shell),
             navigatorContainerBuilder: (_, shell, children) =>
@@ -219,7 +223,46 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      return router;
     }
+
+    testWidgets('system Back returns to Home from each other tab', (
+      tester,
+    ) async {
+      final router = await pumpShell(tester, const Size(390, 844));
+
+      for (final tab in ['Routine', 'Quiz', 'More']) {
+        await tester.tap(find.text(tab));
+        await tester.pumpAndSettle();
+        expect(find.text('Tab /home'), findsNothing);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Tab /home'), findsOneWidget);
+      }
+
+      // Home lets the platform handle Back when the app has no route to pop.
+      expect(await router.routerDelegate.popRoute(), isFalse);
+    });
+
+    testWidgets('system Back closes a pushed page before switching tabs', (
+      tester,
+    ) async {
+      final router = await pumpShell(tester, const Size(390, 844));
+      await tester.tap(find.text('More'));
+      await tester.pumpAndSettle();
+      router.push<void>('/detail');
+      await tester.pumpAndSettle();
+      expect(find.text('Detail page'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Tab /more'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Tab /home'), findsOneWidget);
+    });
 
     testWidgets('renders flat bottom bar on phone (390x844)', (tester) async {
       await pumpShell(tester, const Size(390, 844));

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../app/schedule_sync.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
@@ -55,7 +56,7 @@ class _HolidaysScreenState extends ConsumerState<HolidaysScreen> {
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final calendar = ref.watch(holidaysProvider).valueOrNull ??
-        AustHolidayCalendar.defaultCalendar;
+        HolidayCalendar.empty;
     final next = calendar.nextHoliday(now);
     final groups = _groupByMonth(calendar.holidays);
     final hasHidden = groups.length > _initialMonthsVisible;
@@ -168,6 +169,8 @@ class _HolidaysScreenState extends ConsumerState<HolidaysScreen> {
         child: Column(
           children: [
             header,
+            if (calendar.holidays.isEmpty && !ref.watch(holidaysProvider).isLoading)
+              TextButton(onPressed: () => syncSchedules(context, ref), child: const Text('Connect to download the calendar')),
             Expanded(
               child: isLargeTablet
                   ? SingleChildScrollView(

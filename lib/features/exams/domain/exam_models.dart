@@ -292,8 +292,7 @@ class QuizCountdownItem extends HomeCountdownItem {
   final ScheduledQuiz quiz;
 }
 
-/// Parsed academic calendar loaded from remote GitHub Pages JSON or the
-/// bundled `assets/data/calendar_fallback.json` asset.
+/// Academic calendar from the verified offline release.
 class AcademicCalendar {
   const AcademicCalendar({
     required this.termId,
@@ -385,97 +384,4 @@ class AcademicCalendar {
       decoded.map((k, v) => MapEntry(k.toString(), v)),
     );
   }
-}
-
-/// Official AUST Spring 2026 Academic Calendar (`No. AUST/A-20 (Pt-2)/R-2429`),
-/// kept as the synchronous in-memory default while [academicCalendarProvider]
-/// resolves the remote/bundled JSON.
-abstract final class AustAcademicCalendar {
-  static final List<AcademicExamEvent> spring2026MajorExams =
-      <AcademicExamEvent>[
-    AcademicExamEvent(
-      id: 'spring26_midterm',
-      title: 'Midterm Examinations',
-      shortTitle: 'Midterm Exam',
-      dateRangeLabel: '31 Jan – 06 Feb 2027',
-      details: '5 working days + Saturday · Spring 2026 Semester',
-      startDate: DateTime(2027, 1, 31, 9, 0),
-      endDate: DateTime(2027, 2, 6, 23, 59, 59),
-      isMajorExam: true,
-    ),
-    AcademicExamEvent(
-      id: 'spring26_final',
-      title: 'Semester Final Examinations',
-      shortTitle: 'Final Exam',
-      dateRangeLabel: '18 Apr – 11 May 2027',
-      details: '18 working days · All Undergraduate Programs',
-      startDate: DateTime(2027, 4, 18, 9, 0),
-      endDate: DateTime(2027, 5, 11, 23, 59, 59),
-      isMajorExam: true,
-    ),
-  ];
-
-  static final List<AcademicExamEvent> spring2026Milestones =
-      <AcademicExamEvent>[
-    AcademicExamEvent(
-      id: 'spring26_midterm_break',
-      title: 'Midterm Break',
-      shortTitle: 'Midterm Break',
-      dateRangeLabel: '22 Jan – 30 Jan 2027',
-      details: '1 Week · Before Midterm Examinations',
-      startDate: DateTime(2027, 1, 22, 0, 0),
-      endDate: DateTime(2027, 1, 30, 23, 59, 59),
-      isMajorExam: false,
-    ),
-    ...spring2026MajorExams,
-    AcademicExamEvent(
-      id: 'spring26_prep_leave',
-      title: 'Preparatory Leave (PL)',
-      shortTitle: 'Prep Leave',
-      dateRangeLabel: '02 Apr – 17 Apr 2027',
-      details: '2 Weeks · Study leave before Semester Final',
-      startDate: DateTime(2027, 4, 2, 0, 0),
-      endDate: DateTime(2027, 4, 17, 23, 59, 59),
-      isMajorExam: false,
-    ),
-    AcademicExamEvent(
-      id: 'spring26_result_pub',
-      title: 'Final Result Publication',
-      shortTitle: 'Result Publication',
-      dateRangeLabel: 'Up to 24 May 2027',
-      details: 'Publication of Spring 2026 Final Examination Results',
-      startDate: DateTime(2027, 5, 24, 9, 0),
-      endDate: DateTime(2027, 5, 24, 23, 59, 59),
-      isMajorExam: false,
-    ),
-    AcademicExamEvent(
-      id: 'fall26_classes_start',
-      title: 'Fall 2026 Classes Begin',
-      shortTitle: 'Fall 2026 Start',
-      dateRangeLabel: '06 Jun 2027 (Sunday)',
-      details: 'Next semester regular classes commence',
-      startDate: DateTime(2027, 6, 6, 8, 0),
-      endDate: DateTime(2027, 6, 6, 23, 59, 59),
-      isMajorExam: false,
-    ),
-  ];
-
-  static final AcademicCalendar defaultCalendar = AcademicCalendar(
-    termId: 'spring2026',
-    termLabel: 'Spring 2026',
-    officeOrderRef: 'No. AUST/A-20 (Pt-2)/R-2429',
-    events: spring2026Milestones,
-  );
-
-  static AcademicExamEvent? nextMajorExam(DateTime now) =>
-      defaultCalendar.nextMajorExam(now);
-
-  static List<AcademicExamEvent> activeAndUpcomingMajorExams(DateTime now) =>
-      defaultCalendar.activeAndUpcomingMajorExams(now);
-
-  static List<HomeCountdownItem> buildHomeTimeline({
-    required DateTime now,
-    required List<ScheduledQuiz> quizzes,
-  }) =>
-      defaultCalendar.buildHomeTimeline(now: now, quizzes: quizzes);
 }
