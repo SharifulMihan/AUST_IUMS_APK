@@ -276,6 +276,26 @@ void main() {
       expect(prefs.firebaseUidOwnerStudentId, '20230104088');
     });
 
+    test('an explicit sign-out prevents a restart from restoring stale data',
+        () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      await prefs.saveAppIdentity(
+        _identity(departmentCode: 'CSE', termId: 'spring2026'),
+      );
+      await prefs.setIsSignedIn(false);
+      final container = ProviderContainer(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          initialAccessTokenProvider.overrideWithValue('old-token'),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      expect(container.read(appSessionProvider).isAuthenticated, isFalse);
+      expect(container.read(iumsApiClientProvider).hasToken, isFalse);
+    });
+
     test('resolves all 8 AUST departments, self-heals BSCENGIN, and handles lab-only section', () {
       // ME with explicit program under MPE
       const meProfile = StudentProfile(
@@ -455,7 +475,7 @@ void main() {
       );
     });
 
-    test('currentTermIdProvider seeds synchronously from calendar default and AppPreferences', () async {
+    test('currentTermIdProvider waits for the first release and restores subsequent terms', () async {
       SharedPreferences.setMockInitialValues(const <String, Object>{});
       final prefs = AppPreferences(await SharedPreferences.getInstance());
 
@@ -463,7 +483,7 @@ void main() {
         overrides: [appPreferencesProvider.overrideWithValue(prefs)],
       );
       addTearDown(defaultContainer.dispose);
-      expect(defaultContainer.read(currentTermIdProvider), 'spring2026');
+      expect(defaultContainer.read(currentTermIdProvider), isNull);
 
       await prefs.setCachedCurrentTermId('fall2026');
       final persistedContainer = ProviderContainer(

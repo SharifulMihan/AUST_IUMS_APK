@@ -1,3 +1,4 @@
+import 'schedule_fixtures.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/exams/presentation/exam_countdown_card.dart';
@@ -151,7 +152,8 @@ void main() {
     await tester.pumpWidget(
       wrap(
         MajorExamCountdownCard(
-          exam: AustAcademicCalendar.spring2026MajorExams.first,
+          exam: testCalendar.majorExams.first,
+          termLabel: testCalendar.termLabel,
         ),
       ),
     );

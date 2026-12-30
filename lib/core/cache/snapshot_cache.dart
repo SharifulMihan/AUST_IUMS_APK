@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -177,9 +178,23 @@ class SnapshotCache {
       if (keyBytes == null) return null;
 
       final file = await _photoFile();
-      if (!file.existsSync()) return null;
+      if (!await file.exists()) return null;
 
       final encrypted = await file.readAsBytes();
+      final input = (encrypted, keyBytes, studentId);
+      return encrypted.length >= 16384
+          ? await compute(_decodePhoto, input)
+          : _decodePhoto(input);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static CachedSnapshot<Uint8List>? _decodePhoto(
+    (Uint8List, Uint8List, String) input,
+  ) {
+    final (encrypted, keyBytes, studentId) = input;
+    try {
       final plaintext = _decryptBytes(encrypted, keyBytes);
       if (plaintext == null) return null;
 
@@ -211,6 +226,17 @@ class SnapshotCache {
     }
   }
 
+  static Uint8List _encodePhoto((Uint8List, Uint8List, String, DateTime) input) {
+    final (bytes, keyBytes, studentId, now) = input;
+    final envelope = jsonEncode(<String, dynamic>{
+      'schemaVersion': currentSchemaVersion,
+      'syncedAt': now.toIso8601String(),
+      'studentId': studentId.trim(),
+      'data': base64Encode(bytes),
+    });
+    return _encryptBytes(Uint8List.fromList(utf8.encode(envelope)), keyBytes);
+  }
+
   Future<void> writeProfilePhoto(
     String studentId,
     Uint8List bytes, {
@@ -220,16 +246,10 @@ class SnapshotCache {
     try {
       final now = (syncedAt ?? DateTime.now()).toUtc();
       final keyBytes = await _getOrCreatePhotoKey();
-      final envelope = jsonEncode(<String, dynamic>{
-        'schemaVersion': currentSchemaVersion,
-        'syncedAt': now.toIso8601String(),
-        'studentId': studentId.trim(),
-        'data': base64Encode(bytes),
-      });
-      final encrypted = _encryptBytes(
-        Uint8List.fromList(utf8.encode(envelope)),
-        keyBytes,
-      );
+      final input = (bytes, keyBytes, studentId, now);
+      final encrypted = bytes.length >= 16384
+          ? await compute(_encodePhoto, input)
+          : _encodePhoto(input);
       final file = await _photoFile();
       await file.parent.create(recursive: true);
       await file.writeAsBytes(encrypted, flush: true);

@@ -8,3 +8,4 @@ export 'amraust_row.dart';
 export 'amraust_section_title.dart';
 export 'amraust_sheet.dart';
 export 'amraust_text_field.dart';
+export 'class_time_badge.dart';

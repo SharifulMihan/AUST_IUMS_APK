@@ -4,6 +4,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
+import '../../../core/identity/firebase_session.dart';
+
 import '../domain/club_models.dart';
 
 abstract interface class ClubsRepository {
@@ -42,11 +44,7 @@ class FirestoreClubsRepository implements ClubsRepository {
       return false;
     }
     final resolvedAuth = auth ?? FirebaseAuth.instance;
-    var user = resolvedAuth.currentUser;
-    if (user == null) {
-      final cred = await resolvedAuth.signInAnonymously();
-      user = cred.user;
-    }
+    final user = await ensureFirebaseUser(resolvedAuth);
     if (user == null) return false;
     if (forceTokenRefresh) {
       await user.getIdToken(true);

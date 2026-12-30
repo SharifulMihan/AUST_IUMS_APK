@@ -1,0 +1,41 @@
+# Amraust 3.2.0+15 · production reference
+
+The app describes itself as an unofficial AUST student companion made by AUST CSE 55. The name, typography and feature list below come from the Flutter checkout. Paths are relative to its root. Screen verification used the demo repository and widget tests. Live IUMS, Firebase, physical biometrics, server permissions, downloads and scheduled delivery were outside the capture test.
+
+## What changed since the supplied screenshots
+
+The current shell uses **Home, Routine, Quiz and More**. Results opens as its own protected route. Home puts the current class, room, remaining time and next classes first. The older dashboard’s student and CGPA header would give a misleading first impression. The new CGPA card lives in Profile, with a separate Results page, semester bars and a grade calculator.
+
+The current mark combines Bangla and Latin lettering with a yellow pencil. Its native splash draws the headline stroke, drops in the letters, seats the pencil and sweeps the wordmark. Amraust uses Anek Bangla with variable weight and width, a green fill, yellow highlighter, pale mint cards, a separate lab tint and a black dark theme. See `lib/design/tokens/app_tokens.dart`, `lib/design/theme/app_typography.dart`, `lib/features/splash/presentation/amraust_intro_animation.dart` and `lib/app/app_shell.dart`.
+
+## Feature map
+
+| Area | Current behavior and source | Film or reference capture |
+| --- | --- | --- |
+| Sign-in | IUMS student ID and password, visibility toggle, autofill, password recovery and website access. See `features/auth` under `lib`. | [Login](public/assets/current/01_login.png) |
+| Offline access | Cached profile, photo, results, payments and routine use protected storage. A prior successful sync is required. Refresh depends on session availability, the default 24-hour policy, configured windows or a manual refresh. Saved credentials for reauthentication are optional. See `lib/core/cache` and `lib/features/shared/data/cached_iums_repository.dart`. | Overview scene 3. The key icon represents saved sign-in. Fingerprint access belongs to grade privacy. |
+| Home | Current or next class, live time remaining, room, later classes, quiz and exam countdowns. The layout also has holiday, exam-week, payment and announcement states. | [Phone](public/assets/current/02_home_dashboard.png) · [Tablet](public/assets/current/tablet.png) |
+| Routine | Day and week controls, lab group, section, rooms and instructors, past and current classes, timetable quiz blocks, and department browsing. Spring 2026 data covers BBA, CE, CSE, EEE, IPE, ME and TE. | [Day](public/assets/current/03_spring26_routine.png) · [Week](public/assets/current/07_week.png) · [Department browser](public/assets/current/all-routines.png) · [Tablet](public/assets/current/tablet-week.png) |
+| Calendar | Midterm, finals and academic dates, plus month-grouped holidays with moon-dependent dates identified. The data manifest validates updated routine, calendar and holiday files with SHA-256 and supports bundled fallback data. | [Holidays](public/assets/current/06_holidays_2027.png) · [Exams](public/assets/current/exams.png) |
+| Quiz | Personal and section-shared quizzes, subject, topic and date, duplicate prompts, pin, hide, report and removal actions. Reminders include three-day and 24-hour leads with shorter fallbacks. See `lib/features/quizzes` and `lib/core/notifications/exam_notification_service.dart`. | [Quiz tab](public/assets/current/08_quiz.png). The film uses section B of CSE 2/1 to match the demo. |
+| Notices | Recent notices from aust.edu, keyword search, category filters, details and access to older official notices. | [Notice board](public/assets/current/notices.png) |
+| Clubs | AUSTPIC, AUSTIDC and AUSTRC, follow controls, filtered posts, posters, event details and one-hour reminders. Coordinator-only routes support joining, composing, editing and removing posts. | [Follow clubs in dark mode](public/assets/current/clubs-dark.png) · [Empty feed](public/assets/current/clubs.png) |
+| Notifications | Separate AUST, club and update sections. Settings include notice, club, update, quiz, payment and results preferences. Payment alerts list seven, three and one day before the due date. | [Notifications](public/assets/current/notifications.png) · [Settings](public/assets/current/settings.png) |
+| Grade privacy | Four-digit PIN setup, change, recovery, optional fingerprint, relock, CGPA and credit progress. Semester GPA chart, course-level detail and a calculator to try grades. | [Protected Results](public/assets/current/results.png) · [Results](public/assets/current/04_results_analytics.png) |
+| Profile and finance | Student and advisor details, academic status, contact fields, photo, credit progress, dues, paid totals and grouped payment history. | [Profile](public/assets/current/profile.png) · [Payments](public/assets/current/payments.png) |
+| More and portal | Campus services, account shortcuts, internal IUMS browser with navigation and reload, settings, feedback, About, version highlights and update checks. Android updates include device-specific APK selection and integrity checks. | [More](public/assets/current/05_more_services.png) · [Dark mode](public/assets/current/more-dark.png) · [Release highlights](public/assets/current/whats-new.png) |
+| Adaptive layouts | Phone bottom navigation, tablet rail, wider dialogs and multi-column views. System, light and dark preferences. | Overview scene 4 shows the actual tablet layout. Overview scene 6 switches to a true-black club view. |
+
+## Main film and short cut
+
+| Story | Flutter captures and timing |
+| --- | --- |
+| A student shares a quiz with CSE 2/1 Section B | [Private](public/assets/current/quiz-private.png) · [Share with section](public/assets/current/quiz-compose.png) · [Classmate view](public/assets/current/section-quizzes.png). Two demonstration authors supply a lab quiz and a theory quiz. |
+| Tuition and transport deadlines | [Seven days](public/assets/current/fee-7.png) · [Three days](public/assets/current/fee-3.png) · [Tomorrow](public/assets/current/fee-1.png) · [Payment details](public/assets/current/fee-list.png). PaymentReminderPlanner in `lib/core/notifications/exam_notification_service.dart` groups eligible unpaid charges by due date and plans local reminders at 09:00 Dhaka time, subject to settings, permission and available payment data. |
+| Find a meeting time | [CSE](public/assets/current/all-cse.png) · [EEE](public/assets/current/all-eee.png) · [Semester picker](public/assets/current/all-semesters.png) · [EEE 3.1](public/assets/current/all-eee-31.png). The Monday 10 AM proposal overlaps group A1’s lab ending at 10:30 in the supplied timetable. |
+| Choose clubs and see their posts | [Before](public/assets/current/club-before.png) · [Following](public/assets/current/club-follow.png) · [Clubs](public/assets/current/club-feed.png) · [AUSTPIC](public/assets/current/carousel-0.png) · [AUSTIDC](public/assets/current/carousel-1.png) · [AUSTRC](public/assets/current/carousel-2.png). Six supplied PNGs are seeded locally in the capture test. See `lib/features/home/presentation/home_banner_carousel.dart`. |
+| A club posts an announcement | [Club notification](public/assets/current/story-alerts.png). AUSTPIC’s event is enlarged from the Clubs section. The incoming banner is an illustration. |
+| Protect the CGPA card and results | [Locked Profile](public/assets/current/profile.png) · [PIN](public/assets/current/results.png) · [Results](public/assets/current/04_results_analytics.png). See `lib/features/home/presentation/cgpa_pin_dialog.dart`. The fingerprint option requires enrolled hardware and opt-in after PIN setup. |
+| AUST posts a draft exam routine | [Before](public/assets/current/notice-before.png) · [After](public/assets/current/notice-after.png) · [Notifications](public/assets/current/story-alerts.png). The demo repository supplies the notice. |
+
+The repository still contains an attendance screen, but `lib/app/router.dart` and the current navigation do not expose it. The film omits attendance. The promotional alert and countdown are explanatory overlays, separate from the Flutter captures. The old crest is archived. The current club feed uses the Flutter widgets with staged posts.

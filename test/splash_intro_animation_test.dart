@@ -6,6 +6,7 @@ import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/design/tokens/app_tokens.dart';
 import 'package:aust_iums/features/home/presentation/home_screen.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
+import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
 import 'package:aust_iums/features/splash/presentation/amraust_intro_animation.dart';
 import 'package:aust_iums/features/splash/presentation/splash_screen.dart';
@@ -71,10 +72,7 @@ void main() {
               findsOneWidget,
             );
             expect(
-              find.descendant(
-                of: animFinder,
-                matching: find.byType(Opacity),
-              ),
+              find.descendant(of: animFinder, matching: find.byType(Opacity)),
               findsNothing,
             );
             expect(
@@ -102,57 +100,87 @@ void main() {
     },
   );
 
-  testWidgets('Home reuses the profile loaded during the splash intro', (
-    tester,
-  ) async {
-    final prefs = await _makePrefs();
-    await prefs.setIsSignedIn(true);
-    await prefs.setIsDemoMode(true);
-    final profile = Completer<StudentProfile>();
-    final result = await const DemoIumsRepository().fetchProfile();
-    var profileLoads = 0;
-    final router = GoRouter(
-      initialLocation: '/splash',
-      routes: [
-        GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
-        GoRoute(path: '/home', builder: (_, _) => const HomeScreen()),
-      ],
-    );
-    addTearDown(router.dispose);
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          appPreferencesProvider.overrideWithValue(prefs),
-          profileProvider.overrideWith((_) {
-            profileLoads++;
-            return profile.future;
-          }),
+  testWidgets(
+    'Home shows saved classes on its first frame, with one profile and routine read',
+    (tester) async {
+      final prefs = await _makePrefs();
+      await prefs.setIsSignedIn(true);
+      await prefs.setIsDemoMode(true);
+      final profile = Completer<StudentProfile>();
+      final result = await const DemoIumsRepository().fetchProfile();
+      var profileLoads = 0;
+      final classes = Completer<List<RoutineClass>>();
+      var routineLoads = 0;
+      final router = GoRouter(
+        initialLocation: '/splash',
+        routes: [
+          GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
+          GoRoute(path: '/home', builder: (_, _) => const HomeScreen()),
         ],
-        child: MaterialApp.router(routerConfig: router),
-      ),
-    );
-    expect(profileLoads, 1);
-    expect(find.byType(SplashScreen), findsOneWidget);
-    expect(find.byType(HomeScreen), findsNothing);
+      );
+      addTearDown(router.dispose);
 
-    // Let the intro start, then finish loading the profile while it plays.
-    await tester.pump();
-    await tester.pump(SplashScreen.settleDelay);
-    await tester.pump(const Duration(milliseconds: 500));
-    profile.complete(result);
-    await tester.pump();
-    expect(find.byType(SplashScreen), findsOneWidget);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appPreferencesProvider.overrideWithValue(prefs),
+            routineClockProvider.overrideWithValue(
+              () => DateTime(2026, 12, 29, 9, 2),
+            ),
+            routineProvider.overrideWith((_) {
+              routineLoads++;
+              return classes.future;
+            }),
+            profileProvider.overrideWith((_) {
+              profileLoads++;
+              return profile.future;
+            }),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      expect(profileLoads, 1);
+      expect(routineLoads, 1);
+      expect(find.byType(SplashScreen), findsOneWidget);
+      expect(find.byType(HomeScreen), findsNothing);
 
-    await tester.pump(SplashScreen.introDuration);
-    await tester.pump();
-    expect(find.byType(HomeScreen), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(profileLoads, 1);
-  });
+      // Let the intro start, then finish loading the profile while it plays.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      profile.complete(result);
+      classes.complete(const [
+        RoutineClass(
+          dayIndex: 3,
+          startMinutes: 580,
+          endMinutes: 630,
+          courseCode: 'CSE101',
+          courseTitle: 'Computer Fundamentals',
+          room: '7C03',
+          instructor: 'Teacher',
+          classType: 'Theory',
+          colorIndex: 0,
+        ),
+      ]);
+      await tester.pump();
+      expect(find.byType(SplashScreen), findsOneWidget);
+
+      // Logo decoding can change when the intro starts. Stop on the first
+      // Home frame so a later rebuild cannot hide a loading placeholder.
+      final home = find.byType(HomeScreen);
+      for (var frame = 0; frame < 180 && home.evaluate().isEmpty; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(home, findsOneWidget);
+      expect(find.text('Computer Fundamentals'), findsOneWidget);
+      expect(find.text("Loading today's classes..."), findsNothing);
+      expect(routineLoads, 1);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(profileLoads, 1);
+    },
+  );
 
   testWidgets(
-    'SplashScreen plays the intro for exactly 2 seconds after the settle delay',
+    'SplashScreen plays the intro for exactly 2 seconds without a fixed startup delay',
     (tester) async {
       final prefs = await _makePrefs();
       final router = GoRouter(
@@ -183,14 +211,9 @@ void main() {
       );
       expect(initialAnim.progress.value, 0.0);
 
-      // Finish precache + endOfFrame, still before settleDelay expires.
+      // The first ticker frame establishes time zero. No settle timer.
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
-      expect(initialAnim.progress.value, 0.0);
-
-      // Advance past settleDelay so intro begins from frame 0.
-      await tester.pump(SplashScreen.settleDelay);
-      await tester.pump(const Duration(milliseconds: 100));
       expect(initialAnim.progress.value, greaterThan(0.0));
       expect(initialAnim.progress.value, lessThan(1.0));
       expect(find.text('Login dest'), findsNothing);
@@ -208,7 +231,39 @@ void main() {
     },
   );
 
-  testWidgets('SplashScreen respects disableAnimations media query', (tester) async {
+  testWidgets('cold tracker tap goes directly to the Routine tab', (tester) async {
+    final prefs = await _makePrefs();
+    await prefs.setIsSignedIn(true);
+    await prefs.setIsDemoMode(true);
+    final router = GoRouter(
+      initialLocation: '/splash',
+      routes: [
+        GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
+        GoRoute(path: '/home', builder: (_, _) => const Text('Home')),
+        GoRoute(path: '/routine', builder: (_, _) => const Text('Routine')),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+          pendingDeepLinkRouteProvider.overrideWith((_) => '/routine'),
+        ],
+        child: MaterialApp.router(theme: AppTheme.light, routerConfig: router),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(SplashScreen.introDuration);
+    await tester.pumpAndSettle();
+    expect(find.text('Routine'), findsOneWidget);
+    expect(router.canPop(), isFalse);
+  });
+
+  testWidgets('SplashScreen respects disableAnimations media query', (
+    tester,
+  ) async {
     final prefs = await _makePrefs();
     final router = GoRouter(
       initialLocation: '/splash',
@@ -271,10 +326,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [appPreferencesProvider.overrideWithValue(prefs)],
-        child: MaterialApp.router(
-          theme: AppTheme.light,
-          routerConfig: router,
-        ),
+        child: MaterialApp.router(theme: AppTheme.light, routerConfig: router),
       ),
     );
     await tester.pump(const Duration(milliseconds: 500));

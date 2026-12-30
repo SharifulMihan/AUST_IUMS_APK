@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
+import '../../../app/schedule_sync.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/components/class_timeline_tile.dart';
 import '../../../design/components/state_views.dart';
@@ -248,10 +249,10 @@ class _AllRoutinesScreenState extends ConsumerState<AllRoutinesScreen> {
           ),
           data: (catalog) {
             if (catalog.departments.isEmpty) {
-              return const EmptyStateView(
-                icon: Icons.calendar_month_outlined,
-                title: 'No routines available',
-                message: 'The department routine database is currently empty.',
+              return ErrorStateView(
+                title: 'Download routines',
+                message: 'Connect once to save all departments for offline use.',
+                onRetry: () => syncSchedules(context, ref),
               );
             }
 

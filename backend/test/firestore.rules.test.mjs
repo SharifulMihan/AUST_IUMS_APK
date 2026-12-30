@@ -426,6 +426,166 @@ describe('Firestore Security Rules (Phase 5.2)', () => {
     );
   });
 
+  it('allows creating and updating users/{uid} with valid installId and signedOutAt serverTimestamp', async () => {
+    const aliceDb = testEnv.authenticatedContext('alice').firestore();
+    const aliceRef = doc(aliceDb, 'users', 'alice');
+    const installId = '550e8400-e29b-41d4-a716-446655440000';
+
+    await assertSucceeds(
+      setDoc(aliceRef, {
+        sectionKey: SECTION_A,
+        quizCreatesToday: 0,
+        quizCreateDay: TODAY,
+        isLoggedIn: false,
+        installId,
+        signedOutAt: serverTimestamp(),
+      }),
+    );
+
+    // Updating another field while keeping installId and signedOutAt succeeds.
+    await assertSucceeds(
+      updateDoc(aliceRef, {
+        isLoggedIn: true,
+        lastSeenAt: serverTimestamp(),
+      }),
+    );
+
+    // Updating signedOutAt with serverTimestamp while installId stays unchanged succeeds.
+    await assertSucceeds(
+      updateDoc(aliceRef, {
+        isLoggedIn: false,
+        signedOutAt: serverTimestamp(),
+      }),
+    );
+
+    // Merge write preserving installId and signedOutAt succeeds.
+    await assertSucceeds(
+      setDoc(
+        aliceRef,
+        {
+          sectionKey: SECTION_A,
+          quizCreatesToday: 1,
+          quizCreateDay: TODAY,
+        },
+        { merge: true },
+      ),
+    );
+  });
+
+  it('allows backfilling installId once on legacy users/{uid} docs and blocks changing or removing it', async () => {
+    await seedUser('legacy_alice', SECTION_A, 0);
+    const aliceDb = testEnv.authenticatedContext('legacy_alice').firestore();
+    const aliceRef = doc(aliceDb, 'users', 'legacy_alice');
+    const initialInstallId = '123e4567-e89b-12d3-a456-426614174000';
+    const otherInstallId = '987e6543-e21b-12d3-a456-426614174999';
+
+    // Legacy doc without installId can backfill it once.
+    await assertSucceeds(
+      updateDoc(aliceRef, {
+        installId: initialInstallId,
+      }),
+    );
+
+    // Unrelated update leaving installId unchanged still succeeds.
+    await assertSucceeds(
+      updateDoc(aliceRef, {
+        isLoggedIn: true,
+      }),
+    );
+
+    // Attempting to change installId afterward fails.
+    await assertFails(
+      updateDoc(aliceRef, {
+        installId: otherInstallId,
+      }),
+    );
+
+    // Attempting to remove installId via full overwrite fails.
+    await assertFails(
+      setDoc(aliceRef, {
+        sectionKey: SECTION_A,
+        quizCreatesToday: 0,
+        quizCreateDay: TODAY,
+      }),
+    );
+  });
+
+  it('rejects invalid installId values on create and update', async () => {
+    const aliceDb = testEnv.authenticatedContext('alice').firestore();
+    const aliceRef = doc(aliceDb, 'users', 'alice');
+    const invalidInstallIds = [
+      'short_12345',
+      'a'.repeat(65),
+      '550e8400-e29b-41d4-a716-44665544000!',
+      'has space 12345678',
+      1234567890123456,
+    ];
+
+    for (const badInstallId of invalidInstallIds) {
+      await assertFails(
+        setDoc(aliceRef, {
+          sectionKey: SECTION_A,
+          quizCreatesToday: 0,
+          quizCreateDay: TODAY,
+          installId: badInstallId,
+        }),
+      );
+    }
+
+    await seedUser('alice', SECTION_A, 0);
+    for (const badInstallId of invalidInstallIds) {
+      await assertFails(
+        updateDoc(aliceRef, {
+          installId: badInstallId,
+        }),
+      );
+    }
+  });
+
+  it('rejects backdated, future, or non-timestamp signedOutAt on create and update', async () => {
+    const aliceDb = testEnv.authenticatedContext('alice').firestore();
+    const aliceRef = doc(aliceDb, 'users', 'alice');
+    const pastTimestamp = Timestamp.fromMillis(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    const futureTs = futureTimestamp(1);
+
+    for (const badSignedOutAt of [pastTimestamp, futureTs, null]) {
+      await assertFails(
+        setDoc(aliceRef, {
+          sectionKey: SECTION_A,
+          quizCreatesToday: 0,
+          quizCreateDay: TODAY,
+          signedOutAt: badSignedOutAt,
+        }),
+      );
+    }
+
+    await seedUser('alice', SECTION_A, 0);
+    for (const badSignedOutAt of [pastTimestamp, futureTs, null]) {
+      await assertFails(
+        updateDoc(aliceRef, {
+          signedOutAt: badSignedOutAt,
+        }),
+      );
+    }
+
+    // Even after a valid signedOutAt is stored, replacing it with a forged timestamp fails.
+    await assertSucceeds(
+      updateDoc(aliceRef, {
+        signedOutAt: serverTimestamp(),
+      }),
+    );
+    await assertFails(
+      updateDoc(aliceRef, {
+        signedOutAt: pastTimestamp,
+      }),
+    );
+    await assertFails(
+      updateDoc(aliceRef, {
+        signedOutAt: futureTs,
+      }),
+    );
+  });
+
   it('blocks non-admins and anonymous users from admin privileges', async () => {
     await seedUser('alice', SECTION_A, 0);
     await testEnv.withSecurityRulesDisabled(async (ctx) => {

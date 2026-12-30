@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/background/background_tasks.dart';
-import '../core/identity/section_key.dart';
+import '../core/notifications/routine_notification.dart';
 import '../core/remote_config/data_manifest_service.dart';
 import '../design/theme/app_theme.dart';
 import '../features/clubs/domain/club_models.dart';
@@ -14,6 +14,19 @@ import '../features/clubs/presentation/coordinator_providers.dart';
 import '../features/shared/data/cached_iums_repository.dart';
 import 'providers.dart';
 import 'router.dart';
+import 'schedule_sync.dart';
+import 'startup.dart';
+
+final _noticePollingProvider = Provider<void>((ref) {
+  if (!ref.watch(sessionReadyProvider)) return;
+  final signedIn = ref.watch(
+    appSessionProvider.select((s) => s.isAuthenticated && !s.isDemo),
+  );
+  final enabled = ref.watch(
+    notificationPrefsProvider.select((p) => p.noticesEnabled),
+  );
+  unawaited(BackgroundTasks.setNoticePolling(signedIn && enabled));
+});
 
 class IumsApp extends ConsumerStatefulWidget {
   const IumsApp({super.key});
@@ -23,51 +36,64 @@ class IumsApp extends ConsumerStatefulWidget {
 }
 
 class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
-  bool _pushInitialized = false;
+  bool _startupCompleted = false;
+  bool _notificationTapPending = false;
+  String _pendingNotificationDestination = '/notifications';
   bool _whatsNewChecked = false;
   String? _lastOwnershipRecoveryKey;
   String? _appVersion;
-  GoRouterDelegate? _deferredRouterDelegate;
-  Timer? _startupSafetyTimer;
+  GoRouterDelegate? _routerDelegate;
+  final _firstScreen = Completer<void>();
+  bool _pushConfigured = false;
+  bool _pushStarted = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _pushInitialized) return;
+      if (!mounted) return;
       final router = ref.read(routerProvider);
-      if (router.routerDelegate.currentConfiguration.uri.path == '/splash') {
-        _deferredRouterDelegate = router.routerDelegate;
-        router.routerDelegate.addListener(_onRouterChangedForStartup);
-        _startupSafetyTimer = Timer(
-          const Duration(seconds: 4),
-          _runPostSplashStartup,
-        );
-        return;
-      }
-      _runPostSplashStartup();
+      final delegate = _routerDelegate = router.routerDelegate;
+      delegate.addListener(_onRouteChanged);
+      _startPushWhenReady();
+      _onRouteChanged();
     });
   }
 
-  void _onRouterChangedForStartup() {
-    final delegate = _deferredRouterDelegate;
-    if (delegate == null) return;
-    if (delegate.currentConfiguration.uri.path != '/splash') {
-      _runPostSplashStartup();
+  Future<void> _handleRoutineTap() async {
+    if (!ref.read(sessionReadyProvider)) return;
+    if (!await RoutineNotification.consumeTap() || !mounted) return;
+    if (!ref.read(appSessionProvider).isAuthenticated) return;
+    _whatsNewChecked = true;
+    final router = ref.read(routerProvider);
+    final path = router.routerDelegate.currentConfiguration.uri.path;
+    if (path == '/splash' || path == '/setup-pin') {
+      ref.read(pendingDeepLinkRouteProvider.notifier).state = '/routine';
+    } else {
+      router.go('/routine');
     }
   }
 
+  void _onRouteChanged() {
+    if (!_startupCompleted &&
+        _routerDelegate?.currentConfiguration.uri.path != '/splash') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _runPostSplashStartup());
+    }
+    if (_notificationTapPending) scheduleMicrotask(_openPendingNotifications);
+  }
+
   void _runPostSplashStartup() {
-    if (!mounted || _pushInitialized) return;
-    _pushInitialized = true;
-    _startupSafetyTimer?.cancel();
-    _startupSafetyTimer = null;
-    _deferredRouterDelegate?.removeListener(_onRouterChangedForStartup);
-    _deferredRouterDelegate = null;
+    if (!mounted || _startupCompleted ||
+        _routerDelegate?.currentConfiguration.uri.path == '/splash') {
+      return;
+    }
+    StartupTrace.mark('destination-frame');
+    _startupCompleted = true;
+    ref.read(postLaunchProvider.notifier).state = true;
+    _firstScreen.complete();
     _syncPaymentAlarms();
     unawaited(_consumeBackgroundChanges());
-    unawaited(_initPushService());
     unawaited(_resolveAppVersionAndRecordPresence());
   }
 
@@ -81,12 +107,24 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       }
     } catch (_) {}
     if (!mounted) return;
-    _recordStudentPresence();
     _maybeOpenWhatsNewOnce();
+    _startPresence();
+  }
+
+  void _startPresence() {
+    if (!_startupCompleted || !ref.read(firebaseReadyProvider)) return;
+    if (!ref.read(appSessionProvider).isAuthenticated) {
+      unawaited(ref.read(studentPresenceServiceProvider).flushPendingSignOut());
+    }
+    _recordStudentPresence();
   }
 
   void _maybeOpenWhatsNewOnce() {
-    if (_whatsNewChecked || _appVersion == null) return;
+    if (_whatsNewChecked ||
+        _appVersion == null ||
+        ref.read(pendingDeepLinkRouteProvider) != null) {
+      return;
+    }
     final session = ref.read(appSessionProvider);
     final prefs = ref.read(appPreferencesProvider);
     if (!session.isAuthenticated || prefs == null) return;
@@ -104,6 +142,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   }
 
   void _recordStudentPresence({bool force = false}) {
+    if (!_startupCompleted || !ref.read(firebaseReadyProvider)) return;
     final session = ref.read(appSessionProvider);
     if (!session.isAuthenticated || session.isDemo) return;
     final sectionKey = ref.read(sectionKeyProvider);
@@ -123,10 +162,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     );
     unawaited(_recoverOwnedQuizzesIfNeeded(sectionKey));
     unawaited(ref.read(myCoordinatedClubsProvider.notifier).recoverIfNeeded());
-    // Warm up common feeds and poster/logo disk caches right after login/open.
-    ref.read(clubsListProvider);
-    ref.read(clubPostsProvider);
-    ref.read(sectionSharedQuizzesProvider);
+    // The active listeners already share the club and quiz streams.
     ref.read(noticesProvider);
   }
 
@@ -166,7 +202,25 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _initPushService() async {
+  void _startPushWhenReady() {
+    if (!mounted || !ref.read(sessionReadyProvider)) return;
+    final push = ref.read(pushServiceProvider);
+    if (!_pushConfigured) {
+      _pushConfigured = true;
+      unawaited(_handleRoutineTap());
+      _configurePush();
+      unawaited(push.captureLocalLaunch());
+    }
+    if (_pushStarted || !ref.read(firebaseReadyProvider)) return;
+    _pushStarted = true;
+    unawaited(push.initialize(
+      afterFirstScreen: _firstScreen.future,
+      currentSectionKey: () => mounted ? ref.read(sectionKeyProvider) : null,
+      initialFollowedClubIds: ref.read(followedClubIdsProvider),
+    ));
+  }
+
+  void _configurePush() {
     final push = ref.read(pushServiceProvider);
     push.configureHandlers(
       onNavigateRoute: (route) {
@@ -182,68 +236,44 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
             ref.invalidate(noticesProvider);
           }
         }
-        final session = ref.read(appSessionProvider);
-        final router = ref.read(routerProvider);
-        final currentPath =
-            router.routerDelegate.currentConfiguration.uri.path;
-        if (!session.isAuthenticated || currentPath == '/splash') {
-          ref.read(pendingDeepLinkRouteProvider.notifier).state = route;
-          return;
-        }
-        if (route.startsWith('/home') || route == '/quizzes' || route == '/routine') {
-          router.go(route);
-        } else {
-          router.push(route);
-        }
+        _pendingNotificationDestination =
+            route == '/bus' ? route : '/notifications';
+        _notificationTapPending = true;
+        _openPendingNotifications();
       },
       onWithdrawal: () {
         if (mounted) ref.invalidate(sectionSharedQuizzesProvider);
       },
       onDataUpdated: () async {
-        final result = await ref
-            .read(dataManifestServiceProvider)
-            .refresh(force: true);
         if (!mounted) return null;
-        final manifest = result.manifest;
-        if (manifest != null) {
-          if (manifest.currentTermId.isNotEmpty) {
-            final normalizedTerm =
-                SectionKey.normalizeTermId(manifest.currentTermId);
-            ref.read(currentTermIdProvider.notifier).state = normalizedTerm;
-            unawaited(
-              ref
-                  .read(appPreferencesProvider)
-                  ?.setCachedCurrentTermId(normalizedTerm),
-            );
-          }
-          ref.read(syncWindowsProvider.notifier).state = manifest.syncWindows;
-        }
-        if (result.updatedKeys.isNotEmpty) {
-          if (result.updatedKeys.contains(DataManifestService.keyRoutine)) {
-            ref.read(routineCatalogServiceProvider).clearMemoryCache();
-            await ref.read(snapshotCacheProvider).clearRoutine();
-          }
-          if (!mounted) return null;
-          ref.read(remoteDataRevisionProvider.notifier).state++;
-        }
-        return result;
-      },
-      onFcmUnavailable: () {
-        unawaited(BackgroundTasks.enableNoticeFallbackPolling());
+        return syncSchedules(context, ref);
       },
     );
-    await push.initialize(
-      initialSectionKey: ref.read(sectionKeyProvider),
-      initialFollowedClubIds: ref.read(followedClubIdsProvider),
-    );
+  }
+
+  void _openPendingNotifications() {
+    if (!mounted ||
+        !_notificationTapPending ||
+        !ref.read(appSessionProvider).isAuthenticated ||
+        ref.read(needsCgpaPinSetupProvider)) {
+      return;
+    }
+    final router = ref.read(routerProvider);
+    if (router.routerDelegate.currentConfiguration.isEmpty) return;
+    final location = router.state.matchedLocation;
+    if (const {'/splash', '/login', '/signin', '/setup-pin'}.contains(location)) {
+      return;
+    }
+    _notificationTapPending = false;
+    if (location != _pendingNotificationDestination) {
+      unawaited(router.push<void>(_pendingNotificationDestination));
+    }
   }
 
   @override
   void dispose() {
-    _startupSafetyTimer?.cancel();
-    _startupSafetyTimer = null;
-    _deferredRouterDelegate?.removeListener(_onRouterChangedForStartup);
-    _deferredRouterDelegate = null;
+    _routerDelegate?.removeListener(_onRouteChanged);
+    _routerDelegate = null;
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -256,9 +286,17 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
         state == AppLifecycleState.hidden) {
       ref.read(cgpaUnlockedProvider.notifier).state = false;
     } else if (state == AppLifecycleState.resumed) {
+      ref.invalidate(routineNotificationProvider);
+      ref.invalidate(routineExactAlarmProvider);
+      unawaited(_handleRoutineTap());
+      if (ref.read(firebaseStartupProvider).hasError) {
+        ref.invalidate(firebaseStartupProvider);
+      }
+      if (!_startupCompleted) return;
       _recordStudentPresence();
       _syncPaymentAlarms();
       unawaited(_consumeBackgroundChanges());
+      if (!ref.read(firebaseReadyProvider)) return;
       unawaited(
         ref
             .read(pushServiceProvider)
@@ -297,11 +335,11 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
         ref.invalidate(sectionSharedQuizzesProvider);
       }
       if (changed.contains(DataManifestService.keyRoutine)) {
-        ref.read(routineCatalogServiceProvider).clearMemoryCache();
-        await ref.read(snapshotCacheProvider).clearRoutine();
+        await refreshPublishedRoutine(context, ref);
       }
       if (mounted && changed.isNotEmpty) {
         ref.read(remoteDataRevisionProvider.notifier).state++;
+        await syncSchedules(context, ref, force: false, reconcileAlarms: true);
       }
     } catch (_) {
       // The regular foreground refresh can retry on storage errors.
@@ -344,6 +382,33 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(routineNotificationProvider);
+    ref.listen<bool>(sessionReadyProvider, (_, ready) {
+      if (ready) scheduleMicrotask(_startPushWhenReady);
+    });
+    ref.listen<bool>(firebaseReadyProvider, (_, ready) {
+      if (!ready) return;
+      scheduleMicrotask(() {
+        if (!mounted) return;
+        _startPushWhenReady();
+        _startPresence();
+      });
+    });
+    final router = ref.watch(routerProvider);
+    final themeMode = ref.watch(themeModeProvider);
+    if (ref.watch(postLaunchProvider)) _listenForUpdates();
+    return MaterialApp.router(
+      title: 'amraust',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: themeMode,
+      routerConfig: router,
+    );
+  }
+
+  void _listenForUpdates() {
+    ref.watch(_noticePollingProvider);
     if (ref.watch(
       appSessionProvider.select((s) => s.isAuthenticated && !s.isDemo),
     )) {
@@ -360,13 +425,15 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
         (_, _) => _syncPaymentAlarms(),
       );
     }
-    final router = ref.watch(routerProvider);
-    final themeMode = ref.watch(themeModeProvider);
+    if (!ref.watch(firebaseReadyProvider)) return;
 
     ref.listen<int>(appSessionProvider.select((s) => s.sessionRevision), (
       _,
       _,
     ) {
+      if (!ref.read(appSessionProvider).isAuthenticated) {
+        _notificationTapPending = false;
+      }
       unawaited(
         ref
             .read(pushServiceProvider)
@@ -438,14 +505,5 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
             ),
       );
     });
-
-    return MaterialApp.router(
-      title: 'amraust',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark,
-      themeMode: themeMode,
-      routerConfig: router,
-    );
   }
 }

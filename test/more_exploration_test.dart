@@ -25,7 +25,6 @@ void main() {
             '/profile',
             '/holidays',
             '/all-routines',
-            '/exams',
             '/payments',
             '/notices',
             '/clubs',

@@ -4,9 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/identity/section_key.dart';
+import 'schedule_sync.dart';
 import '../core/notifications/notification_channels.dart';
-import '../core/remote_config/data_manifest_service.dart';
 import '../core/update/app_update_models.dart';
 import '../design/components/amraust_icon.dart';
 import '../design/layout/responsive_layout.dart';
@@ -79,6 +78,7 @@ class _AppShellState extends ConsumerState<AppShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_checkForAppUpdate(isColdStart: false));
+      unawaited(syncSchedules(context, ref, force: false));
     }
   }
 
@@ -110,13 +110,14 @@ class _AppShellState extends ConsumerState<AppShell>
     final allow = await showNotificationPermissionDialog(context);
     if (allow) {
       await notifService.requestPermission();
-      if (mounted) ref.read(paymentPermissionRevisionProvider.notifier).state++;
+      if (mounted) {
+        ref.invalidate(routineNotificationProvider);
+        ref.read(paymentPermissionRevisionProvider.notifier).state++;
+      }
     }
   }
 
   Future<void> _runStartupRemoteDataRefresh() async {
-    if (ref.read(appSessionProvider).isDemo) return;
-    final manifestService = ref.read(dataManifestServiceProvider);
     final updateService = ref.read(appUpdateServiceProvider);
 
     String? currentVersion;
@@ -129,35 +130,10 @@ class _AppShellState extends ConsumerState<AppShell>
       }
     } catch (_) {}
 
-    final result = await manifestService.refresh(
-      force: false,
-      currentAppVersion: currentVersion,
-    );
     if (!mounted) return;
-
-    final manifest = result.manifest;
-    if (manifest != null) {
-      if (manifest.currentTermId.isNotEmpty) {
-        final normalizedTerm =
-            SectionKey.normalizeTermId(manifest.currentTermId);
-        ref.read(currentTermIdProvider.notifier).state = normalizedTerm;
-        unawaited(
-          ref
-              .read(appPreferencesProvider)
-              ?.setCachedCurrentTermId(normalizedTerm),
-        );
-      }
-      ref.read(syncWindowsProvider.notifier).state = manifest.syncWindows;
-    }
-
-    if (result.updatedKeys.isNotEmpty) {
-      if (result.updatedKeys.contains(DataManifestService.keyRoutine)) {
-        ref.read(routineCatalogServiceProvider).clearMemoryCache();
-        await ref.read(snapshotCacheProvider).clearRoutine();
-      }
-      if (!mounted) return;
-      ref.read(remoteDataRevisionProvider.notifier).state++;
-    }
+    final result = await syncSchedules(context, ref,
+        force: false, currentAppVersion: currentVersion, reconcileAlarms: true);
+    if (!mounted) return;
 
     if (result.requiresAppUpdate && updateService.isSupportedPlatform) {
       final updateCheck = await updateService.checkForUpdate(force: true);
@@ -223,6 +199,19 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   Widget build(BuildContext context) {
+    final shell = widget.navigationShell;
+    return PopScope<Object?>(
+      canPop: shell.currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && widget.navigationShell.currentIndex != 0) {
+          widget.navigationShell.goBranch(0);
+        }
+      },
+      child: _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     final isTablet = context.isTablet;
     final isDark = context.isDarkMode;
     final currentIndex = widget.navigationShell.currentIndex;

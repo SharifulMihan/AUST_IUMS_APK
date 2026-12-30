@@ -1,0 +1,20 @@
+name = "amraust-schedule-sync"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "amraust-schedules"
+database_id = "d10c6b5d-06a5-40f6-a0e7-df7f12482d5c"
+
+[vars]
+SHEET = "1X9HDNEpp4Leq3z4UzpE-w_mi0Y2oUt1jLnl-pCXknT4"
+PAGES = "https://amraust-data.pages.dev"
+WEBHOOK = "https://amraust-schedule-sync.mihanshariful.workers.dev/drive"
+
+[observability]
+enabled = true
+
+[triggers]
+crons = ["* * * * *"]

@@ -19,9 +19,10 @@ import 'coordinator_providers.dart';
 
 /// Student Clubs feed (`26-clubs`) and coordinator state (`33-clubs-admin`).
 class ClubsScreen extends ConsumerStatefulWidget {
-  const ClubsScreen({super.key, this.isTab = false});
+  const ClubsScreen({super.key, this.isTab = false, this.initialClubId});
 
   final bool isTab;
+  final String? initialClubId;
 
   @override
   ConsumerState<ClubsScreen> createState() => _ClubsScreenState();
@@ -33,6 +34,8 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
   @override
   void initState() {
     super.initState();
+    final clubId = widget.initialClubId?.trim().toLowerCase();
+    _selectedClubId = clubId == null || clubId.isEmpty ? null : clubId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final notifier = ref.read(myCoordinatedClubsProvider.notifier);
@@ -54,6 +57,10 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
     final isCoordinator = coordinated.isNotEmpty;
     final now = ref.watch(routineClockProvider)();
     final clubs = clubsAsync.valueOrNull ?? ClubInfo.defaults;
+    final selectedId = _selectedClubId;
+    final selectedClub = selectedId == null
+        ? null
+        : clubsMap[selectedId] ?? ClubInfo.fallbackForId(selectedId);
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(
@@ -87,7 +94,7 @@ class _ClubsScreenState extends ConsumerState<ClubsScreen> {
           ],
           Expanded(
             child: Text(
-              'Clubs',
+              selectedClub?.name ?? 'Clubs',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: widget.isTab

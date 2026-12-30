@@ -1,0 +1,15 @@
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+<Chronometer
+    android:id="@+id/routine_countdown" android:layout_width="wrap_content"
+    android:layout_height="24dp" android:minWidth="82dp" android:gravity="center"
+    android:paddingStart="6dp" android:paddingEnd="7dp"
+    android:background="@drawable/routine_highlight" android:drawableStart="@drawable/routine_timer"
+    android:drawablePadding="3dp" android:textColor="#10201A"
+    android:includeFontPadding="false" android:textSize="12dp" android:textStyle="bold" />
+<TextView android:id="@+id/routine_deadline" android:visibility="gone"
+    android:layout_width="wrap_content" android:layout_height="24dp" android:gravity="center"
+    android:paddingStart="6dp" android:paddingEnd="7dp" android:maxLines="1"
+    android:background="@drawable/routine_highlight" android:drawableStart="@drawable/routine_timer"
+    android:drawablePadding="3dp" android:textColor="#10201A"
+    android:includeFontPadding="false" android:textSize="12dp" android:textStyle="bold" />
+</merge>

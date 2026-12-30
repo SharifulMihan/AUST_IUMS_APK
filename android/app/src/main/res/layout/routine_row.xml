@@ -1,0 +1,45 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/routine_row" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="wrap_content">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:paddingStart="3dp" android:paddingEnd="6dp">
+        <TextView android:id="@+id/routine_time"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:maxLines="1" android:gravity="center" android:includeFontPadding="false"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8dp"
+            android:autoSizeMaxTextSize="11dp" android:autoSizeStepGranularity="0.5dp"
+            android:fontFamily="sans-serif-medium" android:textSize="12sp" />
+        <ImageView android:id="@+id/routine_marker"
+            android:layout_width="16dp" android:layout_height="match_parent"
+            android:scaleType="fitXY" />
+        <TextView android:id="@+id/routine_subject"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginStart="2dp" android:layout_marginEnd="3dp"
+            android:fontFamily="sans-serif-medium" android:includeFontPadding="false"
+            android:gravity="center_vertical" android:ellipsize="end" android:maxLines="2"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10dp"
+            android:autoSizeMaxTextSize="14sp" android:autoSizeStepGranularity="1dp" />
+        <TextView android:id="@+id/routine_room"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:gravity="center" android:maxLines="1" android:ellipsize="end"
+            android:includeFontPadding="false" android:fontFamily="sans-serif-medium"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9dp"
+            android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1dp"
+            android:textSize="12sp" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/routine_detail" android:visibility="gone"
+        android:layout_width="match_parent" android:layout_height="30dp"
+        android:paddingBottom="6dp" android:paddingStart="7dp" android:paddingEnd="9dp"
+        android:gravity="center_vertical">
+        <include layout="@layout/routine_countdown" />
+        <ProgressBar android:id="@+id/routine_progress" style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="5dp"
+            android:layout_marginStart="10dp" android:indeterminate="false"
+            android:progressDrawable="@drawable/routine_progress"
+            android:progressTint="#FFE645" android:progressBackgroundTint="#4F996B" />
+        <TextView android:id="@+id/routine_next"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginStart="9dp" android:maxLines="1" android:textSize="12sp"
+            android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>

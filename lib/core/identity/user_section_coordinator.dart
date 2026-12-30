@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'firebase_session.dart';
 import 'section_key.dart';
 
 /// Serializes all client mutations to `users/{uid}` and tracks the latest
@@ -143,11 +144,7 @@ class UserSectionCoordinator {
       throw ArgumentError.value(sectionKey, 'sectionKey', 'Invalid section key.');
     }
 
-    var user = auth.currentUser;
-    if (user == null) {
-      final cred = await auth.signInAnonymously();
-      user = cred.user;
-    }
+    final user = await ensureFirebaseUser(auth);
     if (user == null) {
       throw StateError('Could not initialize anonymous session.');
     }

@@ -25,16 +25,23 @@ class SecureCredentialStore {
   static const String _keyRawTokenJson = 'iums_raw_token_json';
 
   final FlutterSecureStorage _storage;
+  Future<void> _sessionTokenWrites = Future<void>.value();
+
+  Future<void> _writeSessionToken(Future<void> Function() write) {
+    final next = _sessionTokenWrites.then((_) => write());
+    _sessionTokenWrites = next.catchError((Object _) {});
+    return next;
+  }
 
   Future<void> saveSessionToken({
     required String accessToken,
     String? rawTokenJson,
-  }) async {
+  }) => _writeSessionToken(() async {
     await _storage.write(key: _keyAccessToken, value: accessToken);
     if (rawTokenJson != null && rawTokenJson.isNotEmpty) {
       await _storage.write(key: _keyRawTokenJson, value: rawTokenJson);
     }
-  }
+  });
 
   Future<String?> readAccessToken() async {
     final token = await _storage.read(key: _keyAccessToken);
@@ -48,10 +55,10 @@ class SecureCredentialStore {
     return raw;
   }
 
-  Future<void> clearSessionToken() async {
+  Future<void> clearSessionToken() => _writeSessionToken(() async {
     await _storage.delete(key: _keyAccessToken);
     await _storage.delete(key: _keyRawTokenJson);
-  }
+  });
 
   Future<void> saveCredentials({
     required String studentId,

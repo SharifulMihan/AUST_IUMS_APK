@@ -1,3 +1,4 @@
+import 'schedule_fixtures.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,7 +17,6 @@ import 'package:aust_iums/core/update/app_update_models.dart';
 import 'package:aust_iums/core/update/app_update_platform.dart';
 import 'package:aust_iums/core/update/app_update_service.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
-import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
 import 'package:aust_iums/features/portal/presentation/iums_portal_screen.dart';
 import 'package:aust_iums/features/shared/data/live_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
@@ -791,17 +791,17 @@ void main() {
   group('AustAcademicCalendar & Quiz Timeline Sorting', () {
     test('tracks Midterm -> Ongoing -> Final transition accurately', () {
       final beforeMid = DateTime(2026, 12, 18, 22, 0);
-      final next1 = AustAcademicCalendar.nextMajorExam(beforeMid)!;
+      final next1 = testCalendar.nextMajorExam(beforeMid)!;
       expect(next1.id, 'spring26_midterm');
       expect(next1.statusAt(beforeMid), ExamStatus.upcoming);
 
       final duringMid = DateTime(2027, 2, 2, 11, 0);
-      final next2 = AustAcademicCalendar.nextMajorExam(duringMid)!;
+      final next2 = testCalendar.nextMajorExam(duringMid)!;
       expect(next2.id, 'spring26_midterm');
       expect(next2.statusAt(duringMid), ExamStatus.ongoing);
 
       final afterMid = DateTime(2027, 2, 8, 9, 0);
-      final next3 = AustAcademicCalendar.nextMajorExam(afterMid)!;
+      final next3 = testCalendar.nextMajorExam(afterMid)!;
       expect(next3.id, 'spring26_final');
       expect(next3.statusAt(afterMid), ExamStatus.upcoming);
     });
@@ -825,7 +825,7 @@ void main() {
         dateTime: DateTime(2026, 12, 10, 10, 0),
       );
 
-      final timeline = AustAcademicCalendar.buildHomeTimeline(
+      final timeline = testCalendar.buildHomeTimeline(
         now: now,
         quizzes: [quizAfter, pastQuiz, quizBefore],
       );
@@ -900,6 +900,7 @@ void main() {
       final reminders = ExamNotificationPlanner.buildReminders(
         now: now,
         quizzes: [quizFar, quizSoon],
+        majorExams: testCalendar.majorExams,
       );
 
       // Expect 5 reminders: quizSoon (1h), quizFar (3d), quizFar (24h), Midterm (24h), Final (24h)
@@ -1045,19 +1046,19 @@ void main() {
   group('AustHolidayCalendar (Official 2027 Holidays)', () {
     test('contains all 20 official holidays and computes next holiday cleanly',
         () {
-      expect(AustHolidayCalendar.holidays2027.length, 20);
+      expect(testHolidays.holidays.length, 20);
 
       final dec2026 = DateTime(2026, 12, 19);
-      final next = AustHolidayCalendar.nextHoliday(dec2026)!;
+      final next = testHolidays.nextHoliday(dec2026)!;
       expect(next.name, 'Shab-e-Meraj');
       expect(next.dateLabel, '06 January 2027');
       expect(next.daysUntil(dec2026), 18);
 
-      final eidFitr = AustHolidayCalendar.holidays2027
+      final eidFitr = testHolidays.holidays
           .firstWhere((h) => h.name == 'Eid-ul-Fitr');
       expect(eidFitr.durationDays, 7);
 
-      final eidAzha = AustHolidayCalendar.holidays2027
+      final eidAzha = testHolidays.holidays
           .firstWhere((h) => h.name.contains('Eid-ul-Azha'));
       expect(eidAzha.durationDays, 5);
     });

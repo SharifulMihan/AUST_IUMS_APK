@@ -73,7 +73,7 @@ class _MajorExamCountdownCardState extends State<MajorExamCountdownCard> {
     final days = exam.remainingBeforeStart(_now).inDays;
     final bg = isDark ? semantic.card : semantic.tint;
     final rawTerm = widget.termLabel?.trim() ?? '';
-    final termBadge = (rawTerm.isNotEmpty ? rawTerm : 'Spring 2026').toUpperCase();
+    final termBadge = (rawTerm.isNotEmpty ? rawTerm : 'Academic calendar').toUpperCase();
     final titleText = widget.compact
         ? (exam.title.toLowerCase().contains('midterm')
             ? 'Midterm exams'

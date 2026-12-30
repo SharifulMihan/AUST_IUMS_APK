@@ -5,8 +5,8 @@
   "files": {
     "routine": {
       "path": "routines/spring2026.json",
-      "version": 2,
-      "sha256": "038b3a4f7874a4032c007e82fd204e64e7d0df3b33a0b8363f46a6032afa2abf"
+      "version": 3,
+      "sha256": "05e6366a16ce4d7c6d5ec4e42e18f677255df0cdc63d63d587a2ba38b291e09d"
     },
     "calendar": {
       "path": "calendar/spring2026.json",
@@ -17,6 +17,11 @@
       "path": "holidays/2027.json",
       "version": 2,
       "sha256": "69764424c52a7ee4199890c0e365eb95a1635ae1a4bd4437ebb857c7d0314a59"
+    },
+    "bus": {
+      "path": "bus/timetable.json",
+      "version": 1,
+      "sha256": "6b7cb6f6c6bd9ae56f9a28877345610a760b80fe2d8c87c676b27dacaec1675c"
     }
   },
   "syncWindows": [
@@ -26,5 +31,5 @@
       "reason": "results"
     }
   ],
-  "updatedAt": "2026-12-26T15:33:45Z"
+  "updatedAt": "2026-12-29T02:23:48Z"
 }

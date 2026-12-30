@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../firebase_options.dart';
+import '../../features/bus/data/bus_reminders.dart';
+import '../background/background_tasks.dart';
 import '../notifications/exam_notification_service.dart';
 import '../remote_config/data_manifest_service.dart';
 import '../storage/app_preferences.dart';
@@ -17,7 +19,10 @@ import 'topic_names.dart';
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
-    if (Firebase.apps.isEmpty) {
+    // Public notices already carry their title and body. They can go straight
+    // to Android without starting Auth or waiting for Firebase initialization.
+    if (message.data['type'] != PushMessageTypes.notice &&
+        Firebase.apps.isEmpty) {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
       );
@@ -32,8 +37,15 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     final push = PushService(
       notificationService: ExamNotificationService(),
       prefs: prefs,
-      onDataUpdated: () =>
-          DataManifestService(prefs: prefs).refresh(force: true),
+      onDataUpdated: () async {
+        final service = DataManifestService(prefs: prefs);
+        final result = await service.refresh(force: true);
+        if (result.updatedKeys.contains(DataManifestService.keyBus)) {
+          await BusReminderStore(sp, ExamNotificationService())
+              .reconcile(await service.loadBusTimetable());
+        }
+        return result;
+      },
     );
     await push.receive(message, background: true);
   } catch (_) {}
@@ -122,7 +134,9 @@ class PushService {
   String? _lastSectionKey;
   Set<String>? _lastFollowedClubIds;
   NotificationPreferences? _lastPrefs;
+  Future<void>? _localLaunch;
   bool _initialized = false;
+  bool _disposed = false;
   bool _fcmAvailable = true;
 
   bool get isFcmAvailable => _fcmAvailable;
@@ -271,55 +285,28 @@ class PushService {
     );
   }
 
+  Future<void> captureLocalLaunch() {
+    _notificationService.setNotificationTapHandler(_handleLocalTap);
+    return _localLaunch ??= _handleLocalLaunch();
+  }
+
   /// Initializes FCM listeners, notification taps, and public data updates.
   Future<void> initialize({
+    Future<void>? afterFirstScreen,
+    String? Function()? currentSectionKey,
     String? initialSectionKey,
     Set<String>? initialFollowedClubIds,
   }) async {
     if (_initialized || kIsWeb) return;
     _initialized = true;
 
-    _notificationService.setNotificationTapHandler((payload) {
-      final route = PushDeepLink.resolveFromLocalPayload(payload);
-      if (route != null &&
-          _prefs?.isSignedIn == true &&
-          _prefs?.isDemoMode == false) {
-        _onNavigateRoute?.call(route);
-      }
-    });
-
-    try {
-      await _notificationService.initialize();
-
-      final launch = await _notificationService.plugin
-          .getNotificationAppLaunchDetails();
-      if (launch?.didNotificationLaunchApp == true &&
-          _prefs?.isSignedIn == true &&
-          _prefs?.isDemoMode == false) {
-        final route = PushDeepLink.resolveFromLocalPayload(
-          launch?.notificationResponse?.payload,
-        );
-        if (route != null) _onNavigateRoute?.call(route);
-      }
-    } catch (_) {}
+    final localLaunch = captureLocalLaunch();
     final transport = _resolveTransport();
     if (transport == null) {
       _fcmAvailable = false;
       _onFcmUnavailable?.call();
+      await localLaunch;
       return;
-    }
-
-    try {
-      final token = await transport.getToken();
-      if (token == null || token.trim().isEmpty) {
-        _fcmAvailable = false;
-        _onFcmUnavailable?.call();
-      } else {
-        _fcmAvailable = true;
-      }
-    } catch (_) {
-      _fcmAvailable = false;
-      _onFcmUnavailable?.call();
     }
 
     try {
@@ -331,6 +318,8 @@ class PushService {
       // Standard Android FCM registration (matches getToken() above).
       // ignore: deprecated_member_use
       _onTokenRefreshSub = messaging.onTokenRefresh.listen((_) {
+        // The initial forced subscription uses the latest token and section.
+        if (_lastPrefs == null) return;
         unawaited(
           syncTopics(
             prefs:
@@ -350,8 +339,22 @@ class PushService {
       }
     } catch (_) {}
 
+    await localLaunch;
+    if (afterFirstScreen != null) await afterFirstScreen;
+    if (_disposed) return;
+    try {
+      final token = await transport.getToken();
+      _fcmAvailable = token != null && token.trim().isNotEmpty;
+    } catch (_) {
+      _fcmAvailable = false;
+    }
+    if (_disposed) return;
+    if (!_fcmAvailable) _onFcmUnavailable?.call();
+
     await syncTopics(
-      sectionKey: _lastPrefs == null ? initialSectionKey : _lastSectionKey,
+      sectionKey: _lastPrefs == null
+          ? (currentSectionKey == null ? initialSectionKey : currentSectionKey())
+          : _lastSectionKey,
       followedClubIds:
           _lastFollowedClubIds ??
           initialFollowedClubIds ??
@@ -529,10 +532,15 @@ class PushService {
         result == null) {
       return;
     }
-    final routine = result.updatedKeys.contains(DataManifestService.keyRoutine);
-    final key = routine
-        ? DataManifestService.keyRoutine
-        : DataManifestService.keyCalendar;
+    final key = DataManifestService.knownKeys
+        .where(result.updatedKeys.contains).firstOrNull;
+    if (key == null) return;
+    final (title, route) = switch (key) {
+      DataManifestService.keyBus => ('Bus timetable updated', '/bus'),
+      DataManifestService.keyHolidays => ('Holidays updated', '/holidays'),
+      DataManifestService.keyRoutine => ('Class routine updated', '/routine'),
+      _ => ('Academic calendar updated', '/exams'),
+    };
     final file = result.manifest?.files[key];
     if (!result.updatedKeys.contains(key) ||
         file == null ||
@@ -547,9 +555,9 @@ class PushService {
     await service.showImmediate(
       id: 5000001,
       channelId: PushDeepLink.channelForType(PushMessageTypes.syncNudge),
-      title: routine ? 'Class routine updated' : 'Academic calendar updated',
+      title: title,
       body: 'Open Amraust to see the changes.',
-      payload: routine ? 'route:/routine' : 'route:/exams',
+      payload: 'route:$route',
     );
   }
 
@@ -565,7 +573,7 @@ class PushService {
       }
       return;
     }
-    final uid = _currentUidProvider();
+    final uid = type == PushMessageTypes.quizNew ? _currentUidProvider() : null;
     if (background && type == PushMessageTypes.quizNew && uid == null) return;
     final decision = evaluateForegroundMessage(
       data: message.data,
@@ -597,6 +605,20 @@ class PushService {
     ForegroundPushDecision decision,
     AppPreferences? prefs,
   ) async {
+    final noticeId = message.data['noticeId']?.toString().trim();
+    if (prefs != null &&
+        message.data['type'] == PushMessageTypes.notice &&
+        noticeId != null &&
+        noticeId.isNotEmpty) {
+      return BackgroundTasks.postNotice(
+        prefs,
+        service,
+        prefs.noticeAccount,
+        [noticeId],
+        title: decision.title,
+        body: decision.body,
+      );
+    }
     final update =
         message.data['type'].toString().trim().toLowerCase() ==
         PushMessageTypes.appUpdate;
@@ -613,7 +635,7 @@ class PushService {
     final id =
         (message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch) &
         0x7FFFFFFF;
-    return service.showImmediate(
+    await service.showImmediate(
       id: update ? 5000002 : id,
       channelId: decision.channelId,
       title: decision.title,
@@ -624,20 +646,43 @@ class PushService {
     );
   }
 
+  Future<void> _handleLocalLaunch() async {
+    try {
+      await _notificationService.initialize();
+      final launch = await _notificationService.plugin
+          .getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp == true) {
+        _handleLocalTap(launch?.notificationResponse?.payload);
+      }
+    } catch (_) {}
+  }
+
+  void _handleLocalTap(String? payload) {
+    if (!_matchesActiveSession(_prefs, const {})) return;
+    _onNavigateRoute?.call(
+      PushDeepLink.resolveFromLocalPayload(payload) ?? '/notifications',
+    );
+  }
+
   void _handleNotificationTap(RemoteMessage message) {
     if (!_matchesActiveSession(_prefs, message.data)) return;
-    if (message.data['type'] == PushMessageTypes.appUpdate &&
+    final type = (message.data['type'] ?? '').toString().trim().toLowerCase();
+    if (type == PushMessageTypes.appUpdate &&
         (updateVersion(message.data) == null ||
             !_prefs!.notificationPreferences.appUpdatesEnabled)) {
       return;
     }
-    final route = PushDeepLink.resolveFromData(message.data);
-    if (route != null) {
-      _onNavigateRoute?.call(route);
+    if (type == PushMessageTypes.dataUpdated ||
+        type == PushMessageTypes.quizWithdrawn) {
+      return;
     }
+    final route = PushDeepLink.resolveFromData(message.data);
+    if (route == null && message.notification == null) return;
+    _onNavigateRoute?.call(route ?? '/notifications');
   }
 
   Future<void> dispose() async {
+    _disposed = true;
     await _onMessageSub?.cancel();
     await _onOpenedAppSub?.cancel();
     await _onTokenRefreshSub?.cancel();

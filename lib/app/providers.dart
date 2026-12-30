@@ -18,6 +18,7 @@ import '../core/network/feedback_service.dart';
 import '../core/network/iums_api_client.dart';
 import '../core/network/cgpa_pin_api.dart';
 import '../core/notifications/exam_notification_service.dart';
+import '../core/notifications/routine_notification.dart';
 import '../core/push/push_service.dart';
 import '../core/remote_config/data_manifest_service.dart';
 import '../core/security/biometric_auth_service.dart';
@@ -43,6 +44,7 @@ import '../features/shared/domain/models/payment_models.dart';
 import '../features/shared/domain/models/result_models.dart';
 import '../features/shared/domain/models/routine_models.dart';
 import '../features/shared/domain/models/student_profile.dart';
+import 'startup.dart';
 
 enum AuthMode { unauthenticated, livePortalSession, cachedSession, demoMode }
 
@@ -84,9 +86,9 @@ class AppSessionState {
   }
 }
 
-final appPreferencesProvider = Provider<AppPreferences?>((ref) => null);
+final appPreferencesProvider = Provider<AppPreferences?>((ref) => ref.watch(localSessionProvider).valueOrNull?.preferences);
 
-final initialAccessTokenProvider = Provider<String?>((ref) => null);
+final initialAccessTokenProvider = Provider<String?>((ref) => ref.watch(localSessionProvider).valueOrNull?.token);
 
 final skipSplashProvider = Provider<bool>((ref) => false);
 
@@ -118,16 +120,14 @@ final syncWindowsProvider = StateProvider<List<SyncWindow>>(
 );
 
 /// Current academic term ID from the remote data manifest (e.g. `spring2026`).
-/// Synchronously seeded from persisted cache (or bundled calendar default) so
+/// Synchronously seeded from persisted cache so
 /// cold start never races between stale `fall2025_` and `spring2026_` keys.
 final currentTermIdProvider = StateProvider<String?>((ref) {
   final cached = ref.watch(appPreferencesProvider)?.cachedCurrentTermId;
   if (cached != null && cached.trim().isNotEmpty) {
     return SectionKey.normalizeTermId(cached);
   }
-  return SectionKey.normalizeTermId(
-    AustAcademicCalendar.defaultCalendar.termId,
-  );
+  return null;
 });
 
 /// Incremented whenever [DataManifestService.refresh] downloads an updated
@@ -206,6 +206,7 @@ final userSectionCoordinatorProvider = Provider<UserSectionCoordinator>(
 final studentPresenceServiceProvider = Provider<StudentPresenceService>(
   (ref) => StudentPresenceService(
     coordinator: ref.watch(userSectionCoordinatorProvider),
+    prefs: ref.watch(appPreferencesProvider),
   ),
 );
 
@@ -326,13 +327,16 @@ final autoSyncEnabledProvider = NotifierProvider<AutoSyncEnabledNotifier, bool>(
 
 final iumsApiClientProvider = Provider<IumsApiClient>((ref) {
   final store = ref.watch(secureCredentialStoreProvider);
-  final initialToken = ref.watch(initialAccessTokenProvider);
+  final savedToken = ref.watch(initialAccessTokenProvider);
+  final prefs = ref.read(appPreferencesProvider);
+  final initialToken = prefs?.isExplicitlySignedOut == true ? null : savedToken;
   var disposed = false;
   ref.onDispose(() => disposed = true);
 
   return IumsApiClient(
     initialAccessToken: initialToken,
     onTokenRefreshed: (token, rawJson) async {
+      if (disposed) return;
       try {
         await store.saveSessionToken(accessToken: token, rawTokenJson: rawJson);
       } catch (_) {}
@@ -346,9 +350,12 @@ final iumsApiClientProvider = Provider<IumsApiClient>((ref) {
     },
     readSavedCredentials: () async {
       if (disposed) return null;
-      final enabled =
-          ref.read(appPreferencesProvider)?.autoSyncEnabled ?? false;
-      if (!enabled) return null;
+      final prefs = ref.read(appPreferencesProvider);
+      if (prefs == null ||
+          !prefs.autoSyncEnabled ||
+          prefs.isExplicitlySignedOut) {
+        return null;
+      }
       try {
         final creds = await store.readCredentials();
         if (creds == null) return null;
@@ -358,6 +365,7 @@ final iumsApiClientProvider = Provider<IumsApiClient>((ref) {
       }
     },
     onSilentLoginAuthFailed: (_) async {
+      if (disposed) return;
       try {
         await store.clearCredentials();
       } catch (_) {}
@@ -376,15 +384,20 @@ final iumsApiClientProvider = Provider<IumsApiClient>((ref) {
 
 class AppSessionNotifier extends Notifier<AppSessionState> {
   bool _signedOutInProcess = false;
+  Future<void>? _localSignOut;
+  Future<void>? _clubSignOut;
+  Future<void>? _presenceSignOut;
+
+  Future<void>? get localSignOut => _localSignOut;
 
   @override
   AppSessionState build() {
-    if (_signedOutInProcess) {
+    final prefs = ref.watch(appPreferencesProvider);
+    final initialToken = ref.watch(initialAccessTokenProvider);
+    if (_signedOutInProcess || prefs?.isExplicitlySignedOut == true) {
       return const AppSessionState(authMode: AuthMode.unauthenticated);
     }
 
-    final prefs = ref.watch(appPreferencesProvider);
-    final initialToken = ref.watch(initialAccessTokenProvider);
     final savedIdentity = prefs?.appIdentity;
 
     final hasLiveToken = initialToken != null && initialToken.trim().isNotEmpty;
@@ -414,23 +427,23 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     } catch (_) {}
   }
 
-  Future<void> _clearAccountNotifications(
-    AppPreferences? prefs, {
-    bool clearPreferences = true,
-  }) async {
-    if (clearPreferences) {
-      await prefs?.setIsSignedIn(false);
-      await prefs?.clearAccountNotificationData();
-    }
+  Future<void> _clearAccountNotifications(AppPreferences? prefs) async {
+    await prefs?.setIsSignedIn(false);
+    await prefs?.clearAccountNotificationData();
+    await RoutineNotification.sync(null);
     await ref.read(examNotificationServiceProvider).clearAll();
     final topics = ref.read(pushServiceProvider).unsubscribeSectionTopic();
+    await _clearClubFollows();
+    await topics;
+  }
+
+  Future<void> _clearClubFollows() async {
     try {
       if (Firebase.apps.isNotEmpty &&
           FirebaseAuth.instance.currentUser != null) {
         await ref.read(clubCoordinatorApiProvider).syncFollowedClubs(const {});
       }
     } catch (_) {}
-    await topics;
   }
 
   Future<void> enterLiveSession({
@@ -440,6 +453,12 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     bool clearCachedDataIfIdentityUnknown = false,
     bool isReauth = false,
   }) async {
+    final localSignOut = _localSignOut;
+    if (localSignOut != null) await localSignOut;
+    final clubSignOut = _clubSignOut;
+    if (clubSignOut != null) await clubSignOut;
+    final presenceSignOut = _presenceSignOut;
+    if (presenceSignOut != null) await presenceSignOut;
     _signedOutInProcess = false;
     final cleanToken = accessToken.trim();
     final prefs = ref.read(appPreferencesProvider);
@@ -451,15 +470,14 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
       prefs?.firebaseUidOwnerStudentId,
     );
     final incomingId = normalizeStudentAccountId(studentId);
-    final switchedAccount = (incomingId != null &&
-            previousId != null &&
-            incomingId != previousId) ||
+    final switchedAccount = _isDifferentStudentAccount(incomingId, previousId) ||
         (clearCachedDataIfIdentityUnknown &&
             incomingId == null &&
             previousId != null);
-    final switchedFirebaseOwner = incomingId != null &&
-        firebaseOwnerId != null &&
-        incomingId != firebaseOwnerId;
+    final switchedFirebaseOwner = _isDifferentStudentAccount(
+      incomingId,
+      firebaseOwnerId,
+    );
 
     if (switchedAccount || switchedFirebaseOwner) {
       await ref.read(iumsApiClientProvider).clearCookies();
@@ -488,6 +506,9 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
         ref.read(cgpaUnlockedProvider.notifier).state = false;
         ref.read(lastSyncedAtProvider.notifier).state = null;
       }
+      await _bestEffort(
+        () => ref.read(studentPresenceServiceProvider).recordSignedOut(),
+      );
       ref.read(userSectionCoordinatorProvider).reset();
       await _signOutFirebaseSafely();
     }
@@ -541,18 +562,26 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
   }
 
   Future<void> saveIdentity(AppIdentity identity) async {
-    if (!identity.isValid) return;
+    if (!identity.isValid || _signedOutInProcess) return;
+    final sessionRevision = state.sessionRevision;
+    bool sessionChanged() =>
+        _signedOutInProcess || state.sessionRevision != sessionRevision;
     final prefs = ref.read(appPreferencesProvider);
     final firebaseOwnerId = normalizeStudentAccountId(
       prefs?.firebaseUidOwnerStudentId,
     );
     final incomingCleanId = normalizeStudentAccountId(identity.studentId);
-    if (incomingCleanId != null &&
-        firebaseOwnerId != null &&
-        firebaseOwnerId != incomingCleanId) {
+    if (_isDifferentStudentAccount(incomingCleanId, firebaseOwnerId)) {
       await _clearAccountNotifications(prefs);
+      if (sessionChanged()) return;
+      await _bestEffort(
+        () => ref.read(studentPresenceServiceProvider).recordSignedOut(),
+      );
+      if (sessionChanged()) return;
       await _signOutFirebaseSafely();
+      if (sessionChanged()) return;
       await prefs?.setIsSignedIn(true);
+      if (sessionChanged()) return;
       ref.read(userSectionCoordinatorProvider).reset();
       ref.invalidate(sectionSharedQuizzesProvider);
       try {
@@ -563,11 +592,13 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
         await prefs?.setFirebaseUidOwnerStudentId(incomingCleanId);
       } catch (_) {}
     }
+    if (sessionChanged()) return;
     try {
       await prefs?.saveAppIdentity(identity);
     } catch (_) {}
 
-    if (state.authMode == AuthMode.unauthenticated ||
+    if (sessionChanged() ||
+        state.authMode == AuthMode.unauthenticated ||
         state.authMode == AuthMode.demoMode) {
       return;
     }
@@ -584,44 +615,71 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     }
   }
 
-  Future<void> signOut() async {
+  Future<void> signOut() {
+    if (!state.isAuthenticated) return _localSignOut ?? Future<void>.value();
     _signedOutInProcess = true;
     final prefs = ref.read(appPreferencesProvider);
-    await prefs?.setIsSignedIn(false);
-    await ref.read(iumsApiClientProvider).clearCookies();
     final currentOwner = normalizeStudentAccountId(state.studentId) ??
         normalizeStudentAccountId(state.identity?.studentId) ??
         normalizeStudentAccountId(prefs?.lastStudentId);
-    if (currentOwner != null) {
-      try {
-        await prefs?.setFirebaseUidOwnerStudentId(currentOwner);
-      } catch (_) {}
-    }
-    await prefs?.clearSession();
-    try {
-      await ref.read(secureCredentialStoreProvider).clearAll();
-    } catch (_) {}
-    try {
-      await ref.read(studentPresenceServiceProvider).recordSignedOut();
-    } catch (_) {}
+
+    // Start persisting the signed-out flag before removing local account data.
+    final signedOut = _bestEffort(() async => prefs?.setIsSignedIn(false));
+    final client = ref.read(iumsApiClientProvider);
+    final cookies = _bestEffort(client.clearCookies);
+    ref.invalidate(iumsApiClientProvider);
+    final credentials = ref.read(secureCredentialStoreProvider);
+    final cache = ref.read(snapshotCacheProvider);
+    final clearWebView = ref.read(webViewSessionCleanerProvider);
+    final reminders = ref.read(examNotificationServiceProvider);
+    final presence = ref.read(studentPresenceServiceProvider);
+    final push = ref.read(pushServiceProvider);
+
+    // Keep local cleanup ahead of the next login so it cannot erase new data.
+    final cleanup = Future.wait<void>([
+      _bestEffort(() async {
+        await signedOut;
+        try {
+          if (currentOwner != null) {
+            await prefs?.setFirebaseUidOwnerStudentId(currentOwner);
+          }
+        } finally {
+          await prefs?.clearSession();
+        }
+      }),
+      cookies,
+      _bestEffort(credentials.clearAll),
+      _bestEffort(cache.clearAll),
+      _bestEffort(clearWebView),
+      _bestEffort(() => RoutineNotification.sync(null)),
+      _bestEffort(reminders.clearAll),
+    ]).then<void>((_) => _localSignOut = null);
+    _localSignOut = cleanup;
+
     // Keep the anonymous Firebase Auth UID on-device so the same student
-    // retains quiz ownership ("Added by you" / "Remove for everyone") if they
-    // log out and log back in. If a different student logs in next,
-    // enterLiveSession/saveIdentity rotates the Firebase UID automatically.
+    // retains quiz ownership when they sign back in.
     ref.read(userSectionCoordinatorProvider).reset();
-    await _clearAccountNotifications(prefs, clearPreferences: false);
-    try {
-      await ref.read(snapshotCacheProvider).clearAll();
-    } catch (_) {}
-    await ref.read(webViewSessionCleanerProvider)();
+    _presenceSignOut = _bestEffort(presence.recordSignedOut)
+        .whenComplete(() => _presenceSignOut = null);
+    unawaited(_bestEffort(push.unsubscribeSectionTopic));
+    _clubSignOut = _clearClubFollows().whenComplete(() => _clubSignOut = null);
     ref.read(cgpaUnlockedProvider.notifier).state = false;
-    ref.read(needsCgpaPinSetupProvider.notifier).state = false;
     ref.read(lastSyncedAtProvider.notifier).state = null;
+    ref.read(pendingDeepLinkRouteProvider.notifier).state = null;
+    ref.read(pendingNotificationPromptProvider.notifier).state = false;
 
     state = AppSessionState(
       authMode: AuthMode.unauthenticated,
       sessionRevision: state.sessionRevision + 1,
     );
+    ref.read(needsCgpaPinSetupProvider.notifier).state = false;
+    return cleanup;
+  }
+
+  Future<void> _bestEffort(Future<void> Function() cleanup) async {
+    try {
+      await cleanup();
+    } catch (_) {}
   }
 }
 
@@ -638,7 +696,7 @@ final Provider<IumsRepository> iumsRepositoryProvider =
     ),
   );
   if (repoKey.$1) {
-    return const DemoIumsRepository();
+    return DemoIumsRepository(catalog: ref.watch(routineCatalogServiceProvider));
   }
 
   var disposed = false;
@@ -728,13 +786,19 @@ final FutureProvider<StudentProfile> profileProvider =
     ),
   );
   final repo = ref.watch(iumsRepositoryProvider);
+  final sessionRevision = ref.read(appSessionProvider).sessionRevision;
   final profile = await repo.fetchProfile();
+  StartupTrace.mark('profile');
+  if (sessionRevision != ref.read(appSessionProvider).sessionRevision) {
+    return profile;
+  }
   final cleanId = normalizeStudentAccountId(profile.id);
   if (cleanId != null) {
-    try {
-      await ref.read(appPreferencesProvider)?.setLastStudentId(cleanId);
-    } catch (_) {}
-    if (!repo.isDemo) {
+    if (repo.isDemo) {
+      try {
+        await ref.read(appPreferencesProvider)?.setLastStudentId(cleanId);
+      } catch (_) {}
+    } else {
       final identity = AppIdentity.fromProfile(
         profile,
         termId: ref.read(currentTermIdProvider),
@@ -779,6 +843,18 @@ String? normalizeStudentAccountId(String? raw) {
     return null;
   }
   return clean;
+}
+
+String? canonicalStudentAccountId(String? raw) {
+  final normalized = normalizeStudentAccountId(raw);
+  if (normalized == null) return null;
+  return normalized.toLowerCase().replaceAll(RegExp(r'[\s._-]+'), '');
+}
+
+bool _isDifferentStudentAccount(String? a, String? b) {
+  final ca = canonicalStudentAccountId(a);
+  final cb = canonicalStudentAccountId(b);
+  return ca != null && cb != null && ca != cb;
 }
 
 Future<String> resolveCgpaAccountId(
@@ -826,13 +902,23 @@ final resultsProvider = FutureProvider<AcademicResults>((ref) {
 });
 
 final routineProvider = FutureProvider<List<RoutineClass>>((ref) {
-  ref.watch(remoteDataRevisionProvider);
+  // Only changes that can alter the saved section require another lookup.
+  ref.watch(appSessionProvider.select((session) {
+    final id = session.identity;
+    if (id == null) return null;
+    return (
+      id.studentId, id.departmentCode, id.department, id.yearSemester,
+      id.year, id.academicSemester, id.theorySection, id.section,
+    );
+  }));
   ref.watch(
     cacheRefreshRevisionProvider.select(
       (m) => m[CachedIumsRepository.scopeRoutine] ?? 0,
     ),
   );
-  return ref.watch(iumsRepositoryProvider).fetchRoutine();
+  return ref.watch(iumsRepositoryProvider).fetchRoutine().whenComplete(
+    () => StartupTrace.mark('routine'),
+  );
 });
 
 class RoutineFilters extends Notifier<RoutineSelection> {
@@ -972,7 +1058,6 @@ abstract final class MoreExplorationSections {
       'profile:${studentId.trim().toLowerCase()}';
   static const String holidays = 'holidays';
   static const String allRoutines = 'all_routines';
-  static const String exams = 'exams';
   static const String payments = 'payments';
   static const String notices = 'notices';
   static const String clubs = 'clubs';
@@ -984,12 +1069,11 @@ abstract final class MoreExplorationSections {
 
   static const Set<String> all = <String>{
     profile,
-    holidays,
-    allRoutines,
-    exams,
-    payments,
     notices,
     clubs,
+    holidays,
+    allRoutines,
+    payments,
     portal,
     settings,
     feedback,
@@ -1027,16 +1111,12 @@ final hasUnvisitedMoreSectionsProvider = Provider<bool>((ref) {
 final routineCatalogServiceProvider = Provider<RoutineCatalogService>((ref) {
   final manifestService = ref.watch(dataManifestServiceProvider);
   return RoutineCatalogService(
-    remoteDataSource: () =>
-        manifestService.readCachedJson(DataManifestService.keyRoutine),
+    remoteDataSource: manifestService.loadRoutineCatalog,
   );
 });
 
 final routineCatalogProvider = FutureProvider<RoutineCatalog>((ref) {
-  ref.watch(remoteDataRevisionProvider);
-  return ref
-      .watch(routineCatalogServiceProvider)
-      .loadCatalog(forceReload: true);
+  return ref.watch(routineCatalogServiceProvider).loadCatalog();
 });
 
 final academicCalendarProvider = FutureProvider<AcademicCalendar>((ref) {
@@ -1047,6 +1127,44 @@ final academicCalendarProvider = FutureProvider<AcademicCalendar>((ref) {
 final holidaysProvider = FutureProvider<HolidayCalendar>((ref) {
   ref.watch(remoteDataRevisionProvider);
   return ref.watch(dataManifestServiceProvider).loadHolidayCalendar();
+});
+
+/// Keep the OS schedule current even if the Routine tab has never been opened.
+/// Retain the last good timetable across temporary fetch failures.
+final routineNotificationProvider = Provider<void>((ref) {
+  // Before restoration the session looks signed out. Never delete the native
+  // offline schedule in that window, even if the process dies mid-launch.
+  if (!RoutineNotification.supported ||
+      !ref.watch(postLaunchProvider) ||
+      !ref.watch(sessionReadyProvider) ||
+      ref.watch(appPreferencesProvider) == null) {
+    return;
+  }
+  final session = ref.watch(appSessionProvider);
+  final enabled = ref.watch(
+    notificationPrefsProvider.select((p) => p.routineEnabled),
+  );
+  if (!session.isAuthenticated || session.isDemo || !enabled) {
+    unawaited(RoutineNotification.sync(null));
+    return;
+  }
+  final routine = ref.watch(selectedRoutineProvider);
+  final holidays = ref.watch(holidaysProvider);
+  final exams = ref.watch(academicCalendarProvider);
+  if (routine is! AsyncData<List<RoutineClass>> ||
+      holidays is! AsyncData<HolidayCalendar> ||
+      exams is! AsyncData<AcademicCalendar>) {
+    return;
+  }
+  unawaited(RoutineNotification.sync(RoutineNotification.encode(
+    routine.value,
+    holidays.value,
+    exams.value,
+  )));
+});
+
+final routineExactAlarmProvider = FutureProvider<bool>((ref) {
+  return ref.read(examNotificationServiceProvider).canScheduleExactly();
 });
 
 /// Per-student-account local quiz countdown store.
@@ -1294,9 +1412,13 @@ final localQuizPersonalProvider =
 /// Nullable [SharedQuizRepository] — returns `null` in demo/unit-test mode or
 /// when Firebase has not been initialized.
 final sharedQuizRepositoryProvider = Provider<SharedQuizRepository?>((ref) {
-  final session = ref.watch(appSessionProvider);
-  final repo = ref.watch(iumsRepositoryProvider);
-  if (!session.isAuthenticated || session.isDemo || repo.isDemo) return null;
+  final eligible = ref.watch(appSessionProvider.select(
+    (s) => s.isAuthenticated && !s.isDemo,
+  ));
+  if (!eligible || !ref.watch(firebaseReadyProvider) ||
+      ref.watch(iumsRepositoryProvider).isDemo) {
+    return null;
+  }
   try {
     if (Firebase.apps.isEmpty) return null;
     return SharedQuizRepository(
@@ -1313,7 +1435,10 @@ final sectionSharedQuizzesProvider = StreamProvider<List<SharedQuizDoc>>((
 ) async* {
   final repo = ref.watch(sharedQuizRepositoryProvider);
   final sectionKey = ref.watch(sectionKeyProvider);
-  if (repo == null || sectionKey == null || sectionKey.isEmpty) {
+  final canReadSaved = ref.watch(appSessionProvider.select(
+    (s) => s.isAuthenticated && !s.isDemo,
+  ));
+  if ((repo == null && !canReadSaved) || sectionKey == null || sectionKey.isEmpty) {
     yield const <SharedQuizDoc>[];
     return;
   }
@@ -1330,6 +1455,10 @@ final sectionSharedQuizzesProvider = StreamProvider<List<SharedQuizDoc>>((
     yield cached;
   }
 
+  if (repo == null) {
+    if (cached.isEmpty) yield const <SharedQuizDoc>[];
+    return;
+  }
   await for (final live in repo.watchSectionQuizzes(sectionKey)) {
     if (prefs != null) {
       unawaited(prefs.saveCachedSharedQuizzes(sectionKey, live));
@@ -1363,7 +1492,7 @@ final homeQuizzesProvider = Provider<List<ScheduledQuiz>>((ref) {
   // classmates' shared quizzes only when the quizzes notification toggle is on,
   // while keeping private quizzes scheduled).
   final session = ref.read(appSessionProvider);
-  if (session.isAuthenticated && !session.isDemo) {
+  if (session.isAuthenticated && !session.isDemo && ref.watch(postLaunchProvider)) {
     final notifPrefs = ref.watch(notificationPrefsProvider);
     final reminderQuizzes = merged
         .where(
@@ -1373,7 +1502,7 @@ final homeQuizzesProvider = Provider<List<ScheduledQuiz>>((ref) {
         )
         .toList(growable: false);
     final majorExams =
-        ref.read(academicCalendarProvider).valueOrNull?.majorExams;
+        ref.watch(academicCalendarProvider).valueOrNull?.majorExams;
     unawaited(
       ref
           .read(examNotificationServiceProvider)

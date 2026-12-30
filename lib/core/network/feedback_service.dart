@@ -2,6 +2,8 @@ import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
+import '../identity/firebase_session.dart';
+
 typedef FeedbackIdTokenProvider = Future<String?> Function();
 
 /// Delivers student feedback through the authenticated Cloudflare Worker
@@ -39,11 +41,7 @@ class FeedbackService {
   static Future<String?> _defaultIdTokenProvider() async {
     if (Firebase.apps.isEmpty) return null;
     final auth = FirebaseAuth.instance;
-    var user = auth.currentUser;
-    if (user == null) {
-      final cred = await auth.signInAnonymously();
-      user = cred.user;
-    }
+    final user = await ensureFirebaseUser(auth);
     if (user == null) return null;
     return user.getIdToken();
   }

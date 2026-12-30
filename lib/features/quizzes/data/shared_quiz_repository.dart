@@ -263,7 +263,13 @@ class SharedQuizRepository {
             .orderBy('dateTime')
             .limit(queryLimit);
 
-        return query.snapshots(includeMetadataChanges: true).map((snapshot) {
+        return query.snapshots(includeMetadataChanges: true).where((snapshot) {
+          // A cold Firestore disk cache can be empty even when our saved
+          // section has quizzes. Only a server result may clear that list.
+          return !snapshot.metadata.isFromCache ||
+              snapshot.docs.isNotEmpty ||
+              (_prefs?.getCachedSharedQuizzes(cleanKey).isEmpty ?? true);
+        }).map((snapshot) {
           final withdrawn = _prefs?.withdrawnQuizIds(cleanKey) ?? const <String>{};
           if (!snapshot.metadata.isFromCache && withdrawn.isNotEmpty) {
             unawaited(_prefs?.confirmActiveQuizzes(cleanKey, snapshot.docs.map((doc) => doc.id)));

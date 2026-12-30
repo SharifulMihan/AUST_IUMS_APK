@@ -1,16 +1,24 @@
+import 'package:aust_iums/app/app.dart';
+import 'package:aust_iums/app/providers.dart';
+import 'package:aust_iums/core/background/background_tasks.dart';
 import 'package:aust_iums/core/network/notice_links.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/core/push/push_service.dart';
 import 'package:aust_iums/core/push/topic_names.dart';
 import 'package:aust_iums/core/remote_config/data_manifest_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
+import 'package:aust_iums/features/home/presentation/home_screen.dart';
+import 'package:aust_iums/features/notifications/presentation/notifications_screen.dart';
 import 'package:aust_iums/features/quizzes/domain/shared_quiz.dart';
+import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
 import 'package:aust_iums/features/shared/domain/models/result_models.dart';
 import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:aust_iums/features/results/presentation/cgpa_calculator_screen.dart';
@@ -22,7 +30,7 @@ class _Plugin implements FlutterLocalNotificationsPlugin {
   bool failNext = false;
   DidReceiveNotificationResponseCallback? onTap;
   String? launchPayload;
-  NotificationResponse tap(String payload) => NotificationResponse(
+  NotificationResponse tap(String? payload) => NotificationResponse(
     notificationResponseType: NotificationResponseType.selectedNotification,
     payload: payload,
   );
@@ -75,7 +83,7 @@ class _Service extends ExamNotificationService {
   @override
   Future<bool?> areNotificationsEnabled() async => enabled;
   @override
-  Future<void> showImmediate({
+  Future<bool> showImmediate({
     required int id,
     required String channelId,
     required String title,
@@ -83,6 +91,7 @@ class _Service extends ExamNotificationService {
     String? payload,
   }) async {
     payloads.add(payload);
+    return true;
   }
 }
 
@@ -468,6 +477,36 @@ void main() {
     );
   });
 
+  test('notice push and polling share delivery without marking it read', () async {
+    await prefs.setLastStudentId('20230104088');
+    final push = PushService(notificationService: service, prefs: prefs);
+    const notice = RemoteMessage(data: {
+      'type': 'notice', 'noticeId': '1001', 'title': 'Notice', 'body': 'New timetable',
+    });
+    service.enabled = false;
+    await push.receive(notice, background: true);
+    expect(service.payloads, isEmpty);
+    service.enabled = true;
+    await push.receive(notice, background: true);
+    await push.receive(notice);
+    await BackgroundTasks.postNotice(
+      prefs, service, prefs.noticeAccount, ['1001'], title: 'Notice', body: 'New timetable',
+    );
+    expect(service.payloads, ['route:/notices']);
+    expect(prefs.seenNoticeIdsFor(prefs.noticeAccount), isEmpty);
+    await prefs.setLastStudentId('20230104089');
+    await push.receive(notice, background: true);
+    expect(service.payloads, hasLength(2));
+    await prefs.saveNotificationPreferences(
+      prefs.notificationPreferences.copyWith(noticesEnabled: false),
+    );
+    await BackgroundTasks.postNotice(
+      prefs, service, prefs.noticeAccount, ['1002'], title: 'Notice', body: 'Muted',
+    );
+    expect(service.payloads, hasLength(2));
+    await push.dispose();
+  });
+
   test('foreground and background share delivery, cold and warm taps honor sign-out', () async {
     final routes = <String>[];
     final push = PushService(
@@ -493,6 +532,50 @@ void main() {
     expect(routes, hasLength(2));
     expect(service.payloads, hasLength(1));
     await push.dispose();
+  });
+
+  testWidgets('phone notification taps open the Notifications hub on cold and warm starts', (tester) async {
+    const studentId = '20230104088';
+    await prefs.setLastStudentId(studentId);
+    final pinStore = CgpaPinStore(useMemoryFallbackForTest: true);
+    await pinStore.savePin(studentId, '1234');
+    plugin.launchPayload = 'quiz:q123';
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          initialAccessTokenProvider.overrideWithValue('test-token'),
+          cgpaPinStoreProvider.overrideWithValue(pinStore),
+          iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+          examNotificationServiceProvider.overrideWithValue(service),
+        ],
+        child: const IumsApp(),
+      ),
+    );
+    // Advance the splash after its logo assets have been laid out.
+    for (var frame = 0;
+        frame < 60 && find.byType(NotificationsScreen).evaluate().isEmpty;
+        frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(NotificationsScreen), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+
+    plugin.onTap!(plugin.tap(null));
+    await tester.pumpAndSettle();
+    expect(find.byType(NotificationsScreen), findsOneWidget);
+
+    plugin.onTap!(plugin.tap('payment:due'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NotificationsScreen), findsNothing);
+    expect(find.byType(HomeScreen), findsOneWidget);
   });
 
   test('background sync invalidates cached routine once and ignores unchanged refresh', () async {

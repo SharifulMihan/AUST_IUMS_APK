@@ -5,6 +5,7 @@ import '../theme/app_typography.dart';
 import '../tokens/app_tokens.dart';
 import 'amraust_highlighter_label.dart';
 import 'amraust_lead_tile.dart';
+import 'class_time_badge.dart';
 
 enum ClassTimingStatus { done, liveNow, upNext, upcoming }
 
@@ -113,9 +114,6 @@ class ClassTimelineTile extends StatelessWidget {
     final titleColor = isLive
         ? Colors.white
         : (isDone ? semantic.inkMuted : semantic.ink);
-    final timeColor = isLive
-        ? Colors.white
-        : (isDone ? semantic.inkMuted : semantic.ink);
     final secondaryColor = isLive ? semantic.onFillMuted : semantic.inkMuted;
     final labColor = isLive
         ? semantic.onFillMuted
@@ -162,36 +160,24 @@ class ClassTimelineTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: displayRange,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ClassTimeBadge(label: displayRange, onGreen: isLive),
+                    if (hasDistinctCode)
+                      Text(
+                        cleanCode,
                         style: AmraustText.style(
-                          size: 15,
-                          weight: FontWeight.w600,
+                          size: 14,
                           height: 1.25,
-                          color: timeColor,
-                        ).copyWith(
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
+                          color: secondaryColor,
                         ),
                       ),
-                      if (hasDistinctCode)
-                        TextSpan(
-                          text: '  $cleanCode',
-                          style: AmraustText.style(
-                            size: 14,
-                            weight: FontWeight.w400,
-                            height: 1.25,
-                            color: secondaryColor,
-                          ),
-                        ),
-                    ],
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 4),
                 Text(
                   courseTitle.trim().isNotEmpty ? courseTitle : cleanCode,
                   maxLines: compact ? 1 : null,

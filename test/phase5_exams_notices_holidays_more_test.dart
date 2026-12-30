@@ -1,3 +1,4 @@
+import 'schedule_fixtures.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -466,7 +467,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [appPreferencesProvider.overrideWithValue(prefs)],
+          overrides: [appPreferencesProvider.overrideWithValue(prefs), holidaysProvider.overrideWith((_) async => testHolidays)],
           child: MaterialApp(theme: AppTheme.light, home: const HolidaysScreen()),
         ),
       );
@@ -499,7 +500,6 @@ void main() {
           GoRoute(path: '/more', builder: (_, _) => const MoreScreen()),
           for (final route in const <String>[
             '/profile',
-            '/exams',
             '/notices',
             '/clubs',
             '/holidays',
@@ -533,9 +533,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Clubs'), findsOneWidget);
-      expect(find.text('Exams and quizzes'), findsOneWidget);
+      expect(find.text('Exams and quizzes'), findsNothing);
       expect(find.text('Notices'), findsOneWidget);
       expect(find.text('Holidays'), findsOneWidget);
+      final campusRows = ['Holidays', 'Bus kokhon?', 'Tools', 'All department routines'];
+      final positions = campusRows.map((s) => tester.getCenter(find.text(s)).dy).toList();
+      expect(positions, orderedEquals(positions.toList()..sort()));
       expect(find.text('All department routines'), findsOneWidget);
       expect(find.text('Tuition and payments'), findsOneWidget);
       expect(find.text('IUMS website'), findsOneWidget);
@@ -551,7 +554,6 @@ void main() {
       );
 
       for (final (label, route) in const <(String, String)>[
-        ('Exams and quizzes', '/exams'),
         ('Notices', '/notices'),
         ('Clubs', '/clubs'),
         ('Holidays', '/holidays'),

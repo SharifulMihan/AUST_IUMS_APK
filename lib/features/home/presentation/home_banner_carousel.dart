@@ -34,7 +34,7 @@ class HomeBannerSlide {
 /// Auto-advancing Home banner carousel (178dp tall on phone, radius 22).
 ///
 /// Rules (DESIGN.md):
-/// - Advances every 2s in 450ms (`Curves.ease`).
+/// - Advances every 3s in 450ms (`Curves.ease`).
 /// - Pauses while pointer is held down and resumes on release.
 /// - Permanently stops auto-advancing after a manual swipe or dot tap.
 /// - Disables auto-advance when system reduced motion is enabled.
