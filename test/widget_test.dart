@@ -1141,7 +1141,8 @@ void main() {
     expect(find.text('NEW VERSION'), findsNothing);
     expect(find.text('You have 1.0.0 · 21.7 MB'), findsOneWidget);
     expect(find.textContaining('arm64-v8a'), findsNothing);
-    expect(find.text('Fixed CGPA lock persistence.'), findsOneWidget);
+    expect(find.text('AUST IUMS Apk is now amraust'), findsOneWidget);
+    expect(find.text('Fixed CGPA lock persistence.'), findsNothing);
 
     await tester.tap(find.text('Update now'));
     await tester.pump();
@@ -1213,6 +1214,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
+    await tester.ensureVisible(find.text('Update now'));
+    await tester.pump();
     await tester.tap(find.text('Update now'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
@@ -1315,7 +1318,7 @@ void main() {
   });
 
   testWidgets(
-      'AppUpdateSheet strips raw markdown and SHA-256 checksums and shows clean bullet highlights',
+      'AppUpdateSheet highlights the amraust rename notice and hides release update log',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -1356,7 +1359,9 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('You have 2.0.0 · 21.7 MB'), findsOneWidget);
-    expect(find.text('Instant Routine Fallback'), findsOneWidget);
+    expect(find.text('AUST IUMS Apk is now amraust'), findsOneWidget);
+    expect(find.text('Instant Routine Fallback'), findsNothing);
+    expect(find.textContaining('Cleaner Settings'), findsNothing);
     expect(find.textContaining('SHA-256'), findsNothing);
     expect(find.textContaining('a9df0c3b5860'), findsNothing);
     expect(find.textContaining('###'), findsNothing);
