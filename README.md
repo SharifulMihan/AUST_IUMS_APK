@@ -22,7 +22,7 @@
 
 **[Download the Android APK for most phones and tablets](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/latest/download/app-arm64-v8a-release.apk)** · [Older 32-bit devices](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/latest/download/app-armeabi-v7a-release.apk) · [x86-64 devices](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/latest/download/app-x86_64-release.apk)
 
-> The [published APK](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/latest) is **2.2.0**. This guide covers [Amraust **3.2.0**](pubspec.yaml), so some screens and features are newer than the download.
+[Release notes and APK checksums](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/latest)
 
 ## App tour
 
