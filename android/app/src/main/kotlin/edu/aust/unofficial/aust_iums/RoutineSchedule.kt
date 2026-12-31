@@ -30,9 +30,10 @@ internal data class RoutineDay(
     val date: LocalDate,
     val lessons: List<Lesson>,
     val minute: Int,
+    private val nextPreview: Int? = null,
 ) {
     val finish = lessons.maxOf { it.end }
-    val clear = finish + 5
+    val clear = (nextPreview ?: finish + 5).coerceIn(finish, finish + 5)
     val done = lessons.count { it.end <= minute }
     val focus = lessons.firstOrNull { it.end > minute }
     val live = focus != null && minute >= focus.start
@@ -81,7 +82,14 @@ internal class RoutineSchedule(
                     .let { Math.floorDiv(it, 60L).toInt() }
                 val show = slots.first().start - 10
                 if (minute < show) return RoutinePlan(null, at(show))
-                val day = RoutineDay(date, slots, minute)
+                // Shorten the completed card's grace period if the next preview overlaps it.
+                val tomorrow = date.plusDays(1)
+                val nextSlots = week[(tomorrow.dayOfWeek.value + 1) % 7]
+                val nextPreview = nextSlots?.first()?.let {
+                    if (tomorrow.toString() == hidden || excluded.any { tomorrow in it }) null
+                    else 1440 + it.start - 10
+                }
+                val day = RoutineDay(date, slots, minute, nextPreview)
                 if (minute < day.clear) {
                     val boundary = slots.flatMap { listOf(it.start, it.end) }
                         .filter { it > minute }.minOrNull() ?: day.clear
