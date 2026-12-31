@@ -299,31 +299,27 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
                 color: semantic.inkMuted,
               ),
             ),
-            const SizedBox(height: 18),
-            for (var i = 0; i < update.highlights.length; i++) ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1),
-                    child: AmraustIcon(
-                      'check',
-                      size: 21,
-                      color: semantic.action,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      update.highlights[i],
-                      style: AmraustText.body(color: semantic.ink),
-                    ),
-                  ),
-                ],
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: semantic.highlight,
+                borderRadius: AmraustRadii.highlighterLarge,
               ),
-              if (i < update.highlights.length - 1) const SizedBox(height: 10),
-            ],
-            const SizedBox(height: 18),
+              child: Text(
+                'AUST IUMS Apk is now amraust',
+                textAlign: TextAlign.center,
+                style: AmraustText.style(
+                  size: 24,
+                  weight: FontWeight.w800,
+                  width: 90,
+                  height: 1.15,
+                  color: semantic.onHighlight,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
             Text(
               'Your sign-in, PIN and saved data stay as they are.',
               style: AmraustText.style(
