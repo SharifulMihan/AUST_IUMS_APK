@@ -115,6 +115,10 @@ test('messages endpoints serve v1 and v2 with ETag and 304 Not Modified', async 
   assert.equal(v1Res.status, 200);
   assert.equal(await v1Res.text(), v1Body);
   assert.equal(v1Res.headers.get('ETag'), '"v1-7"');
+  assert.equal(
+    v1Res.headers.get('Cache-Control'),
+    'public, max-age=0, must-revalidate',
+  );
 
   const v1NotMod = await publisher.fetch(
     new Request('https://example.org/messages.json', {
@@ -134,6 +138,10 @@ test('messages endpoints serve v1 and v2 with ETag and 304 Not Modified', async 
   assert.equal(await v2Res.text(), v2Body);
   assert.equal(v2Res.headers.get('ETag'), `"${hash}"`);
   assert.equal(v2Res.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(
+    v2Res.headers.get('Cache-Control'),
+    'public, max-age=0, must-revalidate',
+  );
 
   const v2NotMod = await publisher.fetch(
     new Request('https://example.org/messages-v2.json', {

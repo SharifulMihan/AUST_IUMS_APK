@@ -86,7 +86,9 @@ final todaysStudentNoticeProvider = Provider.autoDispose<StudentNotice?>((ref) {
   if (!ref.watch(notificationPrefsProvider).studentMessagesEnabled) return null;
   final now = ref.watch(todayClockProvider);
   final notice = ref.watch(studentScheduleProvider)?.noticeOn(now);
-  if (notice == null || notice.at.isAfter(now)) return null;
+  if (notice == null || !notice.showsNotification || notice.at.isAfter(now)) {
+    return null;
+  }
   return notice;
 });
 

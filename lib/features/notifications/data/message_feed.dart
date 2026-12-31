@@ -88,9 +88,13 @@ class MessageFeed {
     return h * 60 + m;
   }
 
-  static Map<String, List<StudentMessage>>? _parseEvergreenRows(Object? rawRows) {
+  static ({
+    Map<String, List<StudentMessage>> groups,
+    List<({String group, int slot})> rowMap,
+  })? _parseEvergreenRowsWithSlots(Object? rawRows) {
     if (rawRows is! List) return null;
     final groups = <String, List<StudentMessage>>{};
+    final rowMap = <({String group, int slot})>[];
     for (final row in rawRows) {
       if (row is! List ||
           row.length != 3 ||
@@ -108,12 +112,158 @@ class MessageFeed {
           body.length > 300) {
         return null;
       }
-      (groups[key] ??= <StudentMessage>[]).add((title: title, body: body));
+      final list = groups[key] ??= <StudentMessage>[];
+      rowMap.add((group: key, slot: list.length));
+      list.add((title: title, body: body));
     }
     if (!groups.keys.toSet().containsAll(mandatoryGroups)) {
       return null;
     }
-    return groups;
+    return (groups: groups, rowMap: rowMap);
+  }
+
+  static StudentMessageDelivery? _parseDelivery(Object? raw) => switch (raw) {
+        'notification' => StudentMessageDelivery.notificationOnly,
+        'home_card' => StudentMessageDelivery.homeCardOnly,
+        'both' => StudentMessageDelivery.both,
+        _ => null,
+      };
+
+  static StudentMessageStyle? _parseStyle(Object? raw) => switch (raw) {
+        'normal' => StudentMessageStyle.normal,
+        'important' => StudentMessageStyle.important,
+        'celebration' => StudentMessageStyle.celebration,
+        _ => null,
+      };
+
+  static Map<String, EvergreenCategoryRule>? _parseEvergreenRules(Object? raw) {
+    if (raw == null) return const <String, EvergreenCategoryRule>{};
+    if (raw is! Map) return null;
+    final parsed = <String, EvergreenCategoryRule>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      final value = entry.value;
+      if (key is! String || value is! Map) return null;
+      final active = value['active'];
+      if (active is! bool) return null;
+      final trigger = switch (value['trigger']) {
+        'after_class' => EvergreenTrigger.afterClass,
+        'weekly' => EvergreenTrigger.weekly,
+        'exam_weekly' => EvergreenTrigger.examWeekly,
+        'holiday' => EvergreenTrigger.holiday,
+        _ => null,
+      };
+      if (trigger == null) return null;
+      final delivery = _parseDelivery(value['delivery']);
+      final style = _parseStyle(value['style'] ?? 'normal');
+      if (delivery == null || style == null) return null;
+      final timeMinutes = _parseTimeMinutes(value['time']);
+      if (timeMinutes == -1) return null;
+
+      String? action;
+      final rawAction = value['action'];
+      if (rawAction != null) {
+        if (rawAction is! String) return null;
+        final clean = rawAction.trim().toLowerCase();
+        if (clean.isNotEmpty) {
+          if (!allowedActions.contains(clean)) return null;
+          action = clean;
+        }
+      }
+
+      final days = <int>{};
+      final rawDays = value['days'] ?? const <Object?>[];
+      if (rawDays is! List) return null;
+      for (final d in rawDays) {
+        if (d is! int || d < 1 || d > 7) return null;
+        days.add(d);
+      }
+
+      HolidayTriggerMode? holidayMode;
+      final rawMode = value['holidayMode'];
+      if (rawMode != null) {
+        holidayMode = switch (rawMode) {
+          'first_day' => HolidayTriggerMode.firstDay,
+          'all_days' => HolidayTriggerMode.allDays,
+          _ => null,
+        };
+        if (holidayMode == null) return null;
+      }
+
+      parsed[key] = EvergreenCategoryRule(
+        active: active,
+        trigger: trigger,
+        days: days,
+        timeMinutes: timeMinutes,
+        delivery: delivery,
+        style: style,
+        action: action,
+        holidayMode: holidayMode,
+      );
+    }
+    return parsed;
+  }
+
+  static Map<String, Map<int, EvergreenMessageOverride>>?
+  _parseEvergreenOverrides(
+    Object? raw,
+    List<({String group, int slot})> rowMap,
+  ) {
+    if (raw == null) return const <String, Map<int, EvergreenMessageOverride>>{};
+    if (raw is! Map) return null;
+    final parsed = <String, Map<int, EvergreenMessageOverride>>{};
+    for (final entry in raw.entries) {
+      final idxStr = entry.key;
+      final value = entry.value;
+      if (idxStr is! String || value is! Map) return null;
+      final idx = int.tryParse(idxStr);
+      if (idx == null || idx < 0 || idx >= rowMap.length) return null;
+
+      final hasTime = value.containsKey('time');
+      int? timeMinutes;
+      if (hasTime) {
+        timeMinutes = _parseTimeMinutes(value['time']);
+        if (timeMinutes == -1) return null;
+      }
+
+      StudentMessageDelivery? delivery;
+      if (value.containsKey('delivery')) {
+        delivery = _parseDelivery(value['delivery']);
+        if (delivery == null) return null;
+      }
+
+      StudentMessageStyle? style;
+      if (value.containsKey('style')) {
+        style = _parseStyle(value['style']);
+        if (style == null) return null;
+      }
+
+      final hasAction = value.containsKey('action');
+      String? action;
+      if (hasAction) {
+        final rawAction = value['action'];
+        if (rawAction != null) {
+          if (rawAction is! String) return null;
+          final clean = rawAction.trim().toLowerCase();
+          if (clean.isNotEmpty) {
+            if (!allowedActions.contains(clean)) return null;
+            action = clean;
+          }
+        }
+      }
+
+      final target = rowMap[idx];
+      (parsed[target.group] ??= <int, EvergreenMessageOverride>{})[target.slot] =
+          EvergreenMessageOverride(
+        hasTime: hasTime,
+        timeMinutes: timeMinutes,
+        delivery: delivery,
+        style: style,
+        hasAction: hasAction,
+        action: action,
+      );
+    }
+    return parsed;
   }
 
   static ScheduledStudentMessage? _parseScheduledItem(Object? raw) {
@@ -129,20 +279,10 @@ class MessageFeed {
     };
     if (scheduleType == null) return null;
 
-    final delivery = switch (raw['delivery']) {
-      'notification' => StudentMessageDelivery.notificationOnly,
-      'home_card' => StudentMessageDelivery.homeCardOnly,
-      'both' => StudentMessageDelivery.both,
-      _ => null,
-    };
+    final delivery = _parseDelivery(raw['delivery']);
     if (delivery == null) return null;
 
-    final style = switch (raw['style'] ?? 'normal') {
-      'normal' => StudentMessageStyle.normal,
-      'important' => StudentMessageStyle.important,
-      'celebration' => StudentMessageStyle.celebration,
-      _ => null,
-    };
+    final style = _parseStyle(raw['style'] ?? 'normal');
     if (style == null) return null;
 
     final rawTime = raw['time'];
@@ -230,14 +370,19 @@ class MessageFeed {
       if (data is! Map) return null;
       final schema = data['schema'];
       if (schema == 1) {
-        final groups = _parseEvergreenRows(data['rows']);
-        return groups == null ? null : StudentMessages(groups);
+        final parsedRows = _parseEvergreenRowsWithSlots(data['rows']);
+        return parsedRows == null ? null : StudentMessages(parsedRows.groups);
       }
       if (schema == 2) {
         final evergreen = data['evergreen'];
         if (evergreen is! Map) return null;
-        final groups = _parseEvergreenRows(evergreen['rows']);
-        if (groups == null) return null;
+        final parsedRows = _parseEvergreenRowsWithSlots(evergreen['rows']);
+        if (parsedRows == null) return null;
+        final rules = _parseEvergreenRules(evergreen['rules']);
+        if (rules == null) return null;
+        final overrides =
+            _parseEvergreenOverrides(evergreen['overrides'], parsedRows.rowMap);
+        if (overrides == null) return null;
         final rawScheduled = data['scheduled'] ?? const <Object?>[];
         if (rawScheduled is! List) return null;
         final scheduled = <ScheduledStudentMessage>[];
@@ -247,7 +392,12 @@ class MessageFeed {
           if (parsed == null || !seenIds.add(parsed.id)) return null;
           scheduled.add(parsed);
         }
-        return StudentMessages(groups, scheduled: scheduled);
+        return StudentMessages(
+          parsedRows.groups,
+          scheduled: scheduled,
+          rules: rules,
+          overrides: overrides,
+        );
       }
       return null;
     } on FormatException {

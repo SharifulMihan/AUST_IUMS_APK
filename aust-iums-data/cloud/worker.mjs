@@ -71,6 +71,53 @@ async function version(env) {
     .version;
 }
 
+async function readMessagesTab(env) {
+  const [formulaRes, formattedRes] = await Promise.all([
+    google(
+      env,
+      sheets + env.SHEET + '/values/Messages!A1:H?valueRenderOption=FORMULA',
+      'Messages',
+    ),
+    google(
+      env,
+      sheets + env.SHEET + '/values/Messages!A1:H?valueRenderOption=FORMATTED_VALUE',
+      'MessagesFormatted',
+    ),
+  ]);
+  return {
+    formulaValues: formulaRes.values ?? null,
+    formattedValues: formattedRes.values ?? null,
+  };
+}
+
+async function readMessageRulesTab(env) {
+  const encodedRange = encodeURIComponent("'Message Rules'!A1:H");
+  try {
+    const [formulaRes, formattedRes] = await Promise.all([
+      google(
+        env,
+        sheets + env.SHEET + '/values/' + encodedRange + '?valueRenderOption=FORMULA',
+        'MessageRulesFormula',
+      ),
+      google(
+        env,
+        sheets + env.SHEET + '/values/' + encodedRange + '?valueRenderOption=FORMATTED_VALUE',
+        'MessageRulesFormatted',
+      ),
+    ]);
+    return {
+      formulaValues: formulaRes.values ?? null,
+      formattedValues: formattedRes.values ?? null,
+      missing: false,
+    };
+  } catch (e) {
+    if (/HTTP 400\b/.test(e.message)) {
+      return { formulaValues: null, formattedValues: null, missing: true };
+    }
+    throw e;
+  }
+}
+
 async function readScheduledTab(env) {
   try {
     const [formulaRes, formattedRes] = await Promise.all([
@@ -117,21 +164,21 @@ async function publishMessages(env, rev) {
     if (String(checkedStatus) === String(revNum)) return;
   }
 
-  const [evergreenRes, scheduled] = await Promise.all([
-    google(
-      env,
-      sheets + env.SHEET + '/values/Messages!A1:C?valueRenderOption=FORMULA',
-      'Messages',
-    ),
+  const [messagesTab, rulesTab, scheduled] = await Promise.all([
+    readMessagesTab(env),
+    readMessageRulesTab(env),
     readScheduledTab(env),
   ]);
 
   let encoded;
   try {
     encoded = await encodeMessagesV2(
-      evergreenRes.values,
+      messagesTab.formulaValues,
       scheduled.formulaValues,
       scheduled.formattedValues,
+      messagesTab.formattedValues,
+      rulesTab.formulaValues,
+      rulesTab.formattedValues,
     );
   } catch (e) {
     if (prior) {
@@ -167,6 +214,7 @@ async function publishMessages(env, rev) {
         'pending_push=CASE WHEN excluded.content_hash != message_feed_v2.content_hash THEN 1 ELSE message_feed_v2.pending_push END ' +
         'WHERE excluded.revision >= message_feed_v2.revision',
     ).bind(revNum, revNum, encoded.contentHash, encoded.v2Body),
+    env.DB.prepare("DELETE FROM status WHERE name='messages_error'"),
   ];
   await env.DB.batch(commands);
 
@@ -343,7 +391,7 @@ export default {
           status: 304,
           headers: {
             ETag: etag,
-            'Cache-Control': 'public, max-age=30',
+            'Cache-Control': 'public, max-age=0, must-revalidate',
             'X-Content-Type-Options': 'nosniff',
           },
         });
@@ -352,7 +400,7 @@ export default {
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           ETag: etag,
-          'Cache-Control': 'public, max-age=30',
+          'Cache-Control': 'public, max-age=0, must-revalidate',
           'X-Content-Type-Options': 'nosniff',
         },
       });
@@ -369,7 +417,7 @@ export default {
           status: 304,
           headers: {
             ETag: etag,
-            'Cache-Control': 'public, max-age=30',
+            'Cache-Control': 'public, max-age=0, must-revalidate',
             'X-Content-Type-Options': 'nosniff',
           },
         });
@@ -378,7 +426,7 @@ export default {
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           ETag: etag,
-          'Cache-Control': 'public, max-age=30',
+          'Cache-Control': 'public, max-age=0, must-revalidate',
           'X-Content-Type-Options': 'nosniff',
         },
       });

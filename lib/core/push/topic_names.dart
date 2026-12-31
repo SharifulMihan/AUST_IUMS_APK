@@ -181,7 +181,27 @@ abstract final class PushDeepLink {
       }
       return '/notifications';
     }
-    if (raw.startsWith('student:')) return '/notifications';
+    if (raw == 'student-test') return '/notifications';
+    if (raw.startsWith('student:')) {
+      final rest = raw.substring('student:'.length);
+      final sep = rest.indexOf(':');
+      if (sep != -1) {
+        final route = rest.substring(sep + 1).trim();
+        final sanitized = _sanitizeExplicitRoute(route);
+        if (sanitized != null) {
+          final uri = Uri.parse(sanitized);
+          return uri
+              .replace(
+                queryParameters: <String, String>{
+                  ...uri.queryParameters,
+                  'direct': '1',
+                },
+              )
+              .toString();
+        }
+      }
+      return '/notifications';
+    }
     if (raw.startsWith('notice:')) return '/notices';
     return null;
   }
