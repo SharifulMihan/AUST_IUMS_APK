@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  <strong>An unofficial Android companion for students at Ahsanullah University of Science and Technology (AUST).</strong><br>
+  <strong></strong><br>
   Find your next classroom, check a quiz deadline, catch the bus and review your IUMS results.
 </p>
 
