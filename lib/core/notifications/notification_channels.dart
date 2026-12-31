@@ -117,18 +117,33 @@ abstract final class NotificationChannels {
   }
 }
 
-/// Shows a short one-time explanation dialog after first login before triggering
-/// the Android 13+ `POST_NOTIFICATIONS` system prompt.
-Future<bool> showNotificationPermissionDialog(BuildContext context) async {
+/// Shows an explanation dialog before triggering the Android 13+
+/// `POST_NOTIFICATIONS` system prompt, or directing the user to Android's
+/// App Notification Settings when permission is permanently denied.
+Future<bool> showNotificationPermissionDialog(
+  BuildContext context, {
+  bool openSettings = false,
+}) async {
   final result = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      icon: const Icon(Icons.notifications_active_outlined, size: 32),
+      scrollable: true,
+      icon: Icon(
+        openSettings
+            ? Icons.notifications_off_outlined
+            : Icons.notifications_active_outlined,
+        size: 32,
+      ),
       title: const Text('Enable Notifications'),
-      content: const Text(
-        'See your class routine on the lock screen and get alerts for '
-        'notices, exams, fees, weekend tips and holidays. '
-        'You can change this anytime in Settings.',
+      content: Text(
+        openSettings
+            ? 'Notifications are currently turned off in Android Settings. '
+                'Turn them on to see your class routine on the lock screen '
+                'and get alerts for notices, exams, fees, weekend tips and '
+                'holidays.'
+            : 'See your class routine on the lock screen and get alerts for '
+                'notices, exams, fees, weekend tips and holidays. '
+                'You can change this anytime in Settings.',
       ),
       actions: [
         TextButton(
@@ -137,7 +152,7 @@ Future<bool> showNotificationPermissionDialog(BuildContext context) async {
         ),
         FilledButton(
           onPressed: () => Navigator.of(ctx).pop(true),
-          child: const Text('Allow'),
+          child: Text(openSettings ? 'Open Settings' : 'Allow'),
         ),
       ],
     ),

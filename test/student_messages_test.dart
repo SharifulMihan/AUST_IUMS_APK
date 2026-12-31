@@ -5,9 +5,8 @@ import 'dart:io';
 
 import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
-import 'package:aust_iums/core/notifications/notification_channels.dart';
+import 'package:aust_iums/core/push/topic_names.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
-import 'package:aust_iums/design/theme/app_semantic_colors.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
@@ -15,6 +14,8 @@ import 'package:aust_iums/features/notifications/data/message_feed.dart';
 import 'package:aust_iums/features/notifications/domain/student_messages.dart';
 import 'package:aust_iums/features/notifications/presentation/notifications_providers.dart';
 import 'package:aust_iums/features/notifications/presentation/notifications_screen.dart';
+import 'package:aust_iums/core/notifications/notification_channels.dart';
+import 'package:aust_iums/design/theme/app_semantic_colors.dart';
 import 'package:aust_iums/features/notifications/presentation/student_notice_card.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -102,13 +103,18 @@ class _FakeNotifService extends ExamNotificationService {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   final messages = MessageFeed.parse(
     File(messageFallbackAsset).readAsStringSync(),
   )!;
   final calendar = HolidayCalendar.fromJsonString(
     File('aust-iums-data/holidays/2027.json').readAsStringSync(),
   );
-  final schedule = StudentSchedule(messages, calendar, testCalendar);
+  final schedule = StudentSchedule(
+    messages,
+    calendar,
+    testCalendar,
+  );
 
   test(
     'calendar holidays have distinct artwork independent of the greeting',
@@ -116,7 +122,7 @@ void main() {
       final illustrations = <String, String>{};
       for (final holiday in calendar.holidays) {
         final notice = schedule.noticeOn(holiday.startDate)!;
-        final name = notice.holidayName!;
+        final name = notice.category;
         final art = holidayCardStyle(name).illustration;
         expect(art, isNot('holiday-flowers'), reason: name);
         expect(File('assets/icons/$art.svg').existsSync(), isTrue);
@@ -138,7 +144,7 @@ void main() {
 
   test('holiday backgrounds are distinct and readable in both themes', () {
     final styles = calendar.holidays
-        .map((h) => schedule.noticeOn(h.startDate)!.holidayName)
+        .map((h) => schedule.noticeOn(h.startDate)!.category)
         .toSet()
         .map(holidayCardStyle)
         .toList();
@@ -160,282 +166,6 @@ void main() {
       }
     }
   });
-
-  test('bundled JSON fallback loads with distinct rotating messages', () async {
-    final bundled = await loadBundledStudentMessages();
-    expect(bundled.groups, messages.groups);
-    for (final group in [
-      'After class',
-      'Thursday',
-      'Friday',
-      'Saturday',
-      'Exam Thursday',
-      'Exam Friday',
-      'Exam Saturday',
-    ]) {
-      final choices = messages.groups[group]!;
-      expect(choices.length, greaterThan(1));
-      expect(choices.map((c) => c.body).toSet(), hasLength(choices.length));
-    }
-    expect(
-      messages.afterClass(DateTime(2027, 1, 3)),
-      isNot(messages.afterClass(DateTime(2027, 1, 4))),
-    );
-  });
-
-  test('v2 feed supports ETag/304, legacy v1 parsing, and survives invalid updates', () async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = AppPreferences(await SharedPreferences.getInstance());
-    final client = Dio();
-    final v2Body = jsonEncode({
-      'schema': 2,
-      'evergreen': {
-        'rows': [
-          for (final key in messages.groups.keys)
-            [key, 'Edited', 'New message'],
-        ],
-      },
-      'scheduled': [
-        {
-          'id': 'reg_open',
-          'schedule': 'date',
-          'dates': ['2027-01-15'],
-          'startDate': null,
-          'endDate': null,
-          'days': [],
-          'time': '10:30',
-          'delivery': 'both',
-          'title': 'Registration Open',
-          'message': 'Confirm your courses.',
-          'style': 'important',
-          'action': '/payments',
-        },
-      ],
-    });
-    var responseStatus = 200;
-    var body = v2Body;
-    var etagHeader = '"hash-v2-1"';
-    final sentIfNoneMatch = <String?>[];
-    client.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (options, handler) {
-          expect(options.uri.toString(), MessageFeed.url);
-          sentIfNoneMatch.add(options.headers['If-None-Match']?.toString());
-          handler.resolve(
-            Response(
-              requestOptions: options,
-              data: responseStatus == 304 ? '' : body,
-              statusCode: responseStatus,
-              headers: Headers.fromMap({
-                'etag': [etagHeader],
-              }),
-            ),
-          );
-        },
-      ),
-    );
-    final feed = MessageFeed(prefs, client: client);
-    expect(await feed.refresh(), isTrue);
-    expect(prefs.cachedMessageFeedEtag, '"hash-v2-1"');
-    // Within 2m cooldown -> skipped.
-    expect(await feed.refresh(), isFalse);
-    expect(sentIfNoneMatch, [null]);
-
-    // Forced refresh sends If-None-Match and honors 304.
-    responseStatus = 304;
-    expect(await feed.refresh(force: true), isFalse);
-    expect(sentIfNoneMatch.last, '"hash-v2-1"');
-    expect(prefs.cachedMessageFeed, v2Body);
-
-    // Invalid payloads keep previous good copy and ETag intact.
-    responseStatus = 200;
-    etagHeader = '"bad"';
-    for (body in [
-      'offline',
-      '{"schema":2,"evergreen":{"rows":[]},"scheduled":[]}',
-      jsonEncode({
-        'schema': 2,
-        'evergreen': {
-          'rows': [
-            for (final key in messages.groups.keys) [key, 'T', 'B'],
-          ],
-        },
-        'scheduled': [
-          {
-            'id': 'evil',
-            'schedule': 'date',
-            'dates': ['2027-01-15'],
-            'delivery': 'both',
-            'title': 'Bad',
-            'message': 'Link',
-            'action': 'https://evil.example',
-          },
-        ],
-      }),
-    ]) {
-      expect(await feed.refresh(force: true), isFalse);
-      expect(prefs.cachedMessageFeed, v2Body);
-      expect(prefs.cachedMessageFeedEtag, '"hash-v2-1"');
-    }
-
-    final container = ProviderContainer(
-      overrides: [
-        appPreferencesProvider.overrideWithValue(prefs),
-        holidaysProvider.overrideWith((_) async => calendar),
-        academicCalendarProvider.overrideWith(
-          (_) async => AcademicCalendar.empty,
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    final updated = await container.read(studentMessagesProvider.future);
-    expect(updated.afterClass(DateTime(2027, 1, 3))!.title, 'Edited');
-    expect(updated.scheduled, hasLength(1));
-    expect(updated.scheduled.single.action, '/payments');
-
-    // Legacy v1 payload still parses cleanly with empty scheduled list.
-    final v1Parsed = MessageFeed.parse(
-      jsonEncode({
-        'schema': 1,
-        'rows': [
-          for (final key in messages.groups.keys) [key, 'Legacy', 'Text'],
-        ],
-      }),
-    );
-    expect(v1Parsed, isNotNull);
-    expect(v1Parsed!.scheduled, isEmpty);
-  });
-
-  test('scheduled Date, Date Range, Days evaluate in Dhaka time with delivery filters and disjoint IDs', () {
-    const notifOnly = ScheduledStudentMessage(
-      id: 'notif_1',
-      scheduleType: StudentScheduleType.date,
-      dates: {'2027-01-15'},
-      timeMinutes: 9 * 60,
-      delivery: StudentMessageDelivery.notificationOnly,
-      title: 'Notif Only',
-      body: 'Ping phone only.',
-    );
-    const cardOnly = ScheduledStudentMessage(
-      id: 'card_1',
-      scheduleType: StudentScheduleType.dateRange,
-      startDate: '2027-01-15',
-      endDate: '2027-01-17',
-      delivery: StudentMessageDelivery.homeCardOnly,
-      title: 'Card Only',
-      body: 'Home card only.',
-      style: StudentMessageStyle.celebration,
-    );
-    const bothImportant = ScheduledStudentMessage(
-      id: 'both_1',
-      scheduleType: StudentScheduleType.days,
-      days: {DateTime.friday, DateTime.saturday},
-      timeMinutes: 10 * 60,
-      delivery: StudentMessageDelivery.both,
-      title: 'Weekend Both',
-      body: 'Both surfaces.',
-      style: StudentMessageStyle.important,
-      action: '/exams',
-    );
-    final plan = StudentSchedule(
-      StudentMessages(
-        messages.groups,
-        scheduled: [notifOnly, cardOnly, bothImportant],
-      ),
-      calendar,
-      AcademicCalendar.empty,
-    );
-
-    // 2027-01-15 03:30 UTC == 09:30 Dhaka (Friday).
-    final fridayMorning = DateTime.utc(2027, 1, 15, 3, 30);
-    final homeCardsMorning = plan.scheduledHomeCardsAt(fridayMorning);
-    expect(homeCardsMorning.map((c) => c.id), ['card_1']);
-    expect(
-      plan.activeScheduledNotificationsAt(fridayMorning).map((c) => c.id),
-      ['notif_1'],
-    );
-
-    // 2027-01-15 04:00 UTC == 10:00 Dhaka (Friday).
-    final fridayTen = DateTime.utc(2027, 1, 15, 4, 0);
-    final homeCardsTen = plan.scheduledHomeCardsAt(fridayTen);
-    // Important sorts ahead of Celebration.
-    expect(homeCardsTen.map((c) => c.id), ['both_1', 'card_1']);
-    expect(plan.activeScheduledNotificationsAt(fridayTen).map((c) => c.id), [
-      'both_1',
-      'notif_1',
-    ]);
-
-    final midnight = DateTime.utc(2027, 1, 15, 18);
-    expect(plan.activeScheduledNotificationsAt(midnight), isEmpty);
-
-    // Upcoming notifications skip homeCardOnly and generate collision-free IDs.
-    final upcoming = plan.upcomingScheduledNotifications(
-      DateTime.utc(2027, 1, 14, 12, 0),
-    );
-    expect(upcoming.any((u) => u.id == 'card_1'), isFalse);
-    final ids = upcoming.map((u) => u.notificationId).toSet();
-    expect(ids, hasLength(upcoming.length));
-    for (final id in ids) {
-      expect(id, inInclusiveRange(5200000, 5899999));
-    }
-    // Same-day Friday notifications (`notif_1` & `both_1`) have distinct IDs.
-    final fridayPlanned = upcoming.where((u) => u.dhakaDateKey == '2027-01-15');
-    expect(fridayPlanned.map((u) => u.id).toSet(), {'notif_1', 'both_1'});
-  });
-
-  test(
-    'evergreen and campus announcement toggles reconcile independently',
-    () async {
-      final plugin = _FakePendingPlugin();
-      final service = _FakeNotifService(plugin);
-      final plan = StudentSchedule(
-        StudentMessages(
-          messages.groups,
-          scheduled: const [
-            ScheduledStudentMessage(
-              id: 'ann_test',
-              scheduleType: StudentScheduleType.date,
-              dates: {'2027-01-15'},
-              timeMinutes: 9 * 60,
-              delivery: StudentMessageDelivery.notificationOnly,
-              title: 'Test',
-              body: 'Body',
-            ),
-          ],
-        ),
-        HolidayCalendar.empty,
-        AcademicCalendar.empty,
-      );
-
-      await service.syncStudentMessages(
-        plan,
-        evergreenEnabled: true,
-        announcementsEnabled: false,
-      );
-      expect(
-        plugin.pending.values.any((r) => r.payload!.startsWith('student:')),
-        isTrue,
-      );
-      expect(
-        plugin.pending.values.any((r) => r.payload!.startsWith('student_ann:')),
-        isFalse,
-      );
-
-      await service.syncStudentMessages(
-        plan,
-        evergreenEnabled: false,
-        announcementsEnabled: true,
-      );
-      expect(
-        plugin.pending.values.any((r) => r.payload!.startsWith('student:')),
-        isFalse,
-      );
-      expect(
-        plugin.pending.values.any((r) => r.payload!.startsWith('student_ann:')),
-        isTrue,
-      );
-    },
-  );
 
   test(
     'late sign-in delivers each due student alert once before midnight',
@@ -470,7 +200,7 @@ void main() {
   );
 
   test(
-    'late student announcements honor delivery and Dhaka midnight',
+    'late campus announcements honor delivery and expire at Dhaka midnight',
     () async {
       SharedPreferences.setMockInitialValues({});
       final plugin = _FakePendingPlugin();
@@ -521,16 +251,307 @@ void main() {
     },
   );
 
-  test('student test uses the public student channel and a 10-second alarm', () async {
+  test(
+    'student test uses the public student channel and a 10-second alarm',
+    () async {
+      final plugin = _FakePendingPlugin();
+      final now = DateTime.utc(2027, 1, 7, 14);
+      final service = _FakeNotifService(plugin, clock: () => now);
+      expect(await service.scheduleStudentTestNotification(), isTrue);
+      expect(plugin.pending.values.single.payload, 'student-test');
+      expect(
+        plugin.lastScheduledAt.difference(now),
+        const Duration(seconds: 10),
+      );
+      expect(plugin.lastScheduleMode, AndroidScheduleMode.exactAllowWhileIdle);
+      expect(
+        plugin.lastAndroidDetails?.channelId,
+        NotificationChannels.studentMessagesId,
+      );
+      expect(
+        plugin.lastAndroidDetails?.visibility,
+        NotificationVisibility.public,
+      );
+    },
+  );
+
+  test('bundled JSON fallback loads with distinct rotating messages', () async {
+    final bundled = await loadBundledStudentMessages();
+    expect(bundled.groups, messages.groups);
+    for (final group in [
+      'After class',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Exam Thursday',
+      'Exam Friday',
+      'Exam Saturday',
+    ]) {
+      final choices = messages.groups[group]!;
+      expect(choices.length, greaterThan(1));
+      expect(choices.map((c) => c.body).toSet(), hasLength(choices.length));
+    }
+    expect(
+      messages.afterClass(DateTime(2027, 1, 3)),
+      isNot(messages.afterClass(DateTime(2027, 1, 4))),
+    );
+  });
+
+  test(
+    'v2 feed supports ETag/304, legacy v1 parsing, and survives invalid updates',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      final client = Dio();
+      final v2Body = jsonEncode({
+        'schema': 2,
+        'evergreen': {
+          'rows': [
+            for (final key in messages.groups.keys)
+              [key, 'Edited', 'New message'],
+          ],
+        },
+        'scheduled': [
+          {
+            'id': 'reg_open',
+            'schedule': 'date',
+            'dates': ['2027-01-15'],
+            'startDate': null,
+            'endDate': null,
+            'days': [],
+            'time': '10:30',
+            'delivery': 'both',
+            'title': 'Registration Open',
+            'message': 'Confirm your courses.',
+            'style': 'important',
+            'action': '/payments',
+          },
+        ],
+      });
+      var responseStatus = 200;
+      var body = v2Body;
+      var etagHeader = '"hash-v2-1"';
+      final sentIfNoneMatch = <String?>[];
+      client.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            expect(options.uri.toString(), MessageFeed.url);
+            sentIfNoneMatch.add(options.headers['If-None-Match']?.toString());
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                data: responseStatus == 304 ? '' : body,
+                statusCode: responseStatus,
+                headers: Headers.fromMap({
+                  'etag': [etagHeader],
+                }),
+              ),
+            );
+          },
+        ),
+      );
+      final feed = MessageFeed(prefs, client: client);
+      expect(await feed.refresh(), isTrue);
+      expect(prefs.cachedMessageFeedEtag, '"hash-v2-1"');
+      // Within 2m cooldown -> skipped.
+      expect(await feed.refresh(), isFalse);
+      expect(sentIfNoneMatch, [null]);
+
+      // Forced refresh sends If-None-Match and honors 304.
+      responseStatus = 304;
+      expect(await feed.refresh(force: true), isFalse);
+      expect(sentIfNoneMatch.last, '"hash-v2-1"');
+      expect(prefs.cachedMessageFeed, v2Body);
+
+      // Invalid payloads keep previous good copy and ETag intact.
+      responseStatus = 200;
+      etagHeader = '"bad"';
+      for (body in [
+        'offline',
+        '{"schema":2,"evergreen":{"rows":[]},"scheduled":[]}',
+        jsonEncode({
+          'schema': 2,
+          'evergreen': {
+            'rows': [
+              for (final key in messages.groups.keys) [key, 'T', 'B'],
+            ],
+          },
+          'scheduled': [
+            {
+              'id': 'evil',
+              'schedule': 'date',
+              'dates': ['2027-01-15'],
+              'delivery': 'both',
+              'title': 'Bad',
+              'message': 'Link',
+              'action': 'https://evil.example',
+            },
+          ],
+        }),
+      ]) {
+        expect(await feed.refresh(force: true), isFalse);
+        expect(prefs.cachedMessageFeed, v2Body);
+        expect(prefs.cachedMessageFeedEtag, '"hash-v2-1"');
+      }
+
+      final container = ProviderContainer(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          holidaysProvider.overrideWith((_) async => calendar),
+          academicCalendarProvider.overrideWith(
+            (_) async => AcademicCalendar.empty,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final updated = await container.read(studentMessagesProvider.future);
+      expect(updated.afterClass(DateTime(2027, 1, 3))!.title, 'Edited');
+      expect(updated.scheduled, hasLength(1));
+      expect(updated.scheduled.single.action, '/payments');
+
+      // Legacy v1 payload still parses cleanly with empty scheduled list.
+      final v1Parsed = MessageFeed.parse(
+        jsonEncode({
+          'schema': 1,
+          'rows': [
+            for (final key in messages.groups.keys) [key, 'Legacy', 'Text'],
+          ],
+        }),
+      );
+      expect(v1Parsed, isNotNull);
+      expect(v1Parsed!.scheduled, isEmpty);
+    },
+  );
+
+  test(
+    'scheduled Date, Date Range, Days evaluate in Dhaka time with delivery filters and disjoint IDs',
+    () {
+      const notifOnly = ScheduledStudentMessage(
+        id: 'notif_1',
+        scheduleType: StudentScheduleType.date,
+        dates: {'2027-01-15'},
+        timeMinutes: 9 * 60,
+        delivery: StudentMessageDelivery.notificationOnly,
+        title: 'Notif Only',
+        body: 'Ping phone only.',
+      );
+      const cardOnly = ScheduledStudentMessage(
+        id: 'card_1',
+        scheduleType: StudentScheduleType.dateRange,
+        startDate: '2027-01-15',
+        endDate: '2027-01-17',
+        delivery: StudentMessageDelivery.homeCardOnly,
+        title: 'Card Only',
+        body: 'Home card only.',
+        style: StudentMessageStyle.celebration,
+      );
+      const bothImportant = ScheduledStudentMessage(
+        id: 'both_1',
+        scheduleType: StudentScheduleType.days,
+        days: {DateTime.friday, DateTime.saturday},
+        timeMinutes: 10 * 60,
+        delivery: StudentMessageDelivery.both,
+        title: 'Weekend Both',
+        body: 'Both surfaces.',
+        style: StudentMessageStyle.important,
+        action: '/exams',
+      );
+      final plan = StudentSchedule(
+        StudentMessages(
+          messages.groups,
+          scheduled: [notifOnly, cardOnly, bothImportant],
+        ),
+        calendar,
+        AcademicCalendar.empty,
+      );
+
+      // 2027-01-15 03:30 UTC == 09:30 Dhaka (Friday).
+      final fridayMorning = DateTime.utc(2027, 1, 15, 3, 30);
+      final homeCardsMorning = plan.scheduledHomeCardsAt(fridayMorning);
+      expect(homeCardsMorning.map((c) => c.id), ['card_1']);
+      expect(
+        plan.activeScheduledNotificationsAt(fridayMorning).map((c) => c.id),
+        ['notif_1'],
+      );
+
+      // 2027-01-15 04:00 UTC == 10:00 Dhaka (Friday).
+      final fridayTen = DateTime.utc(2027, 1, 15, 4, 0);
+      final homeCardsTen = plan.scheduledHomeCardsAt(fridayTen);
+      // Important sorts ahead of Celebration.
+      expect(homeCardsTen.map((c) => c.id), ['both_1', 'card_1']);
+      expect(
+        plan.activeScheduledNotificationsAt(fridayTen).map((c) => c.id),
+        ['both_1', 'notif_1'],
+      );
+
+      final midnight = DateTime.utc(2027, 1, 15, 18);
+      expect(plan.activeScheduledNotificationsAt(midnight), isEmpty);
+
+      // Upcoming notifications skip homeCardOnly and generate collision-free IDs.
+      final upcoming = plan.upcomingScheduledNotifications(
+        DateTime.utc(2027, 1, 14, 12, 0),
+      );
+      expect(upcoming.any((u) => u.id == 'card_1'), isFalse);
+      final ids = upcoming.map((u) => u.notificationId).toSet();
+      expect(ids, hasLength(upcoming.length));
+      for (final id in ids) {
+        expect(id, inInclusiveRange(5200000, 5899999));
+      }
+      // Same-day Friday notifications (`notif_1` & `both_1`) have distinct IDs.
+      final fridayPlanned = upcoming.where((u) => u.dhakaDateKey == '2027-01-15');
+      expect(fridayPlanned.map((u) => u.id).toSet(), {'notif_1', 'both_1'});
+    },
+  );
+
+  test('evergreen and campus announcement toggles reconcile independently', () async {
     final plugin = _FakePendingPlugin();
-    final now = DateTime.utc(2027, 1, 7, 14);
-    final service = _FakeNotifService(plugin, clock: () => now);
-    expect(await service.scheduleStudentTestNotification(), isTrue);
-    expect(plugin.pending.values.single.payload, 'student-test');
-    expect(plugin.lastScheduledAt.difference(now), const Duration(seconds: 10));
-    expect(plugin.lastScheduleMode, AndroidScheduleMode.exactAllowWhileIdle);
-    expect(plugin.lastAndroidDetails?.channelId, NotificationChannels.studentMessagesId);
-    expect(plugin.lastAndroidDetails?.visibility, NotificationVisibility.public);
+    final service = _FakeNotifService(plugin);
+    final plan = StudentSchedule(
+      StudentMessages(
+        messages.groups,
+        scheduled: const [
+          ScheduledStudentMessage(
+            id: 'ann_test',
+            scheduleType: StudentScheduleType.date,
+            dates: {'2027-01-15'},
+            timeMinutes: 9 * 60,
+            delivery: StudentMessageDelivery.notificationOnly,
+            title: 'Test',
+            body: 'Body',
+          ),
+        ],
+      ),
+      HolidayCalendar.empty,
+      AcademicCalendar.empty,
+    );
+
+    await service.syncStudentMessages(
+      plan,
+      evergreenEnabled: true,
+      announcementsEnabled: false,
+    );
+    expect(
+      plugin.pending.values.any((r) => r.payload!.startsWith('student:')),
+      isTrue,
+    );
+    expect(
+      plugin.pending.values.any((r) => r.payload!.startsWith('student_ann:')),
+      isFalse,
+    );
+
+    await service.syncStudentMessages(
+      plan,
+      evergreenEnabled: false,
+      announcementsEnabled: true,
+    );
+    expect(
+      plugin.pending.values.any((r) => r.payload!.startsWith('student:')),
+      isFalse,
+    );
+    expect(
+      plugin.pending.values.any((r) => r.payload!.startsWith('student_ann:')),
+      isTrue,
+    );
   });
 
   test('weekly slots rotate by week and remain stable all day', () {
@@ -583,45 +604,52 @@ void main() {
     },
   );
 
-  test('new holiday names from an updated calendar use the JSON fallback', () {
-    final updated = HolidayCalendar.fromJson({
-      'holidays': [
-        {...calendar.holidays.first.toJson(), 'name': 'New holiday'},
-      ],
-    });
-    final plan = StudentSchedule(messages, updated, AcademicCalendar.empty);
-    expect(
-      plan.noticeOn(updated.holidays.first.startDate)!.message.title,
-      'New holiday',
-    );
-  });
-
-  testWidgets('Thursday note is omitted from the Notifications page', (
-    tester,
-  ) async {
-    final now = DateTime(2027, 1, 7, 22);
-    final body = schedule.noticeOn(now)!.message.body;
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          studentScheduleProvider.overrideWithValue(schedule),
-          routineClockProvider.overrideWithValue(() => now),
-          noticesProvider.overrideWith((_) async => []),
+  test(
+    'new holiday names from an updated calendar use the JSON fallback',
+    () {
+      final updated = HolidayCalendar.fromJson({
+        'holidays': [
+          {...calendar.holidays.first.toJson(), 'name': 'New holiday'},
         ],
-        child: MaterialApp(
-          theme: AppTheme.light,
-          home: const NotificationsScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text(body), findsNothing);
-    expect(find.byType(StudentNoticeCard), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+      });
+      final plan = StudentSchedule(messages, updated, AcademicCalendar.empty);
+      expect(
+        plan.noticeOn(updated.holidays.first.startDate)!.message.title,
+        'New holiday',
+      );
+    },
+  );
 
   testWidgets(
-    'scheduled announcement stays until midnight and clears unread on Mark all read',
+    'Thursday note is omitted from the Notifications page',
+    (tester) async {
+      var now = DateTime(2027, 1, 7, 19, 59);
+      final body = schedule.noticeOn(now)!.message.body;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            studentScheduleProvider.overrideWithValue(schedule),
+            routineClockProvider.overrideWithValue(() => now),
+            noticesProvider.overrideWith((_) async => []),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const NotificationsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(body), findsNothing);
+      now = DateTime(2027, 1, 7, 20);
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text(body), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'scheduled announcement clears unread and expires at Dhaka midnight',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = AppPreferences(await SharedPreferences.getInstance());
@@ -652,7 +680,7 @@ void main() {
         calendar,
         AcademicCalendar.empty,
       );
-      var now = DateTime.utc(2027, 1, 15, 17, 59); // 23:59 in Dhaka.
+      var now = DateTime.utc(2027, 1, 15, 17, 59);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -681,11 +709,270 @@ void main() {
         prefs.seenScheduledMessageKeys.contains('ann_hub_1:2027-01-15'),
         isTrue,
       );
-      now = now.add(const Duration(minutes: 1));
+      now = DateTime.utc(2027, 1, 15, 18);
       await tester.pump(const Duration(minutes: 1));
       await tester.pumpAndSettle();
       expect(find.text('Fee Extension'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
+
+  test(
+    'evergreen rules and per-row overrides control schedule, delivery, style, actions, and holiday mode',
+    () {
+      final baseRows = [
+        ['After class', 'After tip', 'After body.'],
+        ['Thursday', 'Thu tip', 'Thu body.'],
+        ['Friday', 'Fri tip', 'Fri body.'],
+        ['Saturday', 'Sat tip', 'Sat body.'],
+        ['Other holiday', '{holiday}', 'Holiday fallback.'],
+      ];
+      final rawFeed = jsonEncode({
+        'schema': 2,
+        'evergreen': {
+          'rows': baseRows,
+          'rules': {
+            'After class': {
+              'active': true,
+              'trigger': 'after_class',
+              'days': [1, 2, 3, 4, 7],
+              'time': '17:30',
+              'delivery': 'both',
+              'style': 'normal',
+              'action': '/routine',
+              'holidayMode': null,
+            },
+            'Thursday': {
+              'active': true,
+              'trigger': 'weekly',
+              'days': [3, 4],
+              'time': '19:30',
+              'delivery': 'home_card',
+              'style': 'important',
+              'action': '/notices',
+              'holidayMode': null,
+            },
+            'Friday': {
+              'active': false,
+              'trigger': 'weekly',
+              'days': [5],
+              'time': '10:00',
+              'delivery': 'both',
+              'style': 'normal',
+              'action': null,
+              'holidayMode': null,
+            },
+            'Saturday': {
+              'active': true,
+              'trigger': 'weekly',
+              'days': [6],
+              'time': '11:00',
+              'delivery': 'both',
+              'style': 'normal',
+              'action': null,
+              'holidayMode': null,
+            },
+            'Holidays': {
+              'active': true,
+              'trigger': 'holiday',
+              'days': [],
+              'time': '09:15',
+              'delivery': 'both',
+              'style': 'celebration',
+              'action': '/holidays',
+              'holidayMode': 'all_days',
+            },
+          },
+          'overrides': {
+            '3': {
+              'time': '12:45',
+              'delivery': 'notification',
+              'style': 'important',
+              'action': '/bus',
+            },
+          },
+        },
+        'scheduled': [],
+      });
+
+      final parsed = MessageFeed.parse(rawFeed)!;
+      final multiDayHoliday = HolidayCalendar.fromJson({
+        'holidays': [
+          {
+            'id': 'eid',
+            'name': 'Eid break',
+            'startDate': '2027-03-20',
+            'endDate': '2027-03-22',
+            'dateLabel': 'Mar 20-22',
+            'dayLabel': '3 days',
+            'monthBadge': 'MAR',
+            'dayBadge': '20',
+          },
+        ],
+      });
+      final plan = StudentSchedule(parsed, multiDayHoliday, AcademicCalendar.empty);
+
+      // Wednesday (2027-01-06) triggers customized Thursday rule at 19:30, homeCardOnly.
+      final wed = plan.noticeOn(DateTime(2027, 1, 6))!;
+      expect(wed.at, DateTime(2027, 1, 6, 19, 30));
+      expect(wed.showsOnHomeCard, isTrue);
+      expect(wed.showsNotification, isFalse);
+      expect(wed.style, StudentMessageStyle.important);
+      expect(wed.action, '/notices');
+
+      // Friday paused -> null.
+      expect(plan.noticeOn(DateTime(2027, 1, 8)), isNull);
+
+      // Saturday row override applies custom time, delivery, style, and action.
+      final sat = plan.noticeOn(DateTime(2027, 1, 9))!;
+      expect(sat.at, DateTime(2027, 1, 9, 12, 45));
+      expect(sat.delivery, StudentMessageDelivery.notificationOnly);
+      expect(sat.style, StudentMessageStyle.important);
+      expect(sat.action, '/bus');
+
+      // Holidays all_days greets on day 2 of multi-day break as well!
+      final holDay2 = plan.noticeOn(DateTime(2027, 3, 21))!;
+      expect(holDay2.occasion, StudentOccasion.holiday);
+      expect(holDay2.at, DateTime(2027, 3, 21, 9, 15));
+      expect(holDay2.showsOnHomeCard, isTrue);
+      expect(holDay2.showsNotification, isTrue);
+      expect(holDay2.action, '/holidays');
+
+      // upcoming() includes after-class notification at 17:30 and omits homeCardOnly Wed/Thu.
+      final up = plan.upcoming(DateTime(2027, 1, 4, 8));
+      expect(up.any((n) => n.occasion == StudentOccasion.afterClass && n.at.hour == 17 && n.at.minute == 30), isTrue);
+      expect(up.any((n) => n.occasion == StudentOccasion.thursday), isFalse);
+      expect(up.where((n) => n.occasion == StudentOccasion.holiday).length, 3);
+
+      // Malformed rule or out-of-range override is rejected.
+      for (final bad in [
+        jsonEncode({
+          'schema': 2,
+          'evergreen': {
+            'rows': baseRows,
+            'rules': {
+              'Thursday': {
+                'active': true,
+                'trigger': 'weekly',
+                'days': [9],
+                'time': '20:00',
+                'delivery': 'both',
+                'style': 'normal',
+                'action': null,
+              },
+            },
+          },
+          'scheduled': [],
+        }),
+        jsonEncode({
+          'schema': 2,
+          'evergreen': {
+            'rows': baseRows,
+            'overrides': {
+              '99': {'time': '10:00'},
+            },
+          },
+          'scheduled': [],
+        }),
+      ]) {
+        expect(MessageFeed.parse(bad), isNull);
+      }
+    },
+  );
+
+  test('student: local payload preserves allowlisted action route', () {
+    expect(
+      PushDeepLink.resolveFromLocalPayload('student:1799352000000'),
+      '/home?direct=1',
+    );
+    expect(
+      PushDeepLink.resolveFromLocalPayload('student:1799352000000:/holidays'),
+      '/holidays?direct=1',
+    );
+    expect(
+      PushDeepLink.resolveFromLocalPayload('student:1799352000000:https://evil.example'),
+      '/home?direct=1',
+    );
+  });
+
+  testWidgets(
+    'pull-to-refresh on Notifications forces MessageFeed refresh and updates a scheduled announcement',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = AppPreferences(await SharedPreferences.getInstance());
+      String makePayload(String body) => jsonEncode({
+            'schema': 2,
+            'evergreen': {
+              'rows': [
+                for (final key in messages.groups.keys)
+                  [key, 'Tip', 'Evergreen tip'],
+              ],
+            },
+            'scheduled': [
+              {
+                'id': 'refresh_announcement',
+                'schedule': 'date',
+                'dates': ['2026-12-31'],
+                'time': '20:00',
+                'delivery': 'notification',
+                'title': 'Scheduled announcement',
+                'body': body,
+              },
+            ],
+          });
+      await prefs.saveMessageFeed(makePayload('Old Thursday copy'), etag: '"e1"');
+      final forceFlags = <bool>[];
+      final feed = _FakeMessageFeed(prefs, (force) async {
+        forceFlags.add(force);
+        await prefs.saveMessageFeed(
+          makePayload('Ei time ta saber ke dew'),
+          etag: '"e2"',
+        );
+        return true;
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appPreferencesProvider.overrideWithValue(prefs),
+            messageFeedProvider.overrideWithValue(feed),
+            holidaysProvider.overrideWith((_) async => calendar),
+            academicCalendarProvider.overrideWith(
+              (_) async => AcademicCalendar.empty,
+            ),
+            routineClockProvider.overrideWithValue(
+              () => DateTime.utc(2026, 12, 31, 15),
+            ),
+            noticesProvider.overrideWith((_) async => []),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const NotificationsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Old Thursday copy'), findsOneWidget);
+
+      await tester.fling(
+        find.byType(SingleChildScrollView),
+        const Offset(0, 300),
+        1000,
+      );
+      await tester.pumpAndSettle();
+
+      expect(forceFlags, [true]);
+      expect(find.text('Ei time ta saber ke dew'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _FakeMessageFeed extends MessageFeed {
+  _FakeMessageFeed(super.prefs, this._onRefresh);
+
+  final Future<bool> Function(bool force) _onRefresh;
+
+  @override
+  Future<bool> refresh({bool force = false}) => _onRefresh(force);
 }

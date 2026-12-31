@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { encodeMessages, encodeMessagesV2 } from '../cloud/messages.mjs';
+import {
+  DEFAULT_EVERGREEN_RULES,
+  encodeEvergreenRules,
+  encodeMessages,
+  encodeMessagesV2,
+} from '../cloud/messages.mjs';
 
 const rows = [
   ['Occasion', 'Title', 'Message'],
@@ -135,26 +140,6 @@ test('encodeMessagesV2 rejects formulas (even inactive), bad dates, bad actions,
   }
 });
 
-test('date picker keeps the displayed day when a hidden time is noon or later', async () => {
-  const header = [
-    'Active', 'Title', 'Message', 'Delivery', 'Start Date', 'End Date', 'Days', 'Time', 'Style', 'Open',
-  ];
-  const row = [true, 'Join Your Club', 'You can join your favorite club', 'Both',
-    46387.5, '', '', '9:10 PM', 'Important', 'None'];
-  const range = [true, 'Range', 'Date range', 'Notification', 46387.5, 46388.99, '', '9:10 PM', '', ''];
-  const { v2Body } = await encodeMessagesV2(rows, [header, row, range], [
-    header,
-    ['TRUE', ...row.slice(1, 4), '2026-12-31', ...row.slice(5)],
-    ['TRUE', ...range.slice(1, 4), '2026-12-31', '2027-01-01', ...range.slice(6)],
-  ]);
-  const [club, period] = JSON.parse(v2Body).scheduled;
-  assert.deepEqual(club.dates, ['2026-12-31']);
-  assert.equal(club.time, '21:10');
-  assert.equal(club.delivery, 'both');
-  assert.equal(period.startDate, '2026-12-31');
-  assert.equal(period.endDate, '2027-01-01');
-});
-
 test('encodeMessagesV2 supports easy checkbox/date-picker Scheduled layout', async () => {
   const easyHeader = [
     'Active', 'Title', 'Message', 'Delivery', 'Start Date', 'End Date', 'Days', 'Time', 'Style', 'Open',
@@ -238,4 +223,144 @@ test('encodeMessagesV2 supports easy checkbox/date-picker Scheduled layout', asy
   for (const sheet of invalidCases) {
     await assert.rejects(() => encodeMessagesV2(rows, sheet, sheet));
   }
+});
+
+test('encodeMessagesV2 supports organized 8-column Messages, banners, paused rows, and overrides', async () => {
+  const orgHeader = [
+    'Active', 'Category', 'Title', 'Message', 'Time', 'Delivery', 'Style', 'Open',
+  ];
+  const formulaRows = [
+    orgHeader,
+    ['▪ AFTER CLASS — Shown on Home after your last class'],
+    [true, 'After class', 'Doodle', 'Draw one idea.', '', '', '', ''],
+    [false, 'After class', 'Paused tip', 'Should not publish.', '', '', '', ''],
+    [false, '', '', '', '', '', '', ''],
+    [],
+    ['▪ THURSDAY — Weekly evening note'],
+    [false, 'Thursday', 'Paused Thu', 'All Thu rows paused.', '', '', '', ''],
+    ['▪ FRIDAY — Weekend start'],
+    [true, 'Friday', 'Friday Note', 'Check notes.', '10:30 AM', 'Both', 'Important', 'Notices'],
+    ['▪ SATURDAY — Weekend rest'],
+    [true, 'Saturday', 'Sat Walk', 'Take a walk.', 'All day', 'Home Card', 'Celebration', 'None'],
+    ['▪ HOLIDAYS — Campus breaks'],
+    [true, 'Other holiday', '{holiday}', 'Enjoy the break.', '', '', '', ''],
+  ];
+  const formattedRows = formulaRows.map((r) =>
+    r.map((c) => (c === true ? 'TRUE' : c === false ? 'FALSE' : c)),
+  );
+
+  const res = await encodeMessagesV2(
+    formulaRows,
+    null,
+    null,
+    formattedRows,
+    null,
+    null,
+  );
+  const v1 = JSON.parse(res.v1Body);
+  const v2 = JSON.parse(res.v2Body);
+
+  // Active rows + 1 paused mandatory fallback row for Thursday (schema safety).
+  assert.equal(v1.rows.length, 5);
+  assert.deepEqual(v1.rows, v2.evergreen.rows);
+  assert.equal(v2.evergreen.rows.some((r) => r[1] === 'Paused tip'), false);
+  // Thursday had all rows paused -> rule auto-disabled in v2 payload.
+  assert.equal(v2.evergreen.rules.Thursday.active, false);
+  assert.equal(v2.evergreen.rules.Friday.active, true);
+  // Per-row overrides keyed by output index in evergreen.rows.
+  assert.deepEqual(v2.evergreen.overrides, {
+    1: {
+      delivery: 'both',
+      time: '10:30',
+      style: 'important',
+      action: '/notices',
+    },
+    2: {
+      delivery: 'home_card',
+      time: null,
+      style: 'celebration',
+      action: null,
+    },
+  });
+
+  // Formulas rejected even on banner or paused rows.
+  const badBanner = [
+    orgHeader,
+    ['=SUM(A1:A2)'],
+    [true, 'After class', 'T', 'B', '', '', '', ''],
+  ];
+  await assert.rejects(() => encodeMessagesV2(badBanner, null, null, badBanner));
+  const badPaused = [
+    orgHeader,
+    [false, 'After class', '=A1', 'B', '', '', '', ''],
+  ];
+  await assert.rejects(() => encodeMessagesV2(badPaused, null, null, badPaused));
+});
+
+test('encodeEvergreenRules parses all 8 categories, custom times/days, all_days, and rejects invalid rules', () => {
+  const ruleHeader = ['Active', 'Category', 'When', 'Time', 'Delivery', 'Style', 'Open', 'Notes'];
+  const time1930 = (19 * 60 + 30) / 1440;
+  const formulaRows = [
+    ruleHeader,
+    [true, 'After class', 'After last class', '', 'Home Card', 'Normal', 'Routine', 'Default'],
+    [true, 'Thursday', 'Wed, Thu', time1930, 'Notification', 'Normal', 'None', ''],
+    [false, 'Friday', 'Fri', '10:00 AM', 'Both', 'Normal', 'None', 'Paused category'],
+    [true, 'Saturday', 'Sat', '11:00 AM', 'Both', 'Normal', 'None', ''],
+    [true, 'Exam Thursday', 'Exam Thu', '8:00 PM', 'Notification', 'Important', 'Exams', ''],
+    [true, 'Exam Friday', 'Fri', '9:30', 'Both', 'Normal', 'Exams', ''],
+    [true, 'Exam Saturday', 'Sat', '11:00 AM', 'Both', 'Normal', 'Exams', ''],
+    [true, 'Holidays', 'All days', '9:00 AM', 'Both', 'Celebration', 'Holidays', ''],
+  ];
+  const formattedRows = formulaRows.map((r, i) =>
+    i === 2
+      ? ['TRUE', 'Thursday', 'Wed, Thu', '7:30 PM', 'Notification', 'Normal', 'None', '']
+      : r.map((c) => (c === true ? 'TRUE' : c === false ? 'FALSE' : c)),
+  );
+
+  const rules = encodeEvergreenRules(formulaRows, formattedRows);
+  assert.deepEqual(rules['After class'], DEFAULT_EVERGREEN_RULES['After class']);
+  assert.deepEqual(rules.Thursday.days, [3, 4]);
+  assert.equal(rules.Thursday.time, '19:30');
+  assert.equal(rules.Friday.active, false);
+  assert.equal(rules['Exam Thursday'].style, 'important');
+  assert.equal(rules['Exam Thursday'].action, '/exams');
+  assert.equal(rules['Exam Friday'].time, '09:30');
+  assert.equal(rules.Holidays.holidayMode, 'all_days');
+  assert.equal(rules.Holidays.delivery, 'both');
+  assert.equal(rules.Holidays.time, '09:00');
+
+  // Reject bad category, duplicate category, invalid holiday mode, and formulas.
+  const badCases = [
+    [ruleHeader, [true, 'Unknown', 'Fri', '10:00 AM', 'Both', 'Normal', 'None', '']],
+    [
+      ruleHeader,
+      [true, 'Friday', 'Fri', '10:00 AM', 'Both', 'Normal', 'None', ''],
+      [true, 'Friday', 'Fri', '11:00 AM', 'Both', 'Normal', 'None', ''],
+    ],
+    [ruleHeader, [true, 'Holidays', 'Sometimes', '10:00 AM', 'Both', 'Normal', 'None', '']],
+    [ruleHeader, [true, 'Friday', 'Fri', '10:00 AM', 'Both', 'Normal', 'None', '=A1']],
+  ];
+  for (const sheet of badCases) {
+    assert.throws(() => encodeEvergreenRules(sheet, sheet));
+  }
+});
+
+test('date picker keeps the displayed day when a hidden time is noon or later', async () => {
+  const header = [
+    'Active', 'Title', 'Message', 'Delivery', 'Start Date', 'End Date', 'Days', 'Time', 'Style', 'Open',
+  ];
+  const row = [true, 'Join Your Club', 'You can join your favorite club', 'Both',
+    46387.5, '', '', '9:10 PM', 'Important', 'None'];
+  const range = [true, 'Range', 'Date range', 'Notification', 46387.5, 46388.99, '', '9:10 PM', '', ''];
+  const { v2Body } = await encodeMessagesV2(rows, [header, row, range], [
+    header,
+    ['TRUE', ...row.slice(1, 4), '2026-12-31', ...row.slice(5)],
+    ['TRUE', ...range.slice(1, 4), '2026-12-31', '2027-01-01', ...range.slice(6)],
+  ]);
+  const [club, period] = JSON.parse(v2Body).scheduled;
+  assert.deepEqual(club.dates, ['2026-12-31']);
+  assert.equal(club.time, '21:10');
+  assert.equal(club.delivery, 'both');
+  assert.equal(period.startDate, '2026-12-31');
+  assert.equal(period.endDate, '2027-01-01');
 });

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +10,14 @@ import '../../features/exams/domain/exam_models.dart';
 import '../../features/notifications/domain/student_messages.dart';
 import '../../features/shared/domain/models/payment_models.dart';
 import 'notification_channels.dart';
+
+/// Current OS notification permission state for prompting users cleanly.
+enum NotificationPermissionState {
+  enabled,
+  canRequestSystemPrompt,
+  needsSystemSettings,
+  unsupported,
+}
 
 /// A planned local push notification (pure value object for deterministic testing).
 class PlannedExamNotification {
@@ -212,11 +221,17 @@ class _StudentAlert {
       title: notice.message.title,
       body: notice.message.body,
       scheduledAt: notice.at,
-      payload: 'student:${notice.at.millisecondsSinceEpoch}',
+      payload:
+          'student:${notice.at.millisecondsSinceEpoch}'
+          '${notice.action == null ? '' : ':${notice.action}'}',
     ),
-    notice.expiresAt,
+    DateTime(notice.at.year, notice.at.month, notice.at.day + 1),
     NotificationChannels.studentMessages,
-    Priority.defaultPriority,
+    switch (notice.style) {
+      StudentMessageStyle.normal => Priority.defaultPriority,
+      StudentMessageStyle.important => Priority.high,
+      StudentMessageStyle.celebration => Priority.defaultPriority,
+    },
   );
 
   factory _StudentAlert.announcement(ResolvedScheduledMessage message) {
@@ -238,7 +253,7 @@ class _StudentAlert {
   }
 
   static const receiptPrefix = 'student_alert_v1:';
-  static const scheduleVersion = 2;
+  static const scheduleVersion = 3;
   final PlannedExamNotification item;
   final DateTime expiresAt;
   final AndroidNotificationChannel channel;
@@ -412,6 +427,56 @@ class ExamNotificationService {
     );
   }
 
+  static const MethodChannel _platformChannel = MethodChannel(
+    'edu.aust.unofficial.aust_iums/notifications',
+  );
+
+  /// Determines whether notifications are enabled, can be requested with the
+  /// Android runtime prompt, or must be re-enabled in Android App Settings.
+  Future<NotificationPermissionState> getPermissionState({
+    required bool osPromptAttempted,
+  }) async {
+    if (kIsWeb) return NotificationPermissionState.unsupported;
+    try {
+      final status = await _platformChannel.invokeMapMethod<String, dynamic>(
+        'getPermissionStatus',
+      );
+      if (status != null && status['enabled'] is bool) {
+        if (status['enabled'] == true) {
+          return NotificationPermissionState.enabled;
+        }
+        final sdkInt = (status['sdkInt'] as num?)?.toInt() ?? 33;
+        final shouldShowRationale = status['shouldShowRationale'] == true;
+        if (sdkInt < 33 || (osPromptAttempted && !shouldShowRationale)) {
+          return NotificationPermissionState.needsSystemSettings;
+        }
+        return NotificationPermissionState.canRequestSystemPrompt;
+      }
+    } catch (_) {
+      // Fall back to flutter_local_notifications on unsupported/test platforms.
+    }
+
+    final enabled = await areNotificationsEnabled();
+    if (enabled == null) return NotificationPermissionState.unsupported;
+    if (enabled) return NotificationPermissionState.enabled;
+    return osPromptAttempted
+        ? NotificationPermissionState.needsSystemSettings
+        : NotificationPermissionState.canRequestSystemPrompt;
+  }
+
+  /// Opens Android's notification settings screen for Amraust.
+  Future<bool> openNotificationSettings() async {
+    if (kIsWeb) return false;
+    try {
+      return (await _platformChannel.invokeMethod<bool>(
+            'openNotificationSettings',
+          )) ==
+          true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Checks whether OS notifications are currently enabled on Android.
   /// Returns `null` on unsupported/headless test platforms.
   Future<bool?> areNotificationsEnabled() async {
@@ -437,6 +502,23 @@ class ExamNotificationService {
               ? await android.requestExactAlarmsPermission()
               : await android.canScheduleExactNotifications()) ??
           false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Requests Android 13+ notification permission if not yet granted and
+  /// returns `true` when notifications are allowed (or not gated by OS prompt).
+  Future<bool> requestPermission() async {
+    if (kIsWeb) return false;
+    try {
+      if (!_initialized) await initialize();
+      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (androidImpl == null) return true;
+      final granted = await androidImpl.requestNotificationsPermission();
+      if (granted != null) return granted;
+      return (await androidImpl.areNotificationsEnabled()) ?? true;
     } catch (_) {
       return false;
     }
@@ -476,23 +558,6 @@ class ExamNotificationService {
       scheduled = true;
     });
     return scheduled;
-  }
-
-  /// Requests Android 13+ notification permission if not yet granted and
-  /// returns `true` when notifications are allowed (or not gated by OS prompt).
-  Future<bool> requestPermission() async {
-    if (kIsWeb) return false;
-    try {
-      if (!_initialized) await initialize();
-      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
-      if (androidImpl == null) return true;
-      final granted = await androidImpl.requestNotificationsPermission();
-      if (granted != null) return granted;
-      return (await androidImpl.areNotificationsEnabled()) ?? true;
-    } catch (_) {
-      return false;
-    }
   }
 
   /// Resyncs all scheduled exam and quiz notifications cleanly.
@@ -578,9 +643,10 @@ class ExamNotificationService {
     await prefs.reload();
     final pending = await _plugin.pendingNotificationRequests();
     final now = _clock();
-    final today = wantEvergreen ? schedule.activeNoticeAt(now) : null;
+    final today = wantEvergreen ? schedule.noticeOn(now) : null;
     final alerts = <_StudentAlert>[
-      if (today != null) _StudentAlert.evergreen(today),
+      if (today != null && today.showsNotification && !today.at.isAfter(now))
+        _StudentAlert.evergreen(today),
       if (wantAnnouncements)
         for (final item in schedule.activeScheduledNotificationsAt(now))
           _StudentAlert.announcement(item),
@@ -599,7 +665,7 @@ class ExamNotificationService {
       final alert = wanted[request.id];
       if (alert != null &&
           alert.item.scheduledAt.isAfter(now) &&
-              prefs.get(alert.receiptKey) == _StudentAlert.scheduleVersion &&
+          prefs.get(alert.receiptKey) == _StudentAlert.scheduleVersion &&
           request.payload == alert.item.payload &&
           request.title == alert.item.title &&
           request.body == alert.item.body) {
@@ -619,7 +685,7 @@ class ExamNotificationService {
       final item = alert.item;
       if (retained.contains(item.id)) continue;
       final isDue = !item.scheduledAt.isAfter(_clock());
-          if (isDue && prefs.containsKey(alert.receiptKey)) continue;
+      if (isDue && prefs.containsKey(alert.receiptKey)) continue;
       try {
         if (isDue) {
           visible ??= await _visibleNotificationIds();
@@ -648,7 +714,7 @@ class ExamNotificationService {
           );
         }
         // Remember successful schedules and deliveries across app restarts.
-            await prefs.setInt(alert.receiptKey, _StudentAlert.scheduleVersion);
+        await prefs.setInt(alert.receiptKey, _StudentAlert.scheduleVersion);
       } catch (_) {
         // Failed deliveries can be retried on the next sync.
       }

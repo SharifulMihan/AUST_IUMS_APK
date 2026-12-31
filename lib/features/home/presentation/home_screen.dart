@@ -145,10 +145,10 @@ class HomeScreen extends ConsumerWidget {
     final lastSyncedAt = ref.watch(lastSyncedAtProvider);
     final now = ref.watch(todayClockProvider);
     final schedule = ref.watch(studentScheduleProvider);
-    final notice = ref.watch(todaysStudentNoticeProvider);
+    final homeNotice = ref.watch(activeHomeStudentNoticeProvider);
     final studentCards = <Widget>[
-      if (notice != null) ...[
-        StudentNoticeCard(notice),
+      if (homeNotice != null) ...[
+        StudentNoticeCard(homeNotice),
         const SizedBox(height: AmraustSpacing.betweenCards),
       ],
     ];
@@ -421,12 +421,19 @@ class HomeScreen extends ConsumerWidget {
 
               final nextClassHint = _findNextClassHint(allClasses, now, holidayCalendar);
 
+              final afterClassNotice =
+                  homeNotice == null &&
+                          doneToday.isNotEmpty &&
+                          doneToday.length == todayClasses.length
+                      ? schedule?.messages.afterClassNotice(now)
+                      : null;
+              final heroNotice = afterClassNotice != null &&
+                      afterClassNotice.showsOnHomeCard
+                  ? afterClassNotice
+                  : null;
+
               final heroCard = _TodayHeroCard(
-                advice: notice == null &&
-                        doneToday.isNotEmpty &&
-                        doneToday.length == todayClasses.length
-                    ? schedule?.messages.afterClass(now)
-                    : null,
+                adviceNotice: heroNotice,
                 scheduledCards: scheduledHomeCards,
                 ongoingHoliday: ongoingHoliday,
                 currentClass: currentClass,
@@ -897,7 +904,7 @@ class _HomeStatusBanner extends StatelessWidget {
 
 class _TodayHeroCard extends StatefulWidget {
   const _TodayHeroCard({
-    required this.advice,
+    required this.adviceNotice,
     required this.scheduledCards,
     required this.ongoingHoliday,
     required this.currentClass,
@@ -912,7 +919,7 @@ class _TodayHeroCard extends StatefulWidget {
     required this.onActionTap,
   });
 
-  final StudentMessage? advice;
+  final StudentNotice? adviceNotice;
   final List<ResolvedScheduledMessage> scheduledCards;
   final AustHoliday? ongoingHoliday;
   final RoutineClass? currentClass;
@@ -1151,7 +1158,7 @@ class _TodayHeroCardState extends State<_TodayHeroCard> {
     final nextClassHint = widget.nextClassHint;
     final onRoutineTap = widget.onRoutineTap;
     final onHolidayTap = widget.onHolidayTap;
-    final advice = widget.advice;
+    final adviceNotice = widget.adviceNotice;
 
     if (ongoingHoliday != null) {
       final holiday = ongoingHoliday;
@@ -1333,62 +1340,99 @@ class _TodayHeroCardState extends State<_TodayHeroCard> {
         isHoliday: false,
       );
     }
-    final message = advice;
-    if (!routineUnavailable && !isRoutineLoading && message != null) {
+    final notice = adviceNotice;
+    if (!routineUnavailable && !isRoutineLoading && notice != null) {
+      final illustration = studentCardStyle(notice);
+      final background = illustration?.background(context) ?? semantic.card;
+      final (badge, cardColor) = switch (notice.style) {
+        StudentMessageStyle.important => ('Update', semantic.tint),
+        StudentMessageStyle.celebration => ('Special', background),
+        StudentMessageStyle.normal => ('Today', background),
+      };
+      final actionRoute = notice.action;
       return AmraustCard(
         key: const Key('home_today_advice'),
+        color: cardColor,
         radius: AmraustRadii.hero,
         margin: EdgeInsets.zero,
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-        onTap: onRoutineTap,
+        onTap: actionRoute != null
+            ? () => widget.onActionTap(actionRoute)
+            : onRoutineTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const AmraustHighlighterLabel(label: 'Today'),
+                AmraustHighlighterLabel(label: badge),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     headline,
                     textAlign: TextAlign.end,
                     style: AmraustText.style(
-                      size: 15, weight: FontWeight.w500, color: semantic.inkMuted,
+                      size: 15,
+                      weight: FontWeight.w500,
+                      color: semantic.inkMuted,
                     ),
                   ),
                 ),
+                if (illustration != null) ...[
+                  const SizedBox(width: 8),
+                  illustration.illustrationWidget(),
+                ],
               ],
             ),
             const SizedBox(height: 12),
             Text(
-              message.title,
+              notice.message.title,
               style: AmraustText.style(
-                size: 23, weight: FontWeight.w700, height: 1.15, color: semantic.ink,
+                size: 23,
+                weight: FontWeight.w700,
+                height: 1.15,
+                color: semantic.ink,
               ),
             ),
             const SizedBox(height: 5),
             Text(
-              message.body,
+              notice.message.body,
               style: AmraustText.style(
-                size: 16, height: 1.3, color: semantic.inkMuted,
+                size: 16,
+                height: 1.3,
+                color: semantic.inkMuted,
               ),
             ),
             if (nextClassHint != null) ...[
               const SizedBox(height: 14),
-              Row(
-                children: [
-                  AmraustIcon('routine-calendar', size: 17, color: semantic.action),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      nextClassHint,
-                      style: AmraustText.style(
-                        size: 15, weight: FontWeight.w600, height: 1.25, color: semantic.action,
+              InkWell(
+                borderRadius: BorderRadius.circular(AmraustRadii.tile),
+                onTap: onRoutineTap,
+                child: Row(
+                  children: [
+                    AmraustIcon(
+                      'routine-calendar',
+                      size: 17,
+                      color: semantic.action,
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        nextClassHint,
+                        style: AmraustText.style(
+                          size: 15,
+                          weight: FontWeight.w600,
+                          height: 1.25,
+                          color: semantic.action,
+                        ),
                       ),
                     ),
-                  ),
-                  AmraustIcon('chevron-right', size: 17, color: semantic.action),
-                ],
+                    AmraustIcon(
+                      'chevron-right',
+                      size: 17,
+                      color: semantic.action,
+                    ),
+                  ],
+                ),
               ),
             ],
           ],

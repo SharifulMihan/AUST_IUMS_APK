@@ -284,41 +284,66 @@ class NotificationsScreen extends ConsumerWidget {
           children: [
             header,
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(
-                  AmraustSpacing.pageSide,
-                  8,
-                  AmraustSpacing.pageSide,
-                  28,
-                ),
-                child: isLargeTablet
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: noticesSection),
-                          const SizedBox(width: 24),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                clubsSection,
-                                const SizedBox(height: 24),
-                                updatesSection,
-                              ],
+              child: RefreshIndicator(
+                onRefresh: () async {
+                  final feed = ref.read(messageFeedProvider);
+                  Future<void>? messageRefresh;
+                  if (feed != null) {
+                    messageRefresh = feed
+                        .refresh(force: true)
+                        .timeout(const Duration(seconds: 4))
+                        .then((changed) {
+                      if (changed && context.mounted) {
+                        ref.invalidate(studentMessagesProvider);
+                      }
+                    }).catchError((_) {});
+                  }
+                  ref.invalidate(noticesProvider);
+                  ref.invalidate(clubPostsProvider);
+                  try {
+                    await Future.wait([
+                      ?messageRefresh,
+                      ref.read(noticesProvider.future),
+                    ]);
+                  } catch (_) {}
+                },
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(
+                    AmraustSpacing.pageSide,
+                    8,
+                    AmraustSpacing.pageSide,
+                    28,
+                  ),
+                  child: isLargeTablet
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: noticesSection),
+                            const SizedBox(width: 24),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  clubsSection,
+                                  const SizedBox(height: 24),
+                                  updatesSection,
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          noticesSection,
-                          const SizedBox(height: 24),
-                          clubsSection,
-                          const SizedBox(height: 24),
-                          updatesSection,
-                        ],
-                      ),
+                          ],
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            noticesSection,
+                            const SizedBox(height: 24),
+                            clubsSection,
+                            const SizedBox(height: 24),
+                            updatesSection,
+                          ],
+                        ),
+                ),
               ),
             ),
           ],

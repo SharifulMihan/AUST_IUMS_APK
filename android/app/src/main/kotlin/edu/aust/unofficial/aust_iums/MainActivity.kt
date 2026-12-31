@@ -1,5 +1,6 @@
 package edu.aust.unofficial.aust_iums
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -9,6 +10,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -23,6 +26,7 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val UPDATE_CHANNEL = "edu.aust.unofficial.aust_iums/app_updater"
         private const val SECURITY_CHANNEL = "edu.aust.unofficial.aust_iums/security"
+        private const val NOTIFICATIONS_CHANNEL = "edu.aust.unofficial.aust_iums/notifications"
         private const val UPDATES_SUBDIR = "apk_updates"
         private const val UPDATE_FILE_MAX_AGE_MS = 24L * 60 * 60 * 1000
     }
@@ -83,6 +87,72 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler(::handleUpdateMethodCall)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SECURITY_CHANNEL)
             .setMethodCallHandler(::handleSecurityMethodCall)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFICATIONS_CHANNEL)
+            .setMethodCallHandler(::handleNotificationsMethodCall)
+    }
+
+    private fun handleNotificationsMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "getPermissionStatus" -> {
+                val enabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+                val shouldShowRationale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ActivityCompat.shouldShowRequestPermissionRationale(
+                        this,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    )
+                } else {
+                    false
+                }
+                result.success(
+                    mapOf(
+                        "sdkInt" to Build.VERSION.SDK_INT,
+                        "enabled" to enabled,
+                        "shouldShowRationale" to shouldShowRationale,
+                    ),
+                )
+            }
+
+            "openNotificationSettings" -> {
+                result.success(openAppNotificationSettings())
+            }
+
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun openAppNotificationSettings(): Boolean {
+        val notificationIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent("android.settings.APP_NOTIFICATION_SETTINGS").apply {
+                putExtra("app_package", packageName)
+                putExtra("app_uid", applicationInfo.uid)
+            }
+        }
+        return try {
+            startActivity(notificationIntent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            openAppDetailsSettings()
+        } catch (_: SecurityException) {
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun openAppDetailsSettings(): Boolean {
+        val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+        }
+        return try {
+            startActivity(detailsIntent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

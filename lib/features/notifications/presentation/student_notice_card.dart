@@ -115,6 +115,15 @@ class StudentCardStyle {
   final String illustration;
   final Color light;
   final Color dark;
+
+  Color background(BuildContext context) => context.isDarkMode ? dark : light;
+
+  Widget illustrationWidget() => SvgPicture.asset(
+    'assets/icons/$illustration.svg',
+    width: 70,
+    height: 64,
+    excludeFromSemantics: true,
+  );
 }
 
 /// Match calendar names independently of the rotating greeting text.
@@ -244,16 +253,9 @@ StudentCardStyle holidayCardStyle(String? name) {
   };
 }
 
-/// A quiet note for today, without an unread badge or a history to clear.
-class StudentNoticeCard extends StatelessWidget {
-  const StudentNoticeCard(this.notice, {super.key});
-
-  final StudentNotice notice;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.semantic;
-    final style = switch (notice.occasion) {
+StudentCardStyle? studentCardStyle(StudentNotice notice) =>
+    switch (notice.occasion) {
+      StudentOccasion.afterClass => null,
       StudentOccasion.thursday => const StudentCardStyle(
         'thursday-adda',
         Color(0xFFFFF2D9),
@@ -269,19 +271,45 @@ class StudentNoticeCard extends StatelessWidget {
         Color(0xFFE6F2FF),
         Color(0xFF192634),
       ),
-      StudentOccasion.holiday => holidayCardStyle(notice.holidayName),
+      StudentOccasion.holiday => holidayCardStyle(notice.category),
+    };
+
+/// A quiet note for today, with an optional action from the message rules.
+class StudentNoticeCard extends StatelessWidget {
+  const StudentNoticeCard(this.notice, {super.key});
+
+  final StudentNotice notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.semantic;
+    final style = studentCardStyle(notice);
+    final action = notice.action;
+    final badge = switch (notice.style) {
+      StudentMessageStyle.normal => null,
+      StudentMessageStyle.important => 'Update',
+      StudentMessageStyle.celebration => 'Special',
     };
 
     return AmraustCard(
-      color: context.isDarkMode ? style.dark : style.light,
+      color: notice.style == StudentMessageStyle.important
+          ? colors.tint
+          : style?.background(context),
       margin: EdgeInsets.zero,
       padding: const EdgeInsets.fromLTRB(20, 16, 16, 16),
+      onTap: action == null
+          ? null
+          : () => openStudentMessageRoute(context, action),
       child: Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (badge != null) ...[
+                  AmraustHighlighterLabel(label: badge),
+                  const SizedBox(height: 8),
+                ],
                 Text(
                   notice.message.title,
                   style: AmraustText.style(
@@ -300,16 +328,24 @@ class StudentNoticeCard extends StatelessWidget {
                     color: Color.lerp(colors.ink, colors.inkMuted, 0.65),
                   ),
                 ),
+                if (action != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    studentMessageActionLabel(action),
+                    style: AmraustText.style(
+                      size: 14,
+                      weight: FontWeight.w600,
+                      color: colors.action,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          SvgPicture.asset(
-            'assets/icons/${style.illustration}.svg',
-            width: 70,
-            height: 64,
-            excludeFromSemantics: true,
-          ),
+          if (style != null) ...[
+            const SizedBox(width: 12),
+            style.illustrationWidget(),
+          ],
         ],
       ),
     );
@@ -333,11 +369,7 @@ class ScheduledAnnouncementCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final semantic = context.semantic;
     final (icon, badge, cardColor) = switch (message.style) {
-      StudentMessageStyle.important => (
-        'announcement',
-        'Update',
-        semantic.tint,
-      ),
+      StudentMessageStyle.important => ('announcement', 'Update', semantic.tint),
       StudentMessageStyle.celebration => ('sun', 'Special', semantic.card),
       StudentMessageStyle.normal => ('routine-calendar', null, semantic.card),
     };

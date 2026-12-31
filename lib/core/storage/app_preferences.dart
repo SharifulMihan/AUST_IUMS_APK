@@ -166,6 +166,8 @@ class AppPreferences {
   static const String _keyCachedCurrentTermId = 'cached_current_term_id_v1';
   static const String _keyNotificationPromptShown =
       'notification_prompt_shown_v1';
+  static const String _keyNotificationOsPromptAttempted =
+      'notification_os_prompt_attempted_v1';
   static const String _keyNotifNotices = 'notif_notices_enabled_v1';
   static const String _keyNotifQuizzes = 'notif_quizzes_enabled_v1';
   static const String _keyNotifPayments = 'notif_payments_enabled_v1';
@@ -584,6 +586,13 @@ class AppPreferences {
 
   Future<void> setNotificationPromptShown(bool shown) async {
     await _prefs.setBool(_keyNotificationPromptShown, shown);
+  }
+
+  bool get notificationOsPromptAttempted =>
+      _prefs.getBool(_keyNotificationOsPromptAttempted) ?? false;
+
+  Future<void> setNotificationOsPromptAttempted(bool attempted) async {
+    await _prefs.setBool(_keyNotificationOsPromptAttempted, attempted);
   }
 
   // ── Notification Category Preferences & FCM Topic State ───────────────────

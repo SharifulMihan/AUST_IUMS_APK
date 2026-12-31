@@ -1,4 +1,5 @@
-// Only literal text from Messages A:C and validated Scheduled A:J is public.
+// Only literal text from Messages (A:C legacy or A:H organized), Message Rules A:H,
+// and validated Scheduled A:J is public.
 // Read formula values first so formulas cannot leak values from other tabs.
 
 const MANDATORY_EVERGREEN_GROUPS = [
@@ -7,6 +8,125 @@ const MANDATORY_EVERGREEN_GROUPS = [
   'Friday',
   'Saturday',
   'Other holiday',
+];
+
+export const EVERGREEN_CATEGORIES = [
+  'After class',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Exam Thursday',
+  'Exam Friday',
+  'Exam Saturday',
+  'Holidays',
+];
+
+export const DEFAULT_EVERGREEN_RULES = {
+  'After class': {
+    active: true,
+    trigger: 'after_class',
+    days: [1, 2, 3, 4, 7],
+    time: null,
+    delivery: 'home_card',
+    style: 'normal',
+    action: '/routine',
+    holidayMode: null,
+  },
+  Thursday: {
+    active: true,
+    trigger: 'weekly',
+    days: [4],
+    time: '20:00',
+    delivery: 'both',
+    style: 'normal',
+    action: null,
+    holidayMode: null,
+  },
+  Friday: {
+    active: true,
+    trigger: 'weekly',
+    days: [5],
+    time: '10:00',
+    delivery: 'both',
+    style: 'normal',
+    action: null,
+    holidayMode: null,
+  },
+  Saturday: {
+    active: true,
+    trigger: 'weekly',
+    days: [6],
+    time: '11:00',
+    delivery: 'both',
+    style: 'normal',
+    action: null,
+    holidayMode: null,
+  },
+  'Exam Thursday': {
+    active: true,
+    trigger: 'exam_weekly',
+    days: [4],
+    time: '20:00',
+    delivery: 'both',
+    style: 'normal',
+    action: '/exams',
+    holidayMode: null,
+  },
+  'Exam Friday': {
+    active: true,
+    trigger: 'exam_weekly',
+    days: [5],
+    time: '10:00',
+    delivery: 'both',
+    style: 'normal',
+    action: '/exams',
+    holidayMode: null,
+  },
+  'Exam Saturday': {
+    active: true,
+    trigger: 'exam_weekly',
+    days: [6],
+    time: '11:00',
+    delivery: 'both',
+    style: 'normal',
+    action: '/exams',
+    holidayMode: null,
+  },
+  Holidays: {
+    active: true,
+    trigger: 'holiday',
+    days: [],
+    time: '10:00',
+    delivery: 'both',
+    style: 'celebration',
+    action: '/holidays',
+    holidayMode: 'first_day',
+  },
+};
+
+const EVERGREEN_CATEGORY_BY_LOWER = new Map(
+  EVERGREEN_CATEGORIES.map((name) => [name.toLowerCase(), name]),
+);
+
+const ORGANIZED_MESSAGES_HEADERS = [
+  'active',
+  'category',
+  'title',
+  'message',
+  'time',
+  'delivery',
+  'style',
+  'open',
+];
+
+const MESSAGE_RULES_HEADERS = [
+  'active',
+  'category',
+  'when',
+  'time',
+  'delivery',
+  'style',
+  'open',
 ];
 
 const LEGACY_SCHEDULED_HEADERS = [
@@ -648,20 +768,412 @@ export async function encodeScheduledRows(formulaValues, formattedValues) {
   return scheduled;
 }
 
+function cloneDefaultEvergreenRules() {
+  return Object.fromEntries(
+    EVERGREEN_CATEGORIES.map((name) => [
+      name,
+      {
+        ...DEFAULT_EVERGREEN_RULES[name],
+        days: [...DEFAULT_EVERGREEN_RULES[name].days],
+      },
+    ]),
+  );
+}
+
+function detectMessagesLayout(headerRow) {
+  if (
+    headerRow.length === 3 &&
+    headerRow[0] === 'occasion' &&
+    headerRow[1] === 'title' &&
+    headerRow[2] === 'message'
+  ) {
+    return 'legacy';
+  }
+  if (
+    headerRow.length === 8 &&
+    ORGANIZED_MESSAGES_HEADERS.every((expected, i) => {
+      const actual = headerRow[i];
+      if (i === 1) return actual === 'category' || actual === 'occasion';
+      if (i === 7) return actual === 'open' || actual === 'action';
+      return actual === expected;
+    })
+  ) {
+    return 'organized';
+  }
+  return null;
+}
+
+function parseRuleTime(rawFormula, rawFormatted, delivery, rowLabel) {
+  const text = asCellText(rawFormula, rawFormatted);
+  const lower = text.toLowerCase().replace(/\s+/g, ' ');
+  const isEmpty =
+    (rawFormula === undefined || rawFormula === null || rawFormula === '') &&
+    text === '';
+  if (
+    isEmpty ||
+    lower === 'all day' ||
+    lower === 'all-day' ||
+    lower === 'anytime' ||
+    lower === 'after class' ||
+    lower === 'after last class'
+  ) {
+    return null;
+  }
+  return parseTime(rawFormula, rawFormatted, delivery, rowLabel);
+}
+
+export function encodeEvergreenRules(formulaValues, formattedValues = null) {
+  if (formulaValues == null) return null;
+  if (!Array.isArray(formulaValues) || formulaValues.length === 0) {
+    throw Error('Check Message Rules headers');
+  }
+  const headerRow = formulaValues[0].map((v) =>
+    String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' '),
+  );
+  const headerValid =
+    (headerRow.length === 7 || (headerRow.length === 8 && headerRow[7] === 'notes')) &&
+    MESSAGE_RULES_HEADERS.every((expected, i) => {
+      const actual = headerRow[i];
+      if (i === 6) return actual === 'open' || actual === 'action';
+      return actual === expected;
+    });
+  if (!headerValid) {
+    throw Error('Check Message Rules headers');
+  }
+
+  const formatted = Array.isArray(formattedValues)
+    ? formattedValues
+    : formulaValues;
+  const rules = cloneDefaultEvergreenRules();
+  const seenCategories = new Set();
+
+  for (let index = 1; index < formulaValues.length; index++) {
+    const fRow = Array.isArray(formulaValues[index]) ? formulaValues[index] : [];
+    const vRow = Array.isArray(formatted[index]) ? formatted[index] : fRow;
+    const rowLabel = `Message Rules row ${index + 1}`;
+
+    for (const cell of fRow) {
+      if (isFormula(cell)) {
+        throw Error(`Formula not allowed in ${rowLabel}`);
+      }
+    }
+
+    const rowBlank = [0, 1, 2, 3, 4, 5, 6, 7].every(
+      (col) => !hasCellValue(fRow[col], vRow[col]),
+    );
+    if (rowBlank) continue;
+
+    const restBlank = [1, 2, 3, 4, 5, 6, 7].every(
+      (col) => !hasCellValue(fRow[col], vRow[col]),
+    );
+    if (
+      restBlank &&
+      (fRow[0] === false || asCellText(fRow[0], vRow[0]).toLowerCase() === 'false')
+    ) {
+      continue;
+    }
+
+    const active = parseActive(fRow[0], vRow[0], rowLabel);
+    const categoryText = asCellText(fRow[1], vRow[1]);
+    const category = EVERGREEN_CATEGORY_BY_LOWER.get(
+      categoryText.toLowerCase().replace(/\s+/g, ' '),
+    );
+    if (!category) {
+      throw Error(`${rowLabel}: invalid Category "${categoryText}"`);
+    }
+    if (seenCategories.has(category)) {
+      throw Error(`Duplicate Message Rules category "${category}"`);
+    }
+    seenCategories.add(category);
+
+    const baseRule = DEFAULT_EVERGREEN_RULES[category];
+    const whenText = asCellText(fRow[2], vRow[2]);
+    const whenLower = whenText.toLowerCase().replace(/\s+/g, ' ');
+    let trigger = baseRule.trigger;
+    let days = [...baseRule.days];
+    let holidayMode = baseRule.holidayMode;
+
+    if (category === 'After class') {
+      trigger = 'after_class';
+      holidayMode = null;
+      if (
+        whenLower === '' ||
+        whenLower === 'after class' ||
+        whenLower === 'after last class' ||
+        whenLower === 'class days'
+      ) {
+        days = [1, 2, 3, 4, 7];
+      } else {
+        days = parseDaysList(fRow[2], vRow[2], rowLabel).days;
+      }
+    } else if (category === 'Holidays') {
+      trigger = 'holiday';
+      days = [];
+      if (
+        whenLower === '' ||
+        whenLower === 'first day' ||
+        whenLower === 'first day only' ||
+        whenLower === 'holiday start' ||
+        whenLower === 'start'
+      ) {
+        holidayMode = 'first_day';
+      } else if (
+        whenLower === 'all days' ||
+        whenLower === 'all holiday days' ||
+        whenLower === 'every day' ||
+        whenLower === 'everyday' ||
+        whenLower === 'daily'
+      ) {
+        holidayMode = 'all_days';
+      } else {
+        throw Error(
+          `${rowLabel}: invalid holiday When "${whenText}" (use First day or All days)`,
+        );
+      }
+    } else if (category.startsWith('Exam ')) {
+      trigger = 'exam_weekly';
+      holidayMode = null;
+      const stripped = whenText.replace(/^exam\s+/i, '').trim();
+      days = parseDaysList(null, stripped, rowLabel).days;
+    } else {
+      trigger = 'weekly';
+      holidayMode = null;
+      days = parseDaysList(fRow[2], vRow[2], rowLabel).days;
+    }
+
+    const delivery = parseDelivery(asCellText(fRow[4], vRow[4]), rowLabel);
+    const time = parseRuleTime(fRow[3], vRow[3], delivery, rowLabel);
+    const styleText = asCellText(fRow[5], vRow[5]).toLowerCase() || 'normal';
+    if (!ALLOWED_STYLES.has(styleText)) {
+      throw Error(
+        `${rowLabel}: invalid Style "${styleText}" (use Normal, Important, or Celebration)`,
+      );
+    }
+    const action = parseAction(fRow[6], vRow[6], rowLabel);
+
+    rules[category] = {
+      active,
+      trigger,
+      days,
+      time,
+      delivery,
+      style: styleText,
+      action,
+      holidayMode,
+    };
+  }
+
+  return rules;
+}
+
+function encodeEvergreenMessages(formulaValues, formattedValues = null) {
+  if (!Array.isArray(formulaValues) || formulaValues.length === 0) {
+    throw Error('Check Messages headers');
+  }
+  const headerRow = formulaValues[0].map((v) =>
+    String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' '),
+  );
+  const layout = detectMessagesLayout(headerRow);
+  if (!layout) {
+    throw Error('Check Messages headers');
+  }
+
+  if (layout === 'legacy') {
+    const v1Parsed = JSON.parse(encodeMessages(formulaValues));
+    return {
+      rows: v1Parsed.rows,
+      overrides: {},
+      pausedMandatoryGroups: new Set(),
+      allHolidaysPaused: false,
+      layout: 'legacy',
+    };
+  }
+
+  const formatted = Array.isArray(formattedValues)
+    ? formattedValues
+    : formulaValues;
+  const rows = [];
+  const groups = new Set();
+  const overrides = {};
+  const pausedByGroup = new Map();
+  let activeHolidayRows = 0;
+  let pausedHolidayRows = 0;
+
+  for (let index = 1; index < formulaValues.length; index++) {
+    const fRow = Array.isArray(formulaValues[index]) ? formulaValues[index] : [];
+    const vRow = Array.isArray(formatted[index]) ? formatted[index] : fRow;
+    const rowLabel = `Messages row ${index + 1}`;
+
+    // Formula guard applies to every cell of every row (banners, spacers, paused).
+    for (const cell of fRow) {
+      if (isFormula(cell)) {
+        throw Error(`Formula not allowed in ${rowLabel}`);
+      }
+    }
+
+    const restBlank = [1, 2, 3, 4, 5, 6, 7].every(
+      (col) => !hasCellValue(fRow[col], vRow[col]),
+    );
+    if (restBlank) {
+      // Blank spacer rows, blank ready-to-add rows, and visual section banners.
+      continue;
+    }
+
+    const active = parseActive(fRow[0], vRow[0], rowLabel);
+    const rawCat = fRow[1];
+    const rawTitle = fRow[2];
+    const rawMsg = fRow[3];
+    if (
+      typeof rawCat !== 'string' ||
+      typeof rawTitle !== 'string' ||
+      typeof rawMsg !== 'string'
+    ) {
+      throw Error(`Check Messages row ${index + 1}`);
+    }
+    const category = rawCat.trim();
+    const title = rawTitle.trim();
+    const message = rawMsg.trim();
+    if (
+      !category ||
+      category.length > 160 ||
+      !title ||
+      title.length > 100 ||
+      !message ||
+      message.length > 300
+    ) {
+      throw Error(`Check Messages row ${index + 1}`);
+    }
+
+    const overrideObj = {};
+    if (hasCellValue(fRow[5], vRow[5])) {
+      overrideObj.delivery = parseDelivery(asCellText(fRow[5], vRow[5]), rowLabel);
+    }
+    if (hasCellValue(fRow[4], vRow[4])) {
+      const timeText = asCellText(fRow[4], vRow[4]);
+      const timeLower = timeText.toLowerCase().replace(/\s+/g, ' ');
+      if (
+        timeLower === 'all day' ||
+        timeLower === 'all-day' ||
+        timeLower === 'anytime' ||
+        timeLower === 'after class' ||
+        timeLower === 'after last class'
+      ) {
+        overrideObj.time = null;
+      } else {
+        overrideObj.time = parseTime(
+          fRow[4],
+          vRow[4],
+          overrideObj.delivery ?? 'both',
+          rowLabel,
+        );
+      }
+    }
+    if (hasCellValue(fRow[6], vRow[6])) {
+      const styleText = asCellText(fRow[6], vRow[6]).toLowerCase();
+      if (!ALLOWED_STYLES.has(styleText)) {
+        throw Error(
+          `${rowLabel}: invalid Style "${styleText}" (use Normal, Important, or Celebration)`,
+        );
+      }
+      overrideObj.style = styleText;
+    }
+    if (hasCellValue(fRow[7], vRow[7])) {
+      overrideObj.action = parseAction(fRow[7], vRow[7], rowLabel);
+    }
+
+    const isHolidayGroup =
+      !['After class', 'Thursday', 'Friday', 'Saturday', 'Exam Thursday', 'Exam Friday', 'Exam Saturday'].includes(category);
+
+    if (!active) {
+      if (isHolidayGroup) pausedHolidayRows += 1;
+      if (!pausedByGroup.has(category)) pausedByGroup.set(category, []);
+      pausedByGroup.get(category).push([category, title, message]);
+      continue;
+    }
+
+    if (isHolidayGroup) activeHolidayRows += 1;
+    const rowIndex = rows.length;
+    groups.add(category);
+    rows.push([category, title, message]);
+    if (Object.keys(overrideObj).length > 0) {
+      overrides[String(rowIndex)] = overrideObj;
+    }
+  }
+
+  const pausedMandatoryGroups = new Set();
+  for (const key of MANDATORY_EVERGREEN_GROUPS) {
+    if (!groups.has(key)) {
+      const fallback = pausedByGroup.get(key);
+      if (fallback?.length) {
+        // Keep one paused row strictly for v1/old-v2 schema safety; v2 rules disable it.
+        groups.add(key);
+        rows.push(fallback[0]);
+        if (key !== 'Other holiday') {
+          pausedMandatoryGroups.add(key);
+        }
+      } else {
+        throw Error('Missing Messages group ' + key);
+      }
+    }
+  }
+
+  const allHolidaysPaused = activeHolidayRows === 0 && pausedHolidayRows > 0;
+  return {
+    rows,
+    overrides,
+    pausedMandatoryGroups,
+    allHolidaysPaused,
+    layout: 'organized',
+  };
+}
+
 export async function encodeMessagesV2(
   evergreenFormulaValues,
   scheduledFormulaValues,
   scheduledFormattedValues,
+  evergreenFormattedValues = null,
+  rulesFormulaValues = null,
+  rulesFormattedValues = null,
 ) {
-  const v1Body = encodeMessages(evergreenFormulaValues);
-  const v1Parsed = JSON.parse(v1Body);
+  const evergreen = encodeEvergreenMessages(
+    evergreenFormulaValues,
+    evergreenFormattedValues,
+  );
+  const v1Body = JSON.stringify({ schema: 1, rows: evergreen.rows });
+  if (v1Body.length > MAX_PAYLOAD_BYTES) {
+    throw Error('Messages too large');
+  }
   const scheduled = await encodeScheduledRows(
     scheduledFormulaValues,
     scheduledFormattedValues,
   );
+
+  let rules = encodeEvergreenRules(rulesFormulaValues, rulesFormattedValues);
+  if (
+    rules === null &&
+    (evergreen.pausedMandatoryGroups.size > 0 || evergreen.allHolidaysPaused)
+  ) {
+    rules = cloneDefaultEvergreenRules();
+  }
+  if (rules !== null) {
+    for (const key of evergreen.pausedMandatoryGroups) {
+      if (Object.hasOwn(rules, key)) {
+        rules[key] = { ...rules[key], active: false };
+      }
+    }
+    if (evergreen.allHolidaysPaused && Object.hasOwn(rules, 'Holidays')) {
+      rules.Holidays = { ...rules.Holidays, active: false };
+    }
+  }
+
+  const hasOverrides = Object.keys(evergreen.overrides).length > 0;
   const v2Body = JSON.stringify({
     schema: 2,
-    evergreen: { rows: v1Parsed.rows },
+    evergreen: {
+      rows: evergreen.rows,
+      ...(rules !== null ? { rules } : {}),
+      ...(hasOverrides ? { overrides: evergreen.overrides } : {}),
+    },
     scheduled,
   });
   if (v2Body.length > MAX_PAYLOAD_BYTES) {

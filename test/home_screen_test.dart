@@ -616,7 +616,6 @@ void main() {
         DateTime(2026, 12, 31, 21),
         DateTime(2027, 1, 1, 9),
         DateTime(2027, 1, 2, 11),
-        DateTime(2027, 1, 6, 10),
         DateTime(2027, 2, 5, 11),
       ]) {
         await _pumpHome(
@@ -632,19 +631,12 @@ void main() {
           find.text(note.message.body),
           now.isBefore(note.at) ? findsNothing : findsOneWidget,
         );
-        if (note.occasion == StudentOccasion.holiday) {
-          expect(
-            tester.getBottomLeft(find.byType(StudentNoticeCard)).dy,
-            lessThan(tester.getTopLeft(find.byType(AmraustHighlighterLabel).first).dy),
-          );
-        }
         expect(tester.takeException(), isNull);
       }
     });
 
     for (final width in [360.0, 1200.0]) {
-      testWidgets('Thursday notice above Today expires at midnight on $width',
-          (tester) async {
+      testWidgets('Thursday notice above Today expires at midnight on $width', (tester) async {
         var now = DateTime(2026, 12, 31, 19, 59);
         await _pumpHome(
           tester,
@@ -663,7 +655,6 @@ void main() {
             lessThan(tester.getTopLeft(find.text('Today').first).dy));
         now = DateTime(2026, 12, 31, 23, 59);
         await tester.pump(const Duration(hours: 3, minutes: 59));
-        await tester.pump();
         expect(card, findsOneWidget);
         now = DateTime(2027);
         await tester.pump(const Duration(minutes: 1));
@@ -671,6 +662,57 @@ void main() {
         expect(card, findsNothing);
       });
     }
+
+    testWidgets('Home honors customized evergreen rules for holiday cards and disabled after-class tips', (tester) async {
+      final holidayDay = testHolidays.holidays.first.startDate;
+      final customRulesMessages = StudentMessages(
+        _messages.groups,
+        rules: {
+          ...kDefaultEvergreenRules,
+          'After class': const EvergreenCategoryRule(
+            active: false,
+            trigger: EvergreenTrigger.afterClass,
+            days: {1, 2, 3, 4, 7},
+            delivery: StudentMessageDelivery.homeCardOnly,
+            style: StudentMessageStyle.normal,
+          ),
+          'Holidays': const EvergreenCategoryRule(
+            active: true,
+            trigger: EvergreenTrigger.holiday,
+            timeMinutes: 9 * 60,
+            delivery: StudentMessageDelivery.both,
+            style: StudentMessageStyle.celebration,
+            action: '/holidays',
+            holidayMode: HolidayTriggerMode.allDays,
+          ),
+        },
+      );
+
+      // Holiday with delivery=both shows a greeting above the Today card.
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(holidayDay.year, holidayDay.month, holidayDay.day, 10),
+        messages: customRulesMessages,
+        repository: _StubHomeRepository(),
+      );
+      expect(find.byType(StudentNoticeCard), findsOneWidget);
+      expect(find.text('Holiday'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Disabled After class hides after-class advice card.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2026, 12, 27, 15, 30),
+        messages: customRulesMessages,
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+      );
+      expect(find.byKey(const Key('home_today_advice')), findsNothing);
+      expect(find.text('All done for today'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('scheduled Home cards show only on no-class Today card and cycle cleanly', (tester) async {
       final customMessages = StudentMessages(

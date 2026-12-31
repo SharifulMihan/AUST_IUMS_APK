@@ -353,6 +353,11 @@
         "Wishing you a peaceful Shab-e-Meraj. Take a little quiet time for yourself and your loved ones."
       ],
       [
+        "Shab-e-Meraj",
+        "Shab-e-Meraj",
+        "May Shab-e-Meraj bring you comfort and hope. Wishing you and your family a peaceful break."
+      ],
+      [
         "Shab-e-Barat",
         "Shab-e-Barat",
         "May Shab-e-Barat bring you peace. If someone’s been on your mind, send them a kind word."
@@ -443,16 +448,93 @@
         "Wishing you a warm Christmas. Save a slice of cake for the friend who always arrives late."
       ],
       [
-        "Shab-e-Meraj",
-        "Shab-e-Meraj",
-        "May Shab-e-Meraj bring you comfort and hope. Wishing you and your family a peaceful break."
-      ],
-      [
         "Other holiday",
         "{holiday}",
         "Hope you get a little time to slow down today. Maybe call someone you’ve been meaning to catch up with."
       ]
-    ]
+    ],
+    "rules": {
+      "After class": {
+        "active": true,
+        "trigger": "after_class",
+        "days": [1, 2, 3, 4, 7],
+        "time": null,
+        "delivery": "home_card",
+        "style": "normal",
+        "action": "/routine",
+        "holidayMode": null
+      },
+      "Thursday": {
+        "active": true,
+        "trigger": "weekly",
+        "days": [4],
+        "time": "20:00",
+        "delivery": "both",
+        "style": "normal",
+        "action": null,
+        "holidayMode": null
+      },
+      "Friday": {
+        "active": true,
+        "trigger": "weekly",
+        "days": [5],
+        "time": "10:00",
+        "delivery": "both",
+        "style": "normal",
+        "action": null,
+        "holidayMode": null
+      },
+      "Saturday": {
+        "active": true,
+        "trigger": "weekly",
+        "days": [6],
+        "time": "11:00",
+        "delivery": "both",
+        "style": "normal",
+        "action": null,
+        "holidayMode": null
+      },
+      "Exam Thursday": {
+        "active": true,
+        "trigger": "exam_weekly",
+        "days": [4],
+        "time": "20:00",
+        "delivery": "both",
+        "style": "normal",
+        "action": "/exams",
+        "holidayMode": null
+      },
+      "Exam Friday": {
+        "active": true,
+        "trigger": "exam_weekly",
+        "days": [5],
+        "time": "10:00",
+        "delivery": "both",
+        "style": "normal",
+        "action": "/exams",
+        "holidayMode": null
+      },
+      "Exam Saturday": {
+        "active": true,
+        "trigger": "exam_weekly",
+        "days": [6],
+        "time": "11:00",
+        "delivery": "both",
+        "style": "normal",
+        "action": "/exams",
+        "holidayMode": null
+      },
+      "Holidays": {
+        "active": true,
+        "trigger": "holiday",
+        "days": [],
+        "time": "10:00",
+        "delivery": "both",
+        "style": "celebration",
+        "action": "/holidays",
+        "holidayMode": "first_day"
+      }
+    }
   },
   "scheduled": []
 }
