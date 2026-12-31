@@ -71,6 +71,27 @@ class RoutineScheduleTest {
         assertEquals(time(1445), overnight.plan(start.plusDays(1), null).next)
     }
 
+    @Test fun nextDaysEarlyAlertTakesOverAsSoonAsLateClassEnds() {
+        val late = lecture.copy(start = 1390, end = 1440)
+        val early = second.copy(day = 3, start = 3, end = 53)
+        val schedule = RoutineSchedule(listOf(late, early), emptyList())
+        val beforeMidnight = schedule.plan(start.plusMinutes(1439), null)
+        assertEquals(late, beforeMidnight.card!!.focus)
+        assertEquals(time(1440), beforeMidnight.next)
+
+        val afterMidnight = schedule.plan(start.plusDays(1), null)
+        assertEquals(monday.plusDays(1), afterMidnight.card!!.date)
+        assertEquals(early, afterMidnight.card.focus)
+        assertEquals("Starts soon", afterMidnight.card.status)
+        assertEquals(time(1443), afterMidnight.next)
+
+        val holiday = monday.plusDays(1)
+        val closed = RoutineSchedule(listOf(late, early), listOf(holiday..holiday))
+        val onHoliday = closed.plan(start.plusDays(1), null)
+        assertEquals("Done for today", onHoliday.card!!.status)
+        assertEquals(time(1445), onHoliday.next)
+    }
+
     @Test fun skipsClosedDaysAndUsesLatestEndEvenForOverlaps() {
         val closed = RoutineSchedule(listOf(lecture), listOf(monday..monday.plusDays(7)))
         assertEquals(RoutinePlan(null, time(14 * 1440 + 520)), closed.plan(start, null))

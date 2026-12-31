@@ -74,12 +74,9 @@ class RoutineWeekGrid extends StatefulWidget {
   };
 
   static String _formatHour(int hour24) {
-    final suffix = hour24 >= 12 ? 'PM' : 'AM';
-    final h = hour24 == 0
-        ? 12
-        : hour24 > 12
-            ? hour24 - 12
-            : hour24;
+    final hour = hour24 % 24;
+    final suffix = hour >= 12 ? 'PM' : 'AM';
+    final h = (hour + 11) % 12 + 1;
     return '$h $suffix';
   }
 

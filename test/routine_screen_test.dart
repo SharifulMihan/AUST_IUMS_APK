@@ -8,6 +8,7 @@ import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/routine/presentation/all_routines_screen.dart';
 import 'package:aust_iums/features/routine/presentation/routine_screen.dart';
+import 'package:aust_iums/features/routine/presentation/routine_week_grid.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/iums_repository.dart';
 import 'package:aust_iums/features/shared/data/routine_catalog_service.dart';
@@ -256,6 +257,41 @@ Future<void> _pumpAllRoutines(
 }
 
 void main() {
+  testWidgets('Weekly grid distinguishes midnight from noon while zoomed', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: const Scaffold(
+          body: SingleChildScrollView(
+            child: RoutineWeekGrid(
+              allClasses: [
+                RoutineClass(
+                  dayIndex: 2,
+                  startMinutes: 1390,
+                  endMinutes: 1440,
+                  courseCode: 'CSE 2100',
+                  courseTitle: 'Software Development II',
+                  room: 'Room 7B01',
+                  instructor: 'Lab Faculty',
+                  classType: 'Lab',
+                  colorIndex: 2,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('week_zoom_in_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('125%'), findsOneWidget);
+    expect(find.text('12 PM'), findsOneWidget);
+    expect(find.text('12 AM'), findsOneWidget);
+  });
+
   group('RoutineScreen', () {
     testWidgets('Day view shows live green card, lab group, wrapped title, day switch and free day', (tester) async {
       await _pumpRoutine(
