@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../firebase_options.dart';
 import '../../features/bus/data/bus_reminders.dart';
+import '../../features/notifications/data/message_feed.dart';
+import '../../features/notifications/domain/student_messages.dart';
 import '../background/background_tasks.dart';
 import '../notifications/exam_notification_service.dart';
 import '../remote_config/data_manifest_service.dart';
@@ -40,11 +42,45 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       onDataUpdated: () async {
         final service = DataManifestService(prefs: prefs);
         final result = await service.refresh(force: true);
-        if (result.updatedKeys.contains(DataManifestService.keyBus)) {
-          await BusReminderStore(sp, ExamNotificationService())
-              .reconcile(await service.loadBusTimetable());
+        final account = BusReminderStore.accountId(prefs.noticeAccount);
+        if (account != null &&
+            result.updatedKeys.contains(DataManifestService.keyBus)) {
+          await BusReminderStore(
+            sp,
+            ExamNotificationService(),
+            account: account,
+            legacyOwner: () => BusReminderStore.accountId(
+              prefs.firebaseUidOwnerStudentId ?? prefs.noticeAccount,
+            ),
+            isActive: () => prefs.isSignedIn && !prefs.isDemoMode &&
+                BusReminderStore.accountId(prefs.noticeAccount) == account,
+          ).reconcile(await service.loadBusTimetable());
         }
         return result;
+      },
+      onMessagesUpdated: () async {
+        final changed = await MessageFeed(prefs).refresh(force: true);
+        final p = prefs.notificationPreferences;
+        if (!prefs.isSignedIn ||
+            prefs.isDemoMode ||
+            (!p.studentMessagesEnabled && !p.studentAnnouncementsEnabled)) {
+          return changed;
+        }
+        final messages =
+            MessageFeed.parse(prefs.cachedMessageFeed) ??
+            await loadBundledStudentMessages();
+        final data = DataManifestService(prefs: prefs);
+        final schedule = StudentSchedule(
+          messages,
+          await data.loadHolidayCalendar(),
+          await data.loadAcademicCalendar(),
+        );
+        await ExamNotificationService().syncStudentMessages(
+          schedule,
+          evergreenEnabled: p.studentMessagesEnabled,
+          announcementsEnabled: p.studentAnnouncementsEnabled,
+        );
+        return changed;
       },
     );
     await push.receive(message, background: true);
@@ -89,6 +125,7 @@ class ForegroundPushDecision {
     required this.shouldDisplay,
     required this.shouldRefreshData,
     required this.channelId,
+    this.shouldRefreshMessages = false,
     this.title = '',
     this.body = '',
     this.deepLinkRoute,
@@ -96,6 +133,7 @@ class ForegroundPushDecision {
 
   final bool shouldDisplay;
   final bool shouldRefreshData;
+  final bool shouldRefreshMessages;
   final String channelId;
   final String title;
   final String body;
@@ -113,6 +151,7 @@ class PushService {
     String? Function()? currentUidProvider,
     this._onNavigateRoute,
     this._onDataUpdated,
+    this._onMessagesUpdated,
     this._onFcmUnavailable,
   }) : _currentUidProvider = currentUidProvider ?? _defaultCurrentUid;
 
@@ -125,6 +164,7 @@ class PushService {
   final String? Function() _currentUidProvider;
   void Function(String route)? _onNavigateRoute;
   Future<DataRefreshResult?> Function()? _onDataUpdated;
+  Future<bool> Function()? _onMessagesUpdated;
   void Function()? _onWithdrawal;
   void Function()? _onFcmUnavailable;
 
@@ -167,12 +207,14 @@ class PushService {
   void configureHandlers({
     void Function(String route)? onNavigateRoute,
     Future<DataRefreshResult?> Function()? onDataUpdated,
+    Future<bool> Function()? onMessagesUpdated,
     void Function()? onWithdrawal,
     void Function()? onFcmUnavailable,
   }) {
     if (onNavigateRoute != null) _onNavigateRoute = onNavigateRoute;
     _onWithdrawal = onWithdrawal;
     if (onDataUpdated != null) _onDataUpdated = onDataUpdated;
+    if (onMessagesUpdated != null) _onMessagesUpdated = onMessagesUpdated;
     if (onFcmUnavailable != null) _onFcmUnavailable = onFcmUnavailable;
   }
 
@@ -188,6 +230,16 @@ class PushService {
     final type = (data['type'] ?? '').toString().trim().toLowerCase();
     final channelId = PushDeepLink.channelForType(type);
     final route = PushDeepLink.resolveFromData(data);
+
+    if (type == PushMessageTypes.messagesUpdated) {
+      return ForegroundPushDecision(
+        shouldDisplay: false,
+        shouldRefreshData: false,
+        shouldRefreshMessages: true,
+        channelId: channelId,
+        deepLinkRoute: route,
+      );
+    }
 
     if (type == PushMessageTypes.dataUpdated ||
         type == PushMessageTypes.syncNudge) {
@@ -585,6 +637,13 @@ class PushService {
       currentUid: uid,
       canDisplay: _matchesActiveSession(_prefs, message.data),
     );
+    if (decision.shouldRefreshMessages) {
+      final changed = await _onMessagesUpdated?.call() ?? false;
+      if (background && changed) {
+        await _prefs?.recordBackgroundChange('student_messages');
+      }
+      return;
+    }
     if (decision.shouldRefreshData) {
       final result = await _onDataUpdated?.call();
       if (background && result != null) {

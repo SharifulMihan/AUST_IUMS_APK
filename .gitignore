@@ -55,6 +55,8 @@ android/**/GeneratedPluginRegistrant.*
 
 # Firebase & Cloudflare Worker local secrets (never commit)
 backend/worker/.dev.vars
+aust-iums-data/cloud/.wrangler/
+aust-iums-data/cloud/.dev.vars*
 backend/worker/node_modules/
 backend/test/node_modules/
 **/*firebase-adminsdk*.json

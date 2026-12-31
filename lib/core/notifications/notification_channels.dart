@@ -11,6 +11,26 @@ abstract final class NotificationChannels {
   static const String syncId = 'sync';
   static const String clubsId = 'clubs';
   static const String busesId = 'bus_departures';
+  static const String studentMessagesId = 'student_messages';
+  static const String studentAnnouncementsId = 'student_announcements';
+
+  static const AndroidNotificationChannel studentMessages = AndroidNotificationChannel(
+    studentMessagesId,
+    'Weekend tips and holidays',
+    description: 'Thursday adda, weekend ideas and holiday greetings.',
+    importance: Importance.low,
+    playSound: false,
+    enableVibration: false,
+    showBadge: false,
+  );
+
+  static const AndroidNotificationChannel studentAnnouncements =
+      AndroidNotificationChannel(
+    studentAnnouncementsId,
+    'Campus announcements',
+    description: 'Scheduled updates, reminders, and special messages from Amraust.',
+    importance: Importance.high,
+  );
 
   static const AndroidNotificationChannel notices = AndroidNotificationChannel(
     noticesId,
@@ -71,6 +91,8 @@ abstract final class NotificationChannels {
     sync,
     clubs,
     buses,
+    studentMessages,
+    studentAnnouncements,
   ];
 
   static AndroidNotificationChannel byId(String id) {
@@ -104,7 +126,7 @@ Future<bool> showNotificationPermissionDialog(BuildContext context) async {
       title: const Text('Enable Notifications'),
       content: const Text(
         'See your class routine on the lock screen and get alerts for '
-        'notices, quizzes, exams and fees. '
+        'notices, exams, fees, weekend tips and holidays. '
         'You can change this anytime in Settings.',
       ),
       actions: [

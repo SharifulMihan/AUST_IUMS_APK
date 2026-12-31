@@ -8,9 +8,11 @@ import '../core/background/background_tasks.dart';
 import '../core/notifications/routine_notification.dart';
 import '../core/remote_config/data_manifest_service.dart';
 import '../design/theme/app_theme.dart';
+import '../features/bus/data/bus_reminders.dart';
 import '../features/clubs/domain/club_models.dart';
 import '../features/clubs/presentation/clubs_providers.dart';
 import '../features/clubs/presentation/coordinator_providers.dart';
+import '../features/notifications/presentation/notifications_providers.dart';
 import '../features/shared/data/cached_iums_repository.dart';
 import 'providers.dart';
 import 'router.dart';
@@ -93,6 +95,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     ref.read(postLaunchProvider.notifier).state = true;
     _firstScreen.complete();
     _syncPaymentAlarms();
+    unawaited(BackgroundTasks.enableStudentMessages());
     unawaited(_consumeBackgroundChanges());
     unawaited(_resolveAppVersionAndRecordPresence());
   }
@@ -236,8 +239,14 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
             ref.invalidate(noticesProvider);
           }
         }
-        _pendingNotificationDestination =
-            route == '/bus' ? route : '/notifications';
+        final parsed = Uri.tryParse(route);
+        if (parsed?.queryParameters['direct'] == '1' &&
+            parsed!.path.isNotEmpty) {
+          _pendingNotificationDestination = parsed.path;
+        } else {
+          _pendingNotificationDestination =
+              route == '/bus' ? route : '/notifications';
+        }
         _notificationTapPending = true;
         _openPendingNotifications();
       },
@@ -247,6 +256,16 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       onDataUpdated: () async {
         if (!mounted) return null;
         return syncSchedules(context, ref);
+      },
+      onMessagesUpdated: () async {
+        if (!mounted) return false;
+        final feed = ref.read(messageFeedProvider);
+        if (feed == null) return false;
+        final changed = await feed.refresh(force: true);
+        if (changed && mounted) {
+          ref.invalidate(studentMessagesProvider);
+        }
+        return changed;
       },
     );
   }
@@ -266,7 +285,12 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     }
     _notificationTapPending = false;
     if (location != _pendingNotificationDestination) {
-      unawaited(router.push<void>(_pendingNotificationDestination));
+      if (const {'/home', '/routine', '/quizzes', '/more'}
+          .contains(_pendingNotificationDestination)) {
+        router.go(_pendingNotificationDestination);
+      } else {
+        unawaited(router.push<void>(_pendingNotificationDestination));
+      }
     }
   }
 
@@ -286,6 +310,11 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
         state == AppLifecycleState.hidden) {
       ref.read(cgpaUnlockedProvider.notifier).state = false;
     } else if (state == AppLifecycleState.resumed) {
+      ref.invalidate(todayClockProvider);
+      ref.invalidate(messageRefreshProvider);
+      ref.invalidate(studentAlarmsProvider);
+      ref.invalidate(busReminderCloudSyncProvider);
+      ref.invalidate(busReminderAlarmReconcileProvider);
       ref.invalidate(routineNotificationProvider);
       ref.invalidate(routineExactAlarmProvider);
       unawaited(_handleRoutineTap());
@@ -308,6 +337,10 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       );
       final session = ref.read(appSessionProvider);
       if (session.isAuthenticated && !session.isDemo) {
+        if (ref.read(currentTermIdProvider) == null &&
+            ref.read(publishedQuizTermProvider).valueOrNull == null) {
+          ref.invalidate(publishedQuizTermProvider);
+        }
         unawaited(ref.read(myCoordinatedClubsProvider.notifier)
             .recoverIfNeeded(forceRefresh: true));
         final quizState = ref.read(sectionSharedQuizzesProvider);
@@ -331,6 +364,9 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     try {
       final changed = await prefs.consumeBackgroundChanges();
       if (!mounted || changed.isEmpty) return;
+      if (changed.remove('student_messages')) {
+        ref.invalidate(studentMessagesProvider);
+      }
       if (changed.remove('quizzes')) {
         ref.invalidate(sectionSharedQuizzesProvider);
       }
@@ -409,9 +445,13 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
 
   void _listenForUpdates() {
     ref.watch(_noticePollingProvider);
+    ref.listen(studentAlarmsProvider, (_, _) {});
+    ref.listen(messageRefreshProvider, (_, _) {});
     if (ref.watch(
       appSessionProvider.select((s) => s.isAuthenticated && !s.isDemo),
     )) {
+      ref.watch(busReminderCloudSyncProvider);
+      ref.watch(busReminderAlarmReconcileProvider);
       ref.listen(homeQuizzesProvider, (_, _) {});
       ref.listen(paymentsProvider, (_, next) {
         if (next is AsyncData) _syncPaymentAlarms();
@@ -421,7 +461,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
         (_, _) => _syncPaymentAlarms(),
       );
       ref.listen(
-        paymentPermissionRevisionProvider,
+        notificationPermissionRevisionProvider,
         (_, _) => _syncPaymentAlarms(),
       );
     }

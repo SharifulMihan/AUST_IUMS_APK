@@ -5,6 +5,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../design/tokens/app_tokens.dart';
 import '../../features/exams/domain/exam_models.dart';
+import '../../features/notifications/domain/student_messages.dart';
 import '../../features/shared/domain/models/payment_models.dart';
 import 'notification_channels.dart';
 
@@ -446,6 +447,149 @@ class ExamNotificationService {
           }
         } catch (_) {
           // Never crash app flows if OS notification scheduling is unavailable.
+        }
+      });
+
+  /// Only reconcile our own alarms (`student:` and `student_ann:`). A null
+  /// schedule means the student signed out or disabled both toggles.
+  Future<void> syncStudentMessages(
+    StudentSchedule? schedule, {
+    bool evergreenEnabled = true,
+    bool announcementsEnabled = true,
+  }) =>
+      _enqueue(() async {
+        await initialize();
+        if (!_initialized) return;
+        final wantEvergreen = schedule != null && evergreenEnabled;
+        final wantAnnouncements = schedule != null && announcementsEnabled;
+        if ((wantEvergreen || wantAnnouncements) &&
+            await areNotificationsEnabled() != true) {
+          return;
+        }
+        final pending = await _plugin.pendingNotificationRequests();
+        final now = DateTime.now();
+        final nowUtc = now.toUtc();
+
+        // 1. Reconcile evergreen `student:` alarms.
+        final desired = {
+          if (wantEvergreen)
+            for (final notice in schedule.upcoming(now)) notice.id: notice,
+        };
+        String payload(StudentNotice notice) =>
+            'student:${notice.at.millisecondsSinceEpoch}';
+        final today = wantEvergreen ? schedule.noticeOn(now) : null;
+        for (final request in pending) {
+          if (request.payload?.startsWith('student:') != true) continue;
+          // Android can deliver an inexact alarm a little after its target.
+          final notice = desired[request.id] ??
+              (today?.id == request.id ? today : null);
+          if (notice != null &&
+              request.payload == payload(notice) &&
+              request.title == notice.message.title &&
+              request.body == notice.message.body) {
+            desired.remove(request.id);
+          } else {
+            await _plugin.cancel(request.id);
+          }
+        }
+
+        const channel = NotificationChannels.studentMessages;
+        for (final notice in desired.values) {
+          if (!notice.at.isAfter(DateTime.now())) continue;
+          try {
+            await _plugin.zonedSchedule(
+              notice.id,
+              notice.message.title,
+              notice.message.body,
+              tz.TZDateTime.from(notice.at, tz.UTC),
+              NotificationDetails(
+                android: AndroidNotificationDetails(
+                  channel.id,
+                  channel.name,
+                  channelDescription: channel.description,
+                  importance: channel.importance,
+                  priority: Priority.low,
+                  playSound: false,
+                  enableVibration: false,
+                  channelShowBadge: false,
+                  icon: smallIconName,
+                  styleInformation: BigTextStyleInformation(notice.message.body),
+                  timeoutAfter: const Duration(hours: 4).inMilliseconds,
+                ),
+              ),
+              androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+              uiLocalNotificationDateInterpretation:
+                  UILocalNotificationDateInterpretation.absoluteTime,
+              payload: payload(notice),
+            );
+          } catch (_) {
+            // A failed alarm can be retried on resume.
+          }
+        }
+
+        // 2. Reconcile scheduled `student_ann:` alarms.
+        final desiredAnnouncements = {
+          if (wantAnnouncements)
+            for (final item in schedule.upcomingScheduledNotifications(now))
+              item.notificationId: item,
+        };
+        final recentActive = {
+          if (wantAnnouncements)
+            for (final item in schedule.activeScheduledNotificationsAt(now))
+              if (item.triggerAtUtc != null &&
+                  nowUtc.difference(item.triggerAtUtc!) <=
+                      const Duration(minutes: 15))
+                item.notificationId: item,
+        };
+        for (final request in pending) {
+          if (request.payload?.startsWith('student_ann:') != true) continue;
+          final item =
+              desiredAnnouncements[request.id] ?? recentActive[request.id];
+          if (item != null &&
+              request.payload == item.payload &&
+              request.title == item.title &&
+              request.body == item.body) {
+            desiredAnnouncements.remove(request.id);
+          } else {
+            await _plugin.cancel(request.id);
+          }
+        }
+
+        const annChannel = NotificationChannels.studentAnnouncements;
+        for (final item in desiredAnnouncements.values) {
+          final triggerUtc = item.triggerAtUtc;
+          if (triggerUtc == null || !triggerUtc.isAfter(DateTime.now().toUtc())) {
+            continue;
+          }
+          final priority = item.style == StudentMessageStyle.normal
+              ? Priority.defaultPriority
+              : Priority.high;
+          try {
+            await _plugin.zonedSchedule(
+              item.notificationId,
+              item.title,
+              item.body,
+              tz.TZDateTime.from(triggerUtc, tz.UTC),
+              NotificationDetails(
+                android: AndroidNotificationDetails(
+                  annChannel.id,
+                  annChannel.name,
+                  channelDescription: annChannel.description,
+                  importance: annChannel.importance,
+                  priority: priority,
+                  color: AmraustPalette.fillLight,
+                  icon: smallIconName,
+                  styleInformation: BigTextStyleInformation(item.body),
+                ),
+              ),
+              androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+              uiLocalNotificationDateInterpretation:
+                  UILocalNotificationDateInterpretation.absoluteTime,
+              payload: item.payload,
+            );
+          } catch (_) {
+            // A failed alarm can be retried on resume.
+          }
         }
       });
 

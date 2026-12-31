@@ -12,6 +12,8 @@ Firebase requests an app refresh after the public manifest is verified. Push del
 
 ## Editing rules
 
+Edit evergreen student advice in the **Messages** tab (`A:C`) and custom dated/weekday notifications or Home cards in the **Scheduled** tab (`A:J`: `ID | Active | Schedule | When | Time | Delivery | Title | Message | Style | Action`). Legacy APKs continue reading [messages.json](https://amraust-schedule-sync.mihanshariful.workers.dev/messages.json) (`schema: 1`), while updated APKs read [messages-v2.json](https://amraust-schedule-sync.mihanshariful.workers.dev/messages-v2.json) (`schema: 2`) with `ETag`/`304` caching. Formulas (`=`) or invalid rows leave the last valid feed in place and record the exact row error under `status` (`messages_error`). When message content changes, the Worker sends a silent `messages_updated` FCM refresh push to `all_users`. See [student messages](../README.md#student-messages) for allowed dropdown values and limits.
+
 | Tab | What to edit |
 | --- | --- |
 | Settings | Set the current term ID, label, reference numbers, holiday year, holiday title and minimum compatible app version. Keep the ID lowercase. |

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,7 +17,9 @@ import '../../clubs/domain/club_models.dart';
 import '../../clubs/presentation/clubs_providers.dart';
 import '../../exams/domain/exam_models.dart';
 import '../../holidays/domain/holiday_models.dart';
+import '../../notifications/domain/student_messages.dart';
 import '../../notifications/presentation/notifications_providers.dart';
+import '../../notifications/presentation/student_notice_card.dart';
 import '../../portal/presentation/iums_portal_screen.dart';
 import '../../shared/data/cached_iums_repository.dart';
 import '../../shared/domain/models/routine_models.dart';
@@ -32,7 +35,19 @@ class HomeScreen extends ConsumerWidget {
     final repo = ref.read(iumsRepositoryProvider);
     final wasExpired =
         ref.read(iumsSessionStateProvider) == IumsSessionState.expired;
+    Future<void>? messageRefreshFuture;
     if (!repo.isDemo) {
+      final feed = ref.read(messageFeedProvider);
+      if (feed != null) {
+        messageRefreshFuture = feed
+            .refresh(force: true)
+            .timeout(const Duration(seconds: 3))
+            .then((changed) {
+          if (changed && ref.context.mounted) {
+            ref.invalidate(studentMessagesProvider);
+          }
+        }).catchError((_) {});
+      }
       ref.read(iumsSessionStateProvider.notifier).state =
           IumsSessionState.syncing;
     }
@@ -54,6 +69,7 @@ class HomeScreen extends ConsumerWidget {
         ref.read(profileProvider.future),
         ref.read(paymentsProvider.future),
         ref.read(noticesProvider.future),
+        ?messageRefreshFuture,
       ]);
       if (!repo.isDemo &&
           ref.read(iumsSessionStateProvider) == IumsSessionState.syncing) {
@@ -127,7 +143,11 @@ class HomeScreen extends ConsumerWidget {
     final session = ref.watch(appSessionProvider);
     final syncState = ref.watch(iumsSessionStateProvider);
     final lastSyncedAt = ref.watch(lastSyncedAtProvider);
-    final now = ref.watch(routineClockProvider)();
+    final now = ref.watch(todayClockProvider);
+    final schedule = ref.watch(studentScheduleProvider);
+    final notice = schedule?.noticeOn(now);
+    final weekend = notice != null && notice.isWeekend ? notice : null;
+    final scheduledHomeCards = ref.watch(activeScheduledHomeCardsProvider);
 
     final isTablet = context.isTablet;
     final isLargeTablet = context.isLargeTablet;
@@ -313,6 +333,23 @@ class HomeScreen extends ConsumerWidget {
                       const SizedBox(height: AmraustSpacing.betweenCards),
                     ],
                     examWeekHero,
+                    if (scheduledHomeCards.isNotEmpty) ...[
+                      const SizedBox(height: AmraustSpacing.betweenCards),
+                      ScheduledAnnouncementCard(
+                        scheduledHomeCards.first,
+                        onTap: () {
+                          final top = scheduledHomeCards.first;
+                          if (top.action != null) {
+                            openStudentMessageRoute(context, top.action!);
+                          } else {
+                            unawaited(showScheduledMessageSheet(context, top));
+                          }
+                        },
+                      ),
+                    ] else if (weekend != null) ...[
+                      const SizedBox(height: AmraustSpacing.betweenCards),
+                      StudentNoticeCard(weekend),
+                    ],
                     if (afterExamCard != null) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
                       afterExamCard,
@@ -328,6 +365,23 @@ class HomeScreen extends ConsumerWidget {
                       const SizedBox(height: AmraustSpacing.betweenCards),
                     ],
                     examWeekHero,
+                    if (scheduledHomeCards.isNotEmpty) ...[
+                      const SizedBox(height: AmraustSpacing.betweenCards),
+                      ScheduledAnnouncementCard(
+                        scheduledHomeCards.first,
+                        onTap: () {
+                          final top = scheduledHomeCards.first;
+                          if (top.action != null) {
+                            openStudentMessageRoute(context, top.action!);
+                          } else {
+                            unawaited(showScheduledMessageSheet(context, top));
+                          }
+                        },
+                      ),
+                    ] else if (weekend != null) ...[
+                      const SizedBox(height: AmraustSpacing.betweenCards),
+                      StudentNoticeCard(weekend),
+                    ],
                     if (afterExamCard != null) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
                       afterExamCard,
@@ -364,9 +418,14 @@ class HomeScreen extends ConsumerWidget {
                   .where((c) => c.endMinutes <= nowMinutes)
                   .toList(growable: false);
 
-              final nextClassHint = _findNextClassHint(allClasses, now);
+              final nextClassHint = _findNextClassHint(allClasses, now, holidayCalendar);
 
               final heroCard = _TodayHeroCard(
+                advice: weekend?.message ??
+                    (doneToday.isNotEmpty && doneToday.length == todayClasses.length
+                        ? schedule?.messages.afterClass(now)
+                        : null),
+                scheduledCards: scheduledHomeCards,
                 ongoingHoliday: ongoingHoliday,
                 currentClass: currentClass,
                 nextClassToday: upcomingToday.firstOrNull,
@@ -378,6 +437,7 @@ class HomeScreen extends ConsumerWidget {
                 nextClassHint: nextClassHint,
                 onRoutineTap: () => context.go('/routine'),
                 onHolidayTap: () => context.push('/holidays'),
+                onActionTap: (route) => openStudentMessageRoute(context, route),
               );
 
               final listUpcoming = currentClass != null
@@ -547,10 +607,16 @@ class HomeScreen extends ConsumerWidget {
     return 'Tap to sync your latest data.';
   }
 
-  String? _findNextClassHint(List<RoutineClass> allClasses, DateTime now) {
+  String? _findNextClassHint(
+    List<RoutineClass> allClasses,
+    DateTime now,
+    HolidayCalendar calendar,
+  ) {
     if (allClasses.isEmpty) return null;
     final todayIdx = RoutineClass.dayIndexFromDateTime(now);
     for (var offset = 1; offset <= 7; offset++) {
+      final date = DateTime(now.year, now.month, now.day + offset);
+      if (calendar.holidays.any((h) => h.isOngoingOn(date))) continue;
       final targetIdx = (todayIdx + offset) % 7;
       final dayClasses = allClasses
           .where((c) => c.dayIndex == targetIdx)
@@ -825,8 +891,10 @@ class _HomeStatusBanner extends StatelessWidget {
   }
 }
 
-class _TodayHeroCard extends StatelessWidget {
+class _TodayHeroCard extends StatefulWidget {
   const _TodayHeroCard({
+    required this.advice,
+    required this.scheduledCards,
     required this.ongoingHoliday,
     required this.currentClass,
     required this.nextClassToday,
@@ -837,8 +905,11 @@ class _TodayHeroCard extends StatelessWidget {
     required this.nextClassHint,
     required this.onRoutineTap,
     required this.onHolidayTap,
+    required this.onActionTap,
   });
 
+  final StudentMessage? advice;
+  final List<ResolvedScheduledMessage> scheduledCards;
   final AustHoliday? ongoingHoliday;
   final RoutineClass? currentClass;
   final RoutineClass? nextClassToday;
@@ -849,14 +920,245 @@ class _TodayHeroCard extends StatelessWidget {
   final String? nextClassHint;
   final VoidCallback onRoutineTap;
   final VoidCallback onHolidayTap;
+  final void Function(String route) onActionTap;
+
+  @override
+  State<_TodayHeroCard> createState() => _TodayHeroCardState();
+}
+
+class _TodayHeroCardState extends State<_TodayHeroCard> {
+  int _cardIndex = 0;
+
+  Widget _buildPagerControls(AppSemanticColors semantic, int count, int active) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          button: true,
+          label: 'Previous message',
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AmraustRadii.pill),
+            onTap: () => setState(() {
+              _cardIndex = (active - 1 + count) % count;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: AmraustIcon('back', size: 15, color: semantic.action),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Text(
+            '${active + 1}/$count',
+            style: AmraustText.style(
+              size: 13,
+              weight: FontWeight.w700,
+              height: 1.2,
+              color: semantic.inkMuted,
+            ),
+          ),
+        ),
+        Semantics(
+          button: true,
+          label: 'Next message',
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AmraustRadii.pill),
+            onTap: () => setState(() {
+              _cardIndex = (active + 1) % count;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: AmraustIcon(
+                'chevron-right',
+                size: 15,
+                color: semantic.action,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildScheduledCard({
+    required AppSemanticColors semantic,
+    required String rightLabel,
+    required VoidCallback fallbackTap,
+    required bool isHoliday,
+  }) {
+    final cards = widget.scheduledCards;
+    final active = _cardIndex.clamp(0, cards.length - 1);
+    final card = cards[active];
+    final (badge, cardColor, leadingIcon) = isHoliday
+        ? (
+            'Holiday',
+            card.style == StudentMessageStyle.important
+                ? semantic.tint
+                : semantic.card,
+            card.style == StudentMessageStyle.celebration ? 'sun' : null,
+          )
+        : switch (card.style) {
+            StudentMessageStyle.important => ('Update', semantic.tint, null),
+            StudentMessageStyle.celebration => ('Special', semantic.card, 'sun'),
+            StudentMessageStyle.normal => ('Today', semantic.card, null),
+          };
+    final actionRoute = card.action;
+
+    return AmraustCard(
+      key: const Key('home_today_scheduled_card'),
+      color: cardColor,
+      radius: AmraustRadii.hero,
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+      onTap: actionRoute != null
+          ? () => widget.onActionTap(actionRoute)
+          : fallbackTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              AmraustHighlighterLabel(label: badge),
+              if (leadingIcon != null) ...[
+                const SizedBox(width: 6),
+                AmraustIcon(leadingIcon, size: 17, color: semantic.action),
+              ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  rightLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: AmraustText.style(
+                    size: 14.5,
+                    weight: FontWeight.w500,
+                    color: semantic.inkMuted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            card.title,
+            style: AmraustText.style(
+              size: 23,
+              weight: FontWeight.w700,
+              height: 1.15,
+              color: semantic.ink,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            card.body,
+            style: AmraustText.style(
+              size: 16,
+              height: 1.3,
+              color: semantic.inkMuted,
+            ),
+          ),
+          if (actionRoute != null) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    studentMessageActionLabel(actionRoute),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AmraustText.style(
+                      size: 14.5,
+                      weight: FontWeight.w600,
+                      height: 1.25,
+                      color: semantic.action,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                AmraustIcon('chevron-right', size: 16, color: semantic.action),
+              ],
+            ),
+          ],
+          if ((!isHoliday && widget.nextClassHint != null) ||
+              cards.length > 1) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                if (!isHoliday && widget.nextClassHint != null)
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(AmraustRadii.tile),
+                      onTap: widget.onRoutineTap,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          children: [
+                            AmraustIcon(
+                              'routine-calendar',
+                              size: 17,
+                              color: semantic.action,
+                            ),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                widget.nextClassHint!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AmraustText.style(
+                                  size: 14.5,
+                                  weight: FontWeight.w600,
+                                  height: 1.25,
+                                  color: semantic.action,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                if (cards.length > 1) ...[
+                  const SizedBox(width: 8),
+                  _buildPagerControls(semantic, cards.length, active),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
     final radius = BorderRadius.circular(AmraustRadii.hero);
+    final ongoingHoliday = widget.ongoingHoliday;
+    final currentClass = widget.currentClass;
+    final nextClassToday = widget.nextClassToday;
+    final hasClassesToday = widget.hasClassesToday;
+    final isRoutineLoading = widget.isRoutineLoading;
+    final routineUnavailable = widget.routineUnavailable;
+    final nowMinutes = widget.nowMinutes;
+    final nextClassHint = widget.nextClassHint;
+    final onRoutineTap = widget.onRoutineTap;
+    final onHolidayTap = widget.onHolidayTap;
+    final advice = widget.advice;
 
     if (ongoingHoliday != null) {
-      final holiday = ongoingHoliday!;
+      final holiday = ongoingHoliday;
+      if (widget.scheduledCards.isNotEmpty) {
+        return _buildScheduledCard(
+          semantic: semantic,
+          rightLabel: holiday.name,
+          fallbackTap: onHolidayTap,
+          isHoliday: true,
+        );
+      }
       return AmraustCard(
         color: semantic.card,
         radius: AmraustRadii.hero,
@@ -893,7 +1195,7 @@ class _TodayHeroCard extends StatelessWidget {
     }
 
     if (currentClass != null) {
-      final slot = currentClass!;
+      final slot = currentClass;
       final minsLeft = (slot.endMinutes - nowMinutes).clamp(0, 999);
       return Material(
         color: semantic.fill,
@@ -948,7 +1250,7 @@ class _TodayHeroCard extends StatelessWidget {
     }
 
     if (nextClassToday != null) {
-      final slot = nextClassToday!;
+      final slot = nextClassToday;
       final minsUntil = (slot.startMinutes - nowMinutes).clamp(0, 999);
       final isSoon = minsUntil <= 15;
       return AmraustCard(
@@ -1017,6 +1319,78 @@ class _TodayHeroCard extends StatelessWidget {
         : isRoutineLoading
         ? "Loading today's classes..."
         : (hasClassesToday ? 'All done for today' : 'No classes today');
+    if (!routineUnavailable &&
+        !isRoutineLoading &&
+        widget.scheduledCards.isNotEmpty) {
+      return _buildScheduledCard(
+        semantic: semantic,
+        rightLabel: headline,
+        fallbackTap: onRoutineTap,
+        isHoliday: false,
+      );
+    }
+    final message = advice;
+    if (!routineUnavailable && !isRoutineLoading && message != null) {
+      return AmraustCard(
+        key: const Key('home_today_advice'),
+        radius: AmraustRadii.hero,
+        margin: EdgeInsets.zero,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+        onTap: onRoutineTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const AmraustHighlighterLabel(label: 'Today'),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    headline,
+                    textAlign: TextAlign.end,
+                    style: AmraustText.style(
+                      size: 15, weight: FontWeight.w500, color: semantic.inkMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              message.title,
+              style: AmraustText.style(
+                size: 23, weight: FontWeight.w700, height: 1.15, color: semantic.ink,
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              message.body,
+              style: AmraustText.style(
+                size: 16, height: 1.3, color: semantic.inkMuted,
+              ),
+            ),
+            if (nextClassHint != null) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  AmraustIcon('routine-calendar', size: 17, color: semantic.action),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      nextClassHint,
+                      style: AmraustText.style(
+                        size: 15, weight: FontWeight.w600, height: 1.25, color: semantic.action,
+                      ),
+                    ),
+                  ),
+                  AmraustIcon('chevron-right', size: 17, color: semantic.action),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     final subtitle = routineUnavailable
         ? 'Open Routine to retry.'
         : isRoutineLoading

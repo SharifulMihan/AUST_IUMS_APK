@@ -25,9 +25,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _ScreenshotRepository extends DemoIumsRepository {
-  const _ScreenshotRepository(this.catalog, {this.profilePhotoBytes});
+  const _ScreenshotRepository(this.routineCatalog, {this.profilePhotoBytes});
 
-  final RoutineCatalog catalog;
+  final RoutineCatalog routineCatalog;
   final Uint8List? profilePhotoBytes;
 
   @override
@@ -48,7 +48,7 @@ class _ScreenshotRepository extends DemoIumsRepository {
 
   @override
   Future<List<RoutineClass>> fetchRoutine() async {
-    final dept = catalog.findDepartment('CSE');
+    final dept = routineCatalog.findDepartment('CSE');
     final sem = dept?.findSemester(2, 1);
     final realSlots = sem?.slotsForSection('B', labGroup: 'B1');
     if (realSlots != null && realSlots.isNotEmpty) {
@@ -200,7 +200,7 @@ void main() {
     });
 
     final rawCatalog =
-        File('assets/data/aust_routines.json').readAsStringSync();
+        File('aust-iums-data/routines/spring2026.json').readAsStringSync();
     final catalog = RoutineCatalog.fromJsonString(rawCatalog);
     final repo = _ScreenshotRepository(catalog, profilePhotoBytes: avatarBytes);
 

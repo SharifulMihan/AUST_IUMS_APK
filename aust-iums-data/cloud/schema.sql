@@ -1,3 +1,13 @@
+CREATE TABLE IF NOT EXISTS message_feed (id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS message_feed_v2 (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL,
+  checked_revision INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  body TEXT NOT NULL,
+  pending_push INTEGER DEFAULT 0,
+  last_push TEXT
+);
 CREATE TABLE IF NOT EXISTS publication (id INTEGER PRIMARY KEY CHECK (id = 1), manifest TEXT NOT NULL, drive_version TEXT, pending INTEGER DEFAULT 0, last_push TEXT);
 CREATE TABLE IF NOT EXISTS assets (path TEXT PRIMARY KEY, body TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, token TEXT NOT NULL, expires INTEGER NOT NULL);

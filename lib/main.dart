@@ -12,6 +12,8 @@ import 'app/startup.dart';
 import 'core/push/push_service.dart';
 import 'core/storage/app_preferences.dart';
 import 'core/storage/secure_credential_store.dart';
+import 'features/bus/data/bus_reminder_api.dart';
+import 'features/bus/data/bus_reminders.dart';
 import 'firebase_options.dart';
 
 Future<void> _initializeFirebase() async {
@@ -91,6 +93,7 @@ void main() {
         ),
         postLaunchProvider.overrideWith((_) => false),
         localSessionProvider.overrideWith((_) => restoreSession()),
+        busReminderApiProvider.overrideWith((_) => BusReminderApi()),
         firebaseStartupProvider.overrideWith((_) async {
           await _initializeFirebase();
           StartupTrace.mark('app-check');

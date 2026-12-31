@@ -11,6 +11,8 @@ import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/home/presentation/home_screen.dart';
 import 'package:aust_iums/features/notifications/presentation/notifications_screen.dart';
+import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
+import 'package:aust_iums/features/notifications/domain/student_messages.dart';
 import 'package:aust_iums/features/quizzes/domain/shared_quiz.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
@@ -122,6 +124,41 @@ void main() {
     await prefs.setDesiredSectionTopic('sec_$section');
     plugin = _Plugin();
     service = _Service(plugin);
+  });
+
+  test('student alarms reconcile, respect mute and leave other channels alone', () async {
+    StudentSchedule schedule(String body) => StudentSchedule(
+      StudentMessages({'Friday': [(title: 'Revision', body: body)]}),
+      HolidayCalendar.empty,
+      AcademicCalendar.empty,
+    );
+    plugin.pending[42] = const PendingNotificationRequest(42, 'Fee', '', 'payment:due');
+    service.enabled = false;
+    await service.syncStudentMessages(schedule('First'));
+    expect(plugin.scheduled, 0);
+    service.enabled = true;
+    await service.syncStudentMessages(schedule('First'));
+    final count = plugin.scheduled;
+    expect(count, greaterThan(0));
+    await service.syncStudentMessages(schedule('First'));
+    expect(plugin.scheduled, count);
+    await service.syncStudentMessages(schedule('Edited'));
+    expect(plugin.pending, hasLength(count + 1));
+    final alarm = plugin.pending.values.last;
+    expect(alarm.body, 'Edited');
+    expect(PushDeepLink.resolveFromLocalPayload(alarm.payload), '/notifications');
+    await service.syncStudentMessages(null);
+    expect(plugin.pending.keys, [42]);
+    await prefs.saveNotificationPreferences(
+      prefs.notificationPreferences.copyWith(studentMessagesEnabled: false),
+    );
+    expect(prefs.notificationPreferences.studentMessagesEnabled, isFalse);
+    expect(prefs.notificationPreferences.studentAnnouncementsEnabled, isTrue);
+    expect(prefs.notificationPreferences.paymentsEnabled, isTrue);
+    await prefs.saveNotificationPreferences(
+      prefs.notificationPreferences.copyWith(studentAnnouncementsEnabled: false),
+    );
+    expect(prefs.notificationPreferences.studentAnnouncementsEnabled, isFalse);
   });
 
   test('Dhaka calendar reminders group dues and skip paid, malformed and past dates', () {

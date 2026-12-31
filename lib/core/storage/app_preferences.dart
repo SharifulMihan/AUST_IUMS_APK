@@ -17,6 +17,8 @@ class NotificationPreferences {
     required this.syncUpdatesEnabled,
     this.clubsEnabled = true,
     this.routineEnabled = true,
+    this.studentMessagesEnabled = true,
+    this.studentAnnouncementsEnabled = true,
     this.appUpdatesEnabled = true,
   });
 
@@ -27,6 +29,8 @@ class NotificationPreferences {
         syncUpdatesEnabled = true,
         clubsEnabled = true,
         routineEnabled = true,
+        studentMessagesEnabled = true,
+        studentAnnouncementsEnabled = true,
         appUpdatesEnabled = true;
 
   final bool noticesEnabled;
@@ -35,6 +39,8 @@ class NotificationPreferences {
   final bool syncUpdatesEnabled;
   final bool clubsEnabled;
   final bool routineEnabled;
+  final bool studentMessagesEnabled;
+  final bool studentAnnouncementsEnabled;
   final bool appUpdatesEnabled;
 
   NotificationPreferences copyWith({
@@ -44,6 +50,8 @@ class NotificationPreferences {
     bool? syncUpdatesEnabled,
     bool? clubsEnabled,
     bool? routineEnabled,
+    bool? studentMessagesEnabled,
+    bool? studentAnnouncementsEnabled,
     bool? appUpdatesEnabled,
   }) {
     return NotificationPreferences(
@@ -53,6 +61,9 @@ class NotificationPreferences {
       syncUpdatesEnabled: syncUpdatesEnabled ?? this.syncUpdatesEnabled,
       clubsEnabled: clubsEnabled ?? this.clubsEnabled,
       routineEnabled: routineEnabled ?? this.routineEnabled,
+      studentMessagesEnabled: studentMessagesEnabled ?? this.studentMessagesEnabled,
+      studentAnnouncementsEnabled:
+          studentAnnouncementsEnabled ?? this.studentAnnouncementsEnabled,
       appUpdatesEnabled: appUpdatesEnabled ?? this.appUpdatesEnabled,
     );
   }
@@ -67,6 +78,8 @@ class NotificationPreferences {
             other.syncUpdatesEnabled == syncUpdatesEnabled &&
             other.clubsEnabled == clubsEnabled &&
             other.routineEnabled == routineEnabled &&
+            other.studentMessagesEnabled == studentMessagesEnabled &&
+            other.studentAnnouncementsEnabled == studentAnnouncementsEnabled &&
             other.appUpdatesEnabled == appUpdatesEnabled);
   }
 
@@ -78,6 +91,8 @@ class NotificationPreferences {
         syncUpdatesEnabled,
         clubsEnabled,
         routineEnabled,
+        studentMessagesEnabled,
+        studentAnnouncementsEnabled,
         appUpdatesEnabled,
       );
 }
@@ -89,6 +104,48 @@ class NotificationPreferences {
 /// uninstall; never uploaded to any cloud service).
 class AppPreferences {
   AppPreferences(this._prefs);
+
+  String? get cachedMessageFeed =>
+      _prefs.getString('student_message_feed_v2') ??
+      _prefs.getString('student_message_feed_v1');
+
+  String? get cachedMessageFeedEtag =>
+      _prefs.getString('student_message_feed_etag_v2');
+
+  Future<bool> saveMessageFeed(String raw, {String? etag}) async {
+    final saved = await _prefs.setString('student_message_feed_v2', raw);
+    final cleanEtag = etag?.trim();
+    if (cleanEtag != null && cleanEtag.isNotEmpty) {
+      await _prefs.setString('student_message_feed_etag_v2', cleanEtag);
+    } else {
+      await _prefs.remove('student_message_feed_etag_v2');
+    }
+    return saved;
+  }
+
+  Set<String> get seenScheduledMessageKeys {
+    final list =
+        _prefs.getStringList(_keySeenScheduledMessageKeys) ?? const <String>[];
+    return list.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+  }
+
+  Future<Set<String>> markScheduledMessagesSeen(Iterable<String> keys) async {
+    final existing =
+        (_prefs.getStringList(_keySeenScheduledMessageKeys) ?? const <String>[])
+            .toList();
+    final set = existing.toSet();
+    for (final key in keys) {
+      final clean = key.trim();
+      if (clean.isNotEmpty && set.add(clean)) {
+        existing.add(clean);
+      }
+    }
+    final trimmed = existing.length > 150
+        ? existing.sublist(existing.length - 150)
+        : existing;
+    await _prefs.setStringList(_keySeenScheduledMessageKeys, trimmed);
+    return trimmed.toSet();
+  }
 
   static const String _keyIsDemoMode = 'is_demo_mode';
   static const String _keyIsSignedIn = 'is_signed_in';
@@ -115,6 +172,11 @@ class AppPreferences {
   static const String _keyNotifSync = 'notif_sync_enabled_v1';
   static const String _keyNotifClubs = 'notif_clubs_enabled_v1';
   static const String _keyNotifRoutine = 'notif_routine_enabled_v1';
+  static const String _keyNotifStudentMessages = 'notif_student_messages_v1';
+  static const String _keyNotifStudentAnnouncements =
+      'notif_student_announcements_v1';
+  static const String _keySeenScheduledMessageKeys =
+      'seen_scheduled_msg_keys_v1';
   static const String _keyNotifAppUpdates = 'notif_app_updates_enabled_v1';
   static const String _keyDesiredSectionTopic = 'desired_section_topic_v1';
   static const String _keySubscribedSectionTopic =
@@ -533,6 +595,9 @@ class AppPreferences {
         syncUpdatesEnabled: _prefs.getBool(_keyNotifSync) ?? true,
         clubsEnabled: _prefs.getBool(_keyNotifClubs) ?? true,
         routineEnabled: _prefs.getBool(_keyNotifRoutine) ?? true,
+        studentMessagesEnabled: _prefs.getBool(_keyNotifStudentMessages) ?? true,
+        studentAnnouncementsEnabled:
+            _prefs.getBool(_keyNotifStudentAnnouncements) ?? true,
         appUpdatesEnabled: _prefs.getBool(_keyNotifAppUpdates) ?? true,
       );
 
@@ -545,6 +610,11 @@ class AppPreferences {
     await _prefs.setBool(_keyNotifSync, value.syncUpdatesEnabled);
     await _prefs.setBool(_keyNotifClubs, value.clubsEnabled);
     await _prefs.setBool(_keyNotifRoutine, value.routineEnabled);
+    await _prefs.setBool(_keyNotifStudentMessages, value.studentMessagesEnabled);
+    await _prefs.setBool(
+      _keyNotifStudentAnnouncements,
+      value.studentAnnouncementsEnabled,
+    );
     await _prefs.setBool(_keyNotifAppUpdates, value.appUpdatesEnabled);
   }
 

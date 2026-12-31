@@ -33,6 +33,38 @@ Click your device architecture below to start downloading the release APK immedi
 - **CGPA Privacy Lock:** Hides CGPA on Home and locks the Results tab on every launch with a 4-digit PIN and optional Fingerprint unlock.
 - **Tablet & Phone Responsive:** Adaptive bottom navigation with 3D kinetic tab transitions on phones and a `NavigationRail` + 2-column grids on tablets.
 
+## Student messages
+
+[Preview Home and Notifications](docs/screenshots/student_messages.png)
+
+Manage student messages directly in Google Sheets across two tabs:
+
+1. **`Messages` tab** (`A:C`: `Occasion | Title | Message`) — evergreen rotating tips (`After class`, `Thursday`, `Friday`, `Saturday`, `Exam ...`, and AUST holidays). Served at both `/messages.json` (`schema: 1`, legacy APKs) and inside `/messages-v2.json` (`schema: 2`).
+2. **`Scheduled` tab** (`A:J`) — custom announcements targeted to specific dates, date ranges, or weekdays (all evaluated in **Asia/Dhaka** time), with per-row delivery control (`Notification`, `Home Card`, or `Both`).
+
+| Column | Header | Values / Examples |
+| --- | --- | --- |
+| A | `ID` | Optional stable slug (`spring-reg-27`); auto-generated if blank |
+| B | `Active` | `Yes` / `No` |
+| C | `Schedule` | `Date` / `Date Range` / `Days` |
+| D | `When` | `2027-01-15` (or comma-separated), `2027-01-15 to 2027-01-18`, or `Sun, Tue` / `Weekdays` (Sun–Thu) / `Weekend` (Fri–Sat) / `Daily` |
+| E | `Time` | Optional `HH:MM` or `h:mm AM/PM` Dhaka time (default `09:00` for notifications; blank = all day for Home Card only) |
+| F | `Delivery` | `Notification` / `Home Card` / `Both` |
+| G | `Title` | Plain text (1–100 chars) |
+| H | `Message` | Plain text (1–300 chars) |
+| I | `Style` | Optional: `Normal` / `Important` / `Celebration` |
+| J | `Action` | Optional allowlisted route (`/notices`, `/exams`, `/payments`, `/bus`, `/clubs`, `/holidays`, `/routine`, etc.) |
+
+Cloudflare watches saved changes (with a 1-minute cron backup), blocks formulas (`=`) in all rows, serves `GET /messages-v2.json` with `ETag`/`304`, and sends a silent `messages_updated` FCM refresh whenever message content changes so closed devices reschedule promptly. Offline the app uses the last valid cached feed, then the [bundled JSON fallback](assets/data/student_messages_fallback.json).
+
+On Home, scheduled Home card messages appear **only inside the Today card** when there are no active/upcoming classes (or during holidays), taking priority over evergreen rotating tips. Notification items appear in the Notifications Hub for 24 hours with unread dot tracking.
+
+Settings provides two independent switches:
+- **Weekend tips and holidays** (`student_messages` quiet channel)
+- **Campus announcements** (`student_announcements` standard alert channel)
+
+To verify locally, run `flutter test test/student_messages_test.dart`.
+
 ## Build From Source
 
 ```bash

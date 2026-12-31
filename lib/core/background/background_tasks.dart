@@ -2,14 +2,69 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
+import '../../features/notifications/data/message_feed.dart';
+import '../../features/notifications/domain/student_messages.dart';
 import '../../features/shared/domain/models/notice_models.dart';
 import '../network/aust_notice_service.dart';
 import '../notifications/exam_notification_service.dart';
 import '../notifications/notification_channels.dart';
+import '../remote_config/data_manifest_service.dart';
 import '../storage/app_preferences.dart';
 
 const String noticeFallbackTaskName = 'aust_notice_poll_fallback_v1';
 const String noticeFallbackUniqueName = 'aust_notice_poll_fallback_periodic';
+
+const studentFeedTask = 'amraust_student_messages_v1';
+
+/// Keep pre-scheduled notifications current even while Home is closed.
+Future<void> _refreshStudentFeed(
+  SharedPreferences store,
+  AppPreferences prefs,
+) async {
+  bool anyEnabled() {
+    final p = prefs.notificationPreferences;
+    return prefs.isSignedIn &&
+        !prefs.isDemoMode &&
+        (p.studentMessagesEnabled || p.studentAnnouncementsEnabled);
+  }
+  if (!anyEnabled()) return;
+  if (await MessageFeed(prefs).refresh()) {
+    await prefs.recordBackgroundChange('student_messages');
+  }
+  final messages =
+      MessageFeed.parse(prefs.cachedMessageFeed) ??
+      await loadBundledStudentMessages();
+  final data = DataManifestService(prefs: prefs);
+  final schedule = StudentSchedule(
+    messages,
+    await data.loadHolidayCalendar(),
+    await data.loadAcademicCalendar(),
+  );
+  await store.reload();
+  if (!anyEnabled()) return;
+  final current = prefs.notificationPreferences;
+  final notifications = ExamNotificationService();
+  await notifications.syncStudentMessages(
+    schedule,
+    evergreenEnabled: current.studentMessagesEnabled,
+    announcementsEnabled: current.studentAnnouncementsEnabled,
+  );
+  await store.reload();
+  if (!anyEnabled()) {
+    await notifications.syncStudentMessages(null);
+  } else {
+    final after = prefs.notificationPreferences;
+    if (after.studentMessagesEnabled != current.studentMessagesEnabled ||
+        after.studentAnnouncementsEnabled !=
+            current.studentAnnouncementsEnabled) {
+      await notifications.syncStudentMessages(
+        schedule,
+        evergreenEnabled: after.studentMessagesEnabled,
+        announcementsEnabled: after.studentAnnouncementsEnabled,
+      );
+    }
+  }
+}
 
 /// Top-level WorkManager background dispatcher.
 ///
@@ -17,11 +72,15 @@ const String noticeFallbackUniqueName = 'aust_notice_poll_fallback_periodic';
 @pragma('vm:entry-point')
 void backgroundTaskDispatcher() {
   Workmanager().executeTask((task, inputData) async {
-    if (task != noticeFallbackTaskName) return true;
+    if (task != noticeFallbackTaskName && task != studentFeedTask) return true;
     try {
       final sp = await SharedPreferences.getInstance();
       await sp.reload();
       final prefs = AppPreferences(sp);
+      if (task == studentFeedTask) {
+        await _refreshStudentFeed(sp, prefs);
+        return true;
+      }
       if (!prefs.isSignedIn ||
           prefs.isDemoMode ||
           !prefs.notificationPreferences.noticesEnabled) {
@@ -88,7 +147,7 @@ void backgroundTaskDispatcher() {
 }
 
 abstract final class BackgroundTasks {
-  static bool _initialized = false;
+  static Future<void>? _initializing;
   static Future<void> _pollingChanges = Future.value();
 
   static Future<void> setNoticePolling(bool enabled) {
@@ -142,22 +201,28 @@ abstract final class BackgroundTasks {
         .toList(growable: false);
   }
 
-  /// Keep one connected job even when FCM registration succeeded.
-  static Future<void> enableNoticeFallbackPolling() async {
+  static Future<void> enableNoticeFallbackPolling() =>
+      _register(noticeFallbackUniqueName, noticeFallbackTaskName);
+
+  static Future<void> enableStudentMessages() =>
+      _register(studentFeedTask, studentFeedTask);
+
+  static Future<void> _register(String name, String task) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
-      if (!_initialized) {
-        await Workmanager().initialize(backgroundTaskDispatcher);
-        _initialized = true;
-      }
+      await (_initializing ??= Workmanager().initialize(
+        backgroundTaskDispatcher,
+      ));
       await Workmanager().registerPeriodicTask(
-        noticeFallbackUniqueName,
-        noticeFallbackTaskName,
-        frequency: const Duration(hours: 1),
+        name,
+        task,
+        frequency: Duration(hours: task == studentFeedTask ? 6 : 1),
         constraints: Constraints(networkType: NetworkType.connected),
         existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
       );
-    } catch (_) {}
+    } catch (_) {
+      _initializing = null;
+    }
   }
 
   static Future<void> disableNoticeFallbackPolling() async {

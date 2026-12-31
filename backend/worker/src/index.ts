@@ -1,5 +1,6 @@
 import { getGoogleAccessToken, verifyBearerSecret, verifyFirebaseIdToken } from './auth';
 import { handleCgpaPin } from './cgpa-pin';
+import { handleBusReminders } from './bus-reminders';
 import { cleanupExpiredQuizzes, cleanupOrphanQuizOwners, cleanupPendingClubDeletions, handleClubRoute, type ClubHandlerDeps } from './clubs';
 import { sendFcmTopicMessage } from './fcm';
 import {
@@ -573,6 +574,9 @@ export async function handleRequest(
     const path = url.pathname.replace(/\/+$/, '') || '/';
     if (request.method === 'POST' && path === '/cgpa-pin') {
       return await handleCgpaPin(request, env);
+    }
+    if (request.method === 'POST' && path === '/bus-reminders') {
+      return await handleBusReminders(request, env);
     }
 
     if (request.method === 'GET' && path === '/health') {

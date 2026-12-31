@@ -1,15 +1,20 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:aust_iums/app/app.dart';
 import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/app/startup.dart';
+import 'package:aust_iums/core/remote_config/data_manifest_service.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/core/storage/cgpa_pin_store.dart';
 import 'package:aust_iums/features/auth/presentation/login_screen.dart';
 import 'package:aust_iums/features/home/presentation/home_screen.dart';
+import 'package:aust_iums/features/quizzes/data/shared_quiz_repository.dart';
 import 'package:aust_iums/features/quizzes/domain/shared_quiz.dart';
 import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
 import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
 import 'package:aust_iums/features/splash/presentation/amraust_intro_animation.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,7 +24,121 @@ Future<AppPreferences> _preferences() async {
   return AppPreferences(await SharedPreferences.getInstance());
 }
 
+class _FirstLoginQuizRepository implements SharedQuizRepository {
+  final sections = <String>[];
+
+  @override
+  Stream<List<SharedQuizDoc>> watchSectionQuizzes(String sectionKey) {
+    sections.add(sectionKey);
+    return Stream.value([
+      SharedQuizDoc(
+        id: 'section-quiz',
+        sectionKey: sectionKey,
+        subjectName: 'CSE 3201',
+        topic: 'Testing',
+        dateTime: DateTime.now().add(const Duration(days: 1)),
+        createdByUid: 'classmate',
+        status: 'active',
+        reportCount: 0,
+      ),
+    ]);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
+  test('first sign-in watches the published quiz section before schedule downloads finish', () async {
+    final prefs = await _preferences();
+    final storage = await Directory.systemTemp.createTemp('quiz-first-login-');
+    addTearDown(() => storage.delete(recursive: true));
+    final manifestRequested = Completer<void>();
+    final releaseRequested = Completer<void>();
+    final release = Completer<void>();
+    final metadata = Completer<void>();
+    final manifest = File('aust-iums-data/manifest.json').readAsStringSync();
+    final dio = Dio(BaseOptions(baseUrl: DataManifestService.baseUrl));
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          if (options.path == 'manifest.json') {
+            if (!manifestRequested.isCompleted) manifestRequested.complete();
+            await metadata.future;
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 200,
+                data: manifest,
+              ),
+            );
+          } else {
+            if (!releaseRequested.isCompleted) releaseRequested.complete();
+            await release.future;
+            handler.resolve(Response(requestOptions: options, statusCode: 404));
+          }
+        },
+      ),
+    );
+    final service = DataManifestService(
+      dio: dio,
+      directoryProvider: () async => storage,
+    );
+    final repo = _FirstLoginQuizRepository();
+    final container = ProviderContainer(
+      overrides: [
+        appPreferencesProvider.overrideWithValue(prefs),
+        onlineCgpaPinStoreProvider.overrideWithValue(
+          CgpaPinStore(useMemoryFallbackForTest: true),
+        ),
+        dataManifestServiceProvider.overrideWithValue(service),
+        sharedQuizRepositoryProvider.overrideWithValue(repo),
+        profileProvider.overrideWith(
+          (_) => StudentProfile.fromJson({
+            'id': '20230104088',
+            'fullName': 'Student A',
+            'departmentName': 'Computer Science & Engineering',
+            'year': 3,
+            'academicSemester': 2,
+            'theorySection': 'A',
+            'batch': 'Fall 2025',
+          }),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final received = Completer<List<SharedQuizDoc>>();
+    final subscription = container.listen(sectionSharedQuizzesProvider, (
+      _,
+      next,
+    ) {
+      final quizzes = next.valueOrNull ?? [];
+      if (quizzes.isNotEmpty && !received.isCompleted) {
+        received.complete(quizzes);
+      }
+    }, fireImmediately: true);
+    addTearDown(subscription.close);
+    expect(await container.read(sectionSharedQuizzesProvider.future), isEmpty);
+    await container
+        .read(appSessionProvider.notifier)
+        .enterLiveSession(
+          studentId: '20230104088',
+          accessToken: 'fresh-session',
+        );
+    await manifestRequested.future;
+    expect(container.read(sectionKeyProvider), isNull);
+    expect(repo.sections, isEmpty);
+    final refresh = service.refresh();
+    metadata.complete();
+    await releaseRequested.future;
+    final quizzes = await received.future;
+    expect(quizzes.single.subjectName, 'CSE 3201');
+    expect(repo.sections, ['spring2026_cse_3-2_a']);
+    expect(prefs.cachedCurrentTermId, isNull);
+    release.complete();
+    await refresh;
+  });
+
   testWidgets(
     'slow storage never flashes Login and Firebase cannot block Home',
     (tester) async {

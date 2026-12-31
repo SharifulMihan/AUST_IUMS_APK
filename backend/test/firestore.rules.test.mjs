@@ -39,6 +39,25 @@ it('denies direct client access to CGPA PIN records', async () => {
   await assertFails(setDoc(record, { record: 'client-controlled' }));
 });
 
+it('keeps bus reminders private to the IUMS-authenticated Worker', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'privateBusReminders', 'account-hash'), { entries: '{}' });
+    await setDoc(doc(db, 'admins', 'bus-admin'), { active: true });
+  });
+  for (const db of [
+    testEnv.unauthenticatedContext().firestore(),
+    testEnv.authenticatedContext('account-hash').firestore(),
+    testEnv.authenticatedContext('bus-admin', {
+      firebase: { sign_in_provider: 'password' },
+    }).firestore(),
+  ]) {
+    const record = doc(db, 'privateBusReminders', 'account-hash');
+    await assertFails(getDoc(record));
+    await assertFails(setDoc(record, { entries: '{}' }));
+  }
+});
+
 function futureTimestamp(daysAhead = 5) {
   return Timestamp.fromMillis(Date.now() + daysAhead * 24 * 60 * 60 * 1000);
 }

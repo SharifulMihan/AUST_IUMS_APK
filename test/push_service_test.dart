@@ -6,6 +6,7 @@ import 'package:aust_iums/core/push/push_service.dart';
 import 'package:aust_iums/core/push/topic_names.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -449,6 +450,57 @@ void main() {
       );
       expect(prefs.seenNoticeIdsFor('20230104088'), contains('5001'));
       expect(prefs.seenNoticeIds, isEmpty);
+    });
+  });
+
+  group('Scheduled announcement push & deep links', () {
+    test('messages_updated triggers silent refresh without displaying notification',
+        () async {
+      final decision = PushService.evaluateForegroundMessage(
+        data: const {'type': PushMessageTypes.messagesUpdated, 'hash': 'abc'},
+        prefs: const NotificationPreferences.defaults(),
+      );
+      expect(decision.shouldRefreshMessages, isTrue);
+      expect(decision.shouldRefreshData, isFalse);
+      expect(decision.shouldDisplay, isFalse);
+      expect(PushDeepLink.resolveFromData(const {
+        'type': PushMessageTypes.messagesUpdated,
+      }), isNull);
+
+      var refreshed = 0;
+      final push = PushService(
+        notificationService: ExamNotificationService(),
+        onMessagesUpdated: () async {
+          refreshed++;
+          return true;
+        },
+      );
+      await push.receive(
+        const RemoteMessage(
+          data: {'type': PushMessageTypes.messagesUpdated, 'hash': 'abc'},
+        ),
+      );
+      expect(refreshed, 1);
+      await push.dispose();
+    });
+
+    test('student_ann local payloads resolve direct allowlisted routes safely', () {
+      expect(
+        PushDeepLink.resolveFromLocalPayload('student_ann:reg1:2027-01-15'),
+        '/notifications',
+      );
+      expect(
+        PushDeepLink.resolveFromLocalPayload(
+          'student_ann:reg1:2027-01-15:/payments',
+        ),
+        '/payments?direct=1',
+      );
+      expect(
+        PushDeepLink.resolveFromLocalPayload(
+          'student_ann:reg1:2027-01-15:https://evil.example',
+        ),
+        '/notifications',
+      );
     });
   });
 }

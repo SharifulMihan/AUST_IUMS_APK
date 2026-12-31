@@ -12,6 +12,7 @@ import '../design/layout/responsive_layout.dart';
 import '../design/theme/app_semantic_colors.dart';
 import '../design/theme/app_typography.dart';
 import '../design/tokens/app_tokens.dart';
+import '../features/bus/data/bus_reminders.dart';
 import '../features/update/presentation/app_update_sheet.dart';
 import 'providers.dart';
 
@@ -111,8 +112,9 @@ class _AppShellState extends ConsumerState<AppShell>
     if (allow) {
       await notifService.requestPermission();
       if (mounted) {
+        ref.invalidate(busReminderAlarmReconcileProvider);
         ref.invalidate(routineNotificationProvider);
-        ref.read(paymentPermissionRevisionProvider.notifier).state++;
+        ref.read(notificationPermissionRevisionProvider.notifier).state++;
       }
     }
   }

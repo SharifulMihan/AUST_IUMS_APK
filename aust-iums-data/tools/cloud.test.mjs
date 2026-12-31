@@ -74,3 +74,73 @@ test('private state and unauthenticated webhook calls are blocked', async () => 
     403,
   );
 });
+
+test('messages endpoints serve v1 and v2 with ETag and 304 Not Modified', async () => {
+  const v1Body = JSON.stringify({ schema: 1, rows: [['Friday', 'Title', 'Body']] });
+  const v2Body = JSON.stringify({
+    schema: 2,
+    evergreen: { rows: [['Friday', 'Title', 'Body']] },
+    scheduled: [],
+  });
+  const hash = 'a'.repeat(64);
+  const env = {
+    DB: {
+      prepare(sql) {
+        return {
+          bind() {
+            return this;
+          },
+          async run() {
+            return { meta: { changes: 0 } };
+          },
+          async first() {
+            if (sql.includes('FROM message_feed_v2')) {
+              return { content_hash: hash, body: v2Body };
+            }
+            if (sql.includes('FROM message_feed')) {
+              return { revision: 7, body: v1Body };
+            }
+            return null;
+          },
+        };
+      },
+    },
+  };
+
+  const v1Res = await publisher.fetch(
+    new Request('https://example.org/messages.json'),
+    env,
+    {},
+  );
+  assert.equal(v1Res.status, 200);
+  assert.equal(await v1Res.text(), v1Body);
+  assert.equal(v1Res.headers.get('ETag'), '"v1-7"');
+
+  const v1NotMod = await publisher.fetch(
+    new Request('https://example.org/messages.json', {
+      headers: { 'If-None-Match': '"v1-7"' },
+    }),
+    env,
+    {},
+  );
+  assert.equal(v1NotMod.status, 304);
+
+  const v2Res = await publisher.fetch(
+    new Request('https://example.org/messages-v2.json'),
+    env,
+    {},
+  );
+  assert.equal(v2Res.status, 200);
+  assert.equal(await v2Res.text(), v2Body);
+  assert.equal(v2Res.headers.get('ETag'), `"${hash}"`);
+  assert.equal(v2Res.headers.get('X-Content-Type-Options'), 'nosniff');
+
+  const v2NotMod = await publisher.fetch(
+    new Request('https://example.org/messages-v2.json', {
+      headers: { 'If-None-Match': `W/"${hash}"` },
+    }),
+    env,
+    {},
+  );
+  assert.equal(v2NotMod.status, 304);
+});

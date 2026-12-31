@@ -201,6 +201,45 @@ class DataManifestService {
   Future<DataManifest?> readCachedManifest() =>
       _manifestRead ??= _readManifest().whenComplete(() => _manifestRead = null);
 
+  /// Quiz routing only needs the term. It can start before the rest of the
+  /// release finishes downloading and validating.
+  Future<String?> loadPublishedTermId() async =>
+      (await readCachedManifest() ?? await _fetchManifest(bypassCache: false))
+          ?.currentTermId;
+
+  final _manifestFetches = <bool, Future<DataManifest?>>{};
+
+  Future<DataManifest?> _fetchManifest({required bool bypassCache}) =>
+      _manifestFetches.putIfAbsent(
+        bypassCache,
+        () => _downloadManifest(bypassCache: bypassCache)
+            .whenComplete(() {
+              _manifestFetches.remove(bypassCache);
+            }),
+      );
+
+  Future<DataManifest?> _downloadManifest({required bool bypassCache}) async {
+    try {
+      final response = await _dio.get<String>(
+        'manifest.json',
+        queryParameters: bypassCache
+            ? <String, dynamic>{'t': _clock().millisecondsSinceEpoch}
+            : null,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: bypassCache ? const {'Cache-Control': 'no-cache'} : null,
+        ),
+      );
+      if (response.statusCode != 200 || response.data == null) return null;
+      final decoded = jsonDecode(response.data!);
+      return decoded is Map<String, dynamic>
+          ? DataManifest.tryFromJson(decoded)
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<DataManifest?> _readManifest() async {
     try {
       final file = await _fileFor('manifest.json');
@@ -312,39 +351,7 @@ class DataManifestService {
     }
 
     final bypassCache = force || _needsRetry;
-    DataManifest? remoteManifest;
-    try {
-      final response = await _dio.get<String>(
-        'manifest.json',
-        queryParameters: bypassCache
-            ? <String, dynamic>{'t': now.millisecondsSinceEpoch}
-            : null,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: bypassCache ? const {'Cache-Control': 'no-cache'} : null,
-        ),
-      );
-      if (response.statusCode != 200 || response.data == null) {
-        return DataRefreshResult(
-          fetched: false,
-          updatedKeys: const <String>{},
-          manifest: cachedManifest,
-        );
-      }
-      final decoded = jsonDecode(response.data!);
-      if (decoded is Map) {
-        remoteManifest = DataManifest.tryFromJson(
-          decoded.map((k, v) => MapEntry(k.toString(), v)),
-        );
-      }
-    } catch (_) {
-      return DataRefreshResult(
-        fetched: false,
-        updatedKeys: const <String>{},
-        manifest: cachedManifest,
-      );
-    }
-
+    final remoteManifest = await _fetchManifest(bypassCache: bypassCache);
     if (remoteManifest == null) {
       return DataRefreshResult(
         fetched: false,

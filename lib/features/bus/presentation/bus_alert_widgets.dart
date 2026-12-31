@@ -345,6 +345,7 @@ class _AlertsPageState extends ConsumerState<_AlertsPage> {
   Widget build(BuildContext context) {
     final c = context.semantic;
     final reminders = ref.watch(busRemindersProvider);
+    final sync = ref.watch(busReminderCloudSyncProvider);
     return _BusPage(
       title: 'My alerts',
       body: _BusClock(
@@ -364,6 +365,20 @@ class _AlertsPageState extends ConsumerState<_AlertsPage> {
                 child: ListView(
                   padding: _pagePadding,
                   children: [
+                    if (sync.valueOrNull == false)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Account sync unavailable'),
+                        subtitle: const Text(
+                          'Reminders are saved on this device.',
+                        ),
+                        trailing: TextButton(
+                          onPressed: sync.isLoading
+                              ? null
+                              : () => ref.invalidate(busReminderCloudSyncProvider),
+                          child: Text(sync.isLoading ? 'Retrying…' : 'Retry'),
+                        ),
+                      ),
                     if (reminders.isLoading && !reminders.hasValue)
                       const Center(child: CircularProgressIndicator())
                     else if (list.isEmpty)

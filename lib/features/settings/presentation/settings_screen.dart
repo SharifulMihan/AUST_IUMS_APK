@@ -478,7 +478,13 @@ class _NotificationsSection extends ConsumerWidget {
 
   void _toggleWithPermission(WidgetRef ref, bool value, void Function() apply) {
     if (value) {
-      unawaited(ref.read(examNotificationServiceProvider).requestPermission());
+      unawaited(
+        ref.read(examNotificationServiceProvider).requestPermission().then((granted) {
+          if (granted && ref.context.mounted) {
+            ref.read(notificationPermissionRevisionProvider.notifier).state++;
+          }
+        }),
+      );
     }
     apply();
   }
@@ -638,6 +644,38 @@ class _NotificationsSection extends ConsumerWidget {
               ref,
               v,
               () => notifier.update(prefs.copyWith(paymentsEnabled: v)),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'sun'),
+          title: 'Weekend tips and holidays',
+          subtitle: 'Thursday adda, weekend ideas and greetings',
+          trailing: Switch(
+            key: const Key('settings_notif_student_messages_switch'),
+            value: prefs.studentMessagesEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(prefs.copyWith(studentMessagesEnabled: v)),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'announcement'),
+          title: 'Campus announcements',
+          subtitle: 'Scheduled date updates and reminders',
+          trailing: Switch(
+            key: const Key('settings_notif_student_announcements_switch'),
+            value: prefs.studentAnnouncementsEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(
+                prefs.copyWith(studentAnnouncementsEnabled: v),
+              ),
             ),
           ),
         ),
