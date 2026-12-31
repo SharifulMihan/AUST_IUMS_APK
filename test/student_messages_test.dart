@@ -916,7 +916,7 @@ void main() {
                 'time': '20:00',
                 'delivery': 'notification',
                 'title': 'Scheduled announcement',
-                'body': body,
+                'message': body,
               },
             ],
           });
