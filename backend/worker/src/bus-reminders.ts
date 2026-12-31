@@ -32,7 +32,8 @@ function readReminders(value: unknown, allowDeletion: boolean): Reminders | null
     }
     if (!isObject(item) || Object.keys(item).length !== 6) return null;
     const { bus, trip, minute, day, frequent, weekdays } = item;
-    if (typeof bus !== 'number' || typeof trip !== 'string' || key !== `${bus}:${trip}` ||
+    if (typeof bus !== 'number' || !Number.isInteger(bus) || bus < 0 || bus > 99999 ||
+        typeof trip !== 'string' || key !== `${bus}:${trip}` ||
         typeof minute !== 'number' || !Number.isInteger(minute) || minute < 0 || minute >= 1440 ||
         typeof day !== 'number' || !Number.isSafeInteger(day) || day < 0 ||
         day > 4102444800000 || day % 86400000 !== 0 || typeof frequent !== 'boolean' ||
@@ -77,9 +78,10 @@ export async function handleBusReminders(request: Request, env: Env): Promise<Re
       const read = await fetch(base + name, { headers });
       if (!read.ok && read.status !== 404) return reply(503);
       const doc = read.ok ? await read.json() as {
-        updateTime: string; fields: { entries: { stringValue: string } };
+        updateTime: string; fields?: { entries?: { stringValue?: string } };
       } : null;
-      const previous: Reminders = doc ? JSON.parse(doc.fields.entries.stringValue) : {};
+      const rawPrevious = doc?.fields?.entries?.stringValue;
+      const previous: Reminders = rawPrevious ? JSON.parse(rawPrevious) : {};
       // A cloud edit or deletion wins over an older install's migration.
       const entries = { ...legacy, ...previous, ...changes };
       if (Object.keys(entries).length > maxEntries) return reply(409);

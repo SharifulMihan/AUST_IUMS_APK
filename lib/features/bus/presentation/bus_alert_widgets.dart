@@ -373,9 +373,10 @@ class _AlertsPageState extends ConsumerState<_AlertsPage> {
                           'Reminders are saved on this device.',
                         ),
                         trailing: TextButton(
-                          onPressed: () =>
-                              ref.invalidate(busReminderCloudSyncProvider),
-                          child: const Text('Retry'),
+                          onPressed: sync.isLoading
+                              ? null
+                              : () => ref.invalidate(busReminderCloudSyncProvider),
+                          child: Text(sync.isLoading ? 'Retrying…' : 'Retry'),
                         ),
                       ),
                     if (reminders.isLoading && !reminders.hasValue)

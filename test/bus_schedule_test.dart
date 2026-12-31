@@ -1,12 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aust_iums/app/providers.dart';
+import 'package:aust_iums/core/network/iums_api_client.dart';
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
+import 'package:aust_iums/core/storage/app_preferences.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/features/bus/data/bus_reminder_api.dart';
 import 'package:aust_iums/features/bus/data/bus_reminders.dart';
 import 'package:aust_iums/features/bus/domain/bus_timetable.dart';
 import 'package:aust_iums/features/bus/presentation/bus_screen.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -303,4 +307,210 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  test(
+    'busReminderCloudSyncProvider recovers from missing token via silentLogin',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final sp = await SharedPreferences.getInstance();
+      final prefs = AppPreferences(sp);
+      await prefs.setIsSignedIn(true);
+      await prefs.setIsDemoMode(false);
+      await prefs.setLastStudentId('20230104088');
+      final client = _FakeIumsApiClient(
+        initialAccessToken: null,
+        nextToken: 'fresh-token',
+      );
+      final api = _FakeBusReminderApi((account, token, legacy, changes) async {
+        expect(account, '20230104088');
+        expect(token, 'fresh-token');
+        return {};
+      });
+      final container = ProviderContainer(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          iumsApiClientProvider.overrideWithValue(client),
+          busReminderApiProvider.overrideWithValue(api),
+          appSessionProvider.overrideWith(
+            () => _SignedInSessionNotifier('20230104088', live: false),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final synced = await container.read(busReminderCloudSyncProvider.future);
+      expect(synced, isTrue);
+      expect(client.silentLoginCalls, 1);
+      expect(api.tokensUsed, ['fresh-token']);
+    },
+  );
+
+  test(
+    'busReminderCloudSyncProvider refreshes token on 401 and retries exchange',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final sp = await SharedPreferences.getInstance();
+      final prefs = AppPreferences(sp);
+      await prefs.setIsSignedIn(true);
+      await prefs.setIsDemoMode(false);
+      await prefs.setLastStudentId('20230104088');
+      final client = _FakeIumsApiClient(
+        initialAccessToken: 'expired-token',
+        nextToken: 'refreshed-token',
+      );
+      final api = _FakeBusReminderApi((account, token, legacy, changes) async {
+        if (token == 'expired-token') {
+          final req = RequestOptions(path: '/bus-reminders');
+          throw DioException(
+            requestOptions: req,
+            response: Response(requestOptions: req, statusCode: 401),
+            type: DioExceptionType.badResponse,
+          );
+        }
+        expect(token, 'refreshed-token');
+        return {};
+      });
+      final container = ProviderContainer(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          iumsApiClientProvider.overrideWithValue(client),
+          busReminderApiProvider.overrideWithValue(api),
+          appSessionProvider.overrideWith(
+            () => _SignedInSessionNotifier('20230104088', live: true),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final synced = await container.read(busReminderCloudSyncProvider.future);
+      expect(synced, isTrue);
+      expect(client.silentLoginCalls, 1);
+      expect(api.tokensUsed, ['expired-token', 'refreshed-token']);
+    },
+  );
+
+  test(
+    'legacy migration normalizes to 6-field Worker schema and skips corrupt items',
+    () async {
+      final nonMidnight =
+          DateTime.utc(2026, 12, 31, 14, 30).millisecondsSinceEpoch;
+      final expectedDay =
+          DateTime.utc(2026, 12, 31).millisecondsSinceEpoch;
+      SharedPreferences.setMockInitialValues({
+        AppPreferences.busRemindersKey: [
+          jsonEncode({
+            'bus': 17,
+            'trip': '810',
+            'minute': 810,
+            'day': nonMidnight,
+            'frequent': true,
+            'weekdays': [4, 1, 4, 9, 'bad'],
+            'extraField': 'drop-me',
+          }),
+          jsonEncode({
+            'bus': 17,
+            'trip': 'bad trip!',
+            'minute': 810,
+            'day': expectedDay,
+            'frequent': false,
+            'weekdays': [1],
+          }),
+          jsonEncode({
+            'bus': 100000,
+            'minute': 810,
+            'day': expectedDay,
+            'frequent': false,
+            'weekdays': [],
+          }),
+          '{not-json',
+        ],
+        '${AppPreferences.busRemindersKey}:corrupt-user': '{broken',
+      });
+      final sp = await SharedPreferences.getInstance();
+      final store = BusReminderStore(
+        sp,
+        ExamNotificationService(),
+        account: 'student-a',
+        legacyOwner: () => 'student-a',
+      );
+      BusReminderEntries? sentLegacy;
+      await store.syncCloud((legacy, changes) async {
+        sentLegacy = legacy;
+        return {};
+      });
+      expect(sentLegacy, {
+        '17:810': {
+          'bus': 17,
+          'trip': '810',
+          'minute': 810,
+          'day': expectedDay,
+          'frequent': true,
+          'weekdays': [1, 4],
+        },
+      });
+      final corruptStore = BusReminderStore(
+        sp,
+        ExamNotificationService(),
+        account: 'corrupt-user',
+      );
+      expect(corruptStore.read(table, DateTime.utc(2026, 12, 31)), isEmpty);
+    },
+  );
+}
+
+class _SignedInSessionNotifier extends AppSessionNotifier {
+  _SignedInSessionNotifier(this._studentId, {required this._live});
+  final String _studentId;
+  final bool _live;
+
+  @override
+  AppSessionState build() => AppSessionState(
+    authMode: _live ? AuthMode.livePortalSession : AuthMode.cachedSession,
+    studentId: _studentId,
+    sessionRevision: 1,
+  );
+}
+
+class _FakeIumsApiClient extends IumsApiClient {
+  _FakeIumsApiClient({
+    required super.initialAccessToken,
+    required this.nextToken,
+  });
+
+  final String nextToken;
+  int silentLoginCalls = 0;
+
+  @override
+  Future<bool> silentLogin({
+    String? studentId,
+    String? password,
+    bool ignorePaused = false,
+  }) async {
+    silentLoginCalls++;
+    setAccessToken(nextToken);
+    return true;
+  }
+}
+
+class _FakeBusReminderApi extends BusReminderApi {
+  _FakeBusReminderApi(this._handler);
+
+  final Future<BusReminderEntries> Function(
+    String account,
+    String token,
+    BusReminderEntries legacy,
+    BusReminderEntries changes,
+  ) _handler;
+  final tokensUsed = <String>[];
+
+  @override
+  Future<BusReminderEntries> exchange(
+    String account,
+    String token,
+    BusReminderEntries legacy,
+    BusReminderEntries changes,
+  ) {
+    tokensUsed.add(token);
+    return _handler(account, token, legacy, changes);
+  }
 }

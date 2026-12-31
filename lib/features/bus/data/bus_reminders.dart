@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -72,15 +73,13 @@ final FutureProvider<bool?> busReminderCloudSyncProvider = FutureProvider((
   final account = ref.watch(_busReminderAccountProvider);
   if (account == null) return null;
   final store = ref.watch(busReminderStoreProvider);
-  final hasLiveSession = ref
-      .watch(
-        appSessionProvider.select(
-          (s) => (s.hasLiveIumsSession, s.sessionRevision),
-        ),
-      )
-      .$1;
+  ref.watch(iumsSessionStateProvider);
+  ref.watch(
+    appSessionProvider.select(
+      (s) => (s.hasLiveIumsSession, s.sessionRevision),
+    ),
+  );
   final client = ref.watch(iumsApiClientProvider);
-  final token = client.accessToken;
   final api = ref.watch(busReminderApiProvider);
   Timer? retry;
   var disposed = false;
@@ -90,14 +89,35 @@ final FutureProvider<bool?> busReminderCloudSyncProvider = FutureProvider((
   });
   await store.prepareAccount();
   if (disposed || api == null) return null;
-  if (!hasLiveSession || token == null || token.isEmpty) {
+  var token = client.accessToken?.trim() ?? '';
+  if (token.isEmpty) {
+    if (await client.silentLogin()) {
+      token = client.accessToken?.trim() ?? '';
+    }
+    if (disposed) return null;
+  }
+  if (token.isEmpty) {
     return store.hasUnsyncedChanges ? false : null;
   }
-  final result = await store.syncCloud((legacy, changes) {
-    if (disposed || client.accessToken != token) {
+  final result = await store.syncCloud((legacy, changes) async {
+    var activeToken = token;
+    if (disposed || (client.accessToken?.trim() ?? '') != activeToken) {
       throw StateError('Bus reminder session changed');
     }
-    return api.exchange(account, token, legacy, changes);
+    try {
+      return await api.exchange(account, activeToken, legacy, changes);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 &&
+          !disposed &&
+          await client.silentLogin()) {
+        final refreshed = client.accessToken?.trim() ?? '';
+        if (!disposed && refreshed.isNotEmpty && refreshed != activeToken) {
+          activeToken = refreshed;
+          return await api.exchange(account, activeToken, legacy, changes);
+        }
+      }
+      rethrow;
+    }
   });
   if (disposed) return null;
   if (result == null) {
@@ -231,6 +251,8 @@ class BusReminderStore {
     return state.pending.isNotEmpty || state.legacy.isNotEmpty;
   }
 
+  static final _tripPattern = RegExp(r'^[a-zA-Z0-9_-]{1,48}$');
+
   BusReminderEntries _readLegacy() {
     final reminders = <String, Object?>{};
     for (final raw
@@ -239,9 +261,39 @@ class BusReminderStore {
         final item = jsonDecode(raw) as Map<String, dynamic>;
         final bus = item['bus'];
         final minute = item['minute'];
-        if (bus is! int || minute is! int) continue;
+        final day = item['day'];
+        final frequent = item['frequent'];
+        final rawWeekdays = item['weekdays'];
+        if (bus is! int ||
+            bus < 0 ||
+            bus > 99999 ||
+            minute is! int ||
+            minute < 0 ||
+            minute >= 1440 ||
+            day is! int ||
+            day < 0 ||
+            day > 4102444800000 ||
+            frequent is! bool ||
+            rawWeekdays is! List) {
+          continue;
+        }
         final trip = item['trip'] ?? minute.toString();
-        reminders['$bus:$trip'] = {...item, 'trip': trip};
+        if (trip is! String || !_tripPattern.hasMatch(trip)) continue;
+        final normalizedDay = day - (day % Duration.millisecondsPerDay);
+        final normalizedWeekdays = rawWeekdays
+            .whereType<int>()
+            .where((w) => w >= 1 && w <= 7)
+            .toSet()
+            .toList()
+          ..sort();
+        reminders['$bus:$trip'] = {
+          'bus': bus,
+          'trip': trip,
+          'minute': minute,
+          'day': normalizedDay,
+          'frequent': frequent,
+          'weekdays': normalizedWeekdays,
+        };
       } on FormatException {
         continue;
       } on TypeError {
@@ -253,7 +305,15 @@ class BusReminderStore {
 
   _BusReminderCache _readAccount() {
     final raw = _prefs?.getString(_accountKey);
-    if (raw != null) return _BusReminderCache.decode(raw);
+    if (raw != null) {
+      try {
+        return _BusReminderCache.decode(raw);
+      } on FormatException {
+        return _BusReminderCache({}, {}, {});
+      } on TypeError {
+        return _BusReminderCache({}, {}, {});
+      }
+    }
     final legacy = _legacyOwner?.call() == account
         ? _readLegacy()
         : <String, Object?>{};
