@@ -1,81 +1,128 @@
-# AUST IUMS
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-on-dark.png">
+    <img src="assets/logo/logo-on-light.png" width="300" alt="Amraust">
+  </picture>
+</h1>
 
-A Flutter Android & Tablet student companion app for **Ahsanullah University of Science & Technology (AUST)** connecting live to [iums.aust.edu](https://iums.aust.edu) and [aust.edu/notice](https://aust.edu/notice).
+<p align="center">
+  <strong>An unofficial Android companion for students at Ahsanullah University of Science and Technology (AUST).</strong><br>
+  Find your next classroom, check a quiz deadline, catch the bus and review your IUMS results.
+</p>
 
-## Download Android APK (Instant Direct Download)
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#app-tour">App tour</a> ·
+  <a href="#student-privacy">Student privacy</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#development">Development</a>
+</p>
 
-Click your device architecture below to start downloading the release APK immediately:
+## Download
 
-| Device Type | Architecture | Size | Instant Download |
-|---|---|---:|---|
-| **Most Modern Phones & Tablets** *(Recommended)* | `arm64-v8a` | 25.0 MB | [Download AUST IUMS (arm64-v8a).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(arm64-v8a).apk) |
-| **Older 32-bit Android Phones** | `armeabi-v7a` | 23.2 MB | [Download AUST IUMS (armeabi-v7a).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(armeabi-v7a).apk) |
-| **Emulators / x86_64 Tablets & Chromebooks** | `x86_64` | 26.4 MB | [Download AUST IUMS (x86_64).apk](https://github.com/SharifulMihan/AUST_IUMS_APK/raw/refs/heads/main/releases/AUST%20IUMS%20(x86_64).apk) |
+**[Download the Android APK for most phones and tablets](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/latest/download/app-arm64-v8a-release.apk)** · [Older 32-bit devices](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/latest/download/app-armeabi-v7a-release.apk) · [x86-64 devices](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/latest/download/app-x86_64-release.apk)
 
-> **Not sure which one to pick?** Choose **`AUST IUMS (arm64-v8a).apk`** — it works on virtually all Android phones and tablets made since 2017.
+> The [published APK](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/latest) is **2.2.0**. This guide covers [Amraust **3.2.0**](pubspec.yaml), so some screens and features are newer than the download.
 
-## Screenshots
+## App tour
 
-| Sign In | Home Dashboard | Class Routine |
+Sign in with your [AUST IUMS](https://iums.aust.edu/) account while online. After the first sync, you can open saved schedules and academic records offline. The screenshots below use fictional student data and sample announcements.
+
+| Home | Routine | Quiz |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/01_login.png" width="240" alt="Sign In" /> | <img src="docs/screenshots/02_home_dashboard.png" width="240" alt="Home Dashboard" /> | <img src="docs/screenshots/03_spring26_routine.png" width="240" alt="Spring 2026 Routine" /> |
+| <img src="docs/screenshots/02_home_dashboard.png" width="260" alt="Home with a payment deadline, a live lab in room 7B06 and the next classes"> | <img src="docs/screenshots/03_spring26_routine.png" width="260" alt="Daily routine with the current lab, rooms, teachers and remaining time"> | <img src="docs/screenshots/08_quiz.png" width="260" alt="A classmate’s quiz, exam countdowns and the academic calendar"> |
 
-| Academic Results (Unlocked) | More & Services | Official 2027 Holidays |
+- **Plan your week.** Switch between Day and Week, pinch to zoom, filter by lab group or compare another department’s timetable. Turn on **Live class routine** in Settings to see classes and rooms on your lock screen.
+- **Organize quizzes.** Tap **Add quiz** and check the audience. Section sharing is preselected when available. Choose **Only me** for a reminder that stays on your device. Pin, hide or report a shared quiz from its menu.
+- **Check your grades.** Open your profile, unlock Results and tap a semester for course grades. Try different grades in the calculator without changing your official results.
+
+| More | Bus kokhon? | Clubs |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/04_results_analytics.png" width="240" alt="Academic Results" /> | <img src="docs/screenshots/05_more_services.png" width="240" alt="More and Services" /> | <img src="docs/screenshots/06_holidays_2027.png" width="240" alt="AUST Holidays 2027" /> |
+| <img src="docs/screenshots/05_more_services.png" width="260" alt="More with profile, notices, clubs, holidays, buses and tuition"> | <img src="docs/screenshots/bus.png" width="260" alt="Bus departures from campus with stop search and alert buttons"> | <img src="docs/screenshots/clubs.png" width="260" alt="Club announcements with event times, locations and follow controls"> |
 
-## Key Features
+- **Get around campus.** Search by stop, compare trips to or from campus and set a departure alert. Check holidays before planning a trip.
+- **Follow campus updates.** Search [official AUST notices](https://aust.edu/notice), follow clubs and set a reminder an hour before an event. Club coordinators can publish posters and announcements.
+- **Track tuition.** Review receipts and upcoming fees. Enable reminders a week, three days and one day before a deadline. Pay through the IUMS website.
+- **Choose your alerts.** Tap the bell to see announcements, club posts and app updates. In Settings, you can control each category, including separate switches for campus announcements and weekend or holiday tips.
 
-- **Stay Signed In & Encrypted Offline Cache (v2.0):** Logs in through the official IUMS portal in-app, caches Profile, Gradesheets, and Payments encrypted in Android Keystore so the app opens instantly even offline, with smart 24h auto-sync and optional biometric-gated silent re-login.
-- **Section-Shared Quizzes & Exam Countdowns (v2.0):** Live countdowns for Midterm & Semester Final exams plus custom quizzes you can keep private or **share with your section** — classmates automatically receive them on Home with Pin, Hide, Report, and duplicate-detection support.
-- **Real-Time Push Notifications (v2.0):** Firebase Cloud Messaging push alerts for new official AUST notices (filtered to the last 14 days), section quiz updates, and OTA data updates, plus 24-hour-before local quiz reminders and per-channel notification toggles.
-- **Offline schedules** — [Automatic Google Sheets updates through Cloudflare Pages](aust-iums-data/README.md). The app saves verified routines, bus timetables, academic calendars and holidays after the first download.
-- **CGPA Privacy Lock:** Hides CGPA on Home and locks the Results tab on every launch with a 4-digit PIN and optional Fingerprint unlock.
-- **Tablet & Phone Responsive:** Adaptive bottom navigation with 3D kinetic tab transitions on phones and a `NavigationRail` + 2-column grids on tablets.
+<details>
+<summary><strong>See the results lock, semester grades and CGPA calculator</strong></summary>
 
-## Student messages
+| PIN or fingerprint | Semester results | Try different grades |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/results.png" width="260" alt="Locked Results screen with a four-digit PIN pad and fingerprint option"> | <img src="docs/screenshots/04_results_analytics.png" width="260" alt="Unlocked CGPA, completed credits and GPA by semester"> | <img src="docs/screenshots/calculator.png" width="260" alt="CGPA calculator with editable course grades and a target CGPA option"> |
 
-[Preview Home and Notifications](docs/screenshots/student_messages.png)
+</details>
 
-Manage student messages directly in Google Sheets across three organized tabs:
+<details>
+<summary><strong>See the weekly grid, department routines, holidays and tablet layout</strong></summary>
 
-1. **`Scheduled` tab** (`A:J`) — custom announcements targeted to specific dates, date ranges, or weekdays (all evaluated in **Asia/Dhaka** time), with per-row delivery control (`Notification`, `Home Card`, or `Both`).
-2. **`Message Rules` tab** (`A:H`) — one clean control row per evergreen category (`After class`, `Thursday`, `Friday`, `Saturday`, `Exam Thursday`, `Exam Friday`, `Exam Saturday`, `Holidays`) to turn categories on/off, pick **When** (including `First day` vs `All days` for holidays), **Time** (Dhaka), **Delivery**, **Style**, and **Open** screen.
-3. **`Messages` tab** (`A:H`) — evergreen rotating messages separated into 8 color-coded sections with checkboxes, `Holidays` grouped cleanly by holiday name, and optional per-row overrides (`Time`, `Delivery`, `Style`, `Open`). Served at both `/messages.json` (`schema: 1`, legacy APKs) and inside `/messages-v2.json` (`schema: 2`, with backwards-compatible `evergreen.rules` and `evergreen.overrides`).
+| Week | All departments | Holidays |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/07_week.png" width="260" alt="Zoomable weekly timetable with classes arranged by day and hour"> | <img src="docs/screenshots/all-routines.png" width="260" alt="Timetable browser with department, semester and section filters"> | <img src="docs/screenshots/06_holidays_2027.png" width="260" alt="Next holiday countdown and monthly holiday list"> |
 
-| Column | Header | How to fill (`Scheduled` tab) |
-| --- | --- | --- |
-| A | `Active` | Checkbox (`✓` on / unchecked paused) |
-| B | `Title` | Plain text (1–100 chars) |
-| C | `Message` | Plain text (1–300 chars) |
-| D | `Delivery` | Dropdown: `Notification` / `Home Card` / `Both` |
-| E | `Start Date` | Calendar date picker (or `YYYY-MM-DD`) |
-| F | `End Date` | Optional calendar date picker for multi-day ranges (up to 60 days) |
-| G | `Days` | Dropdown/list when repeating instead of dates: `Daily`, `Weekdays` (Sun–Thu), `Weekend` (Fri–Sat), or e.g. `Sun, Tue` |
-| H | `Time` | Dhaka time (`8:30 PM`, `8 PM`, `20:30`, or `All day` for Home Card only) |
-| I | `Style` | Dropdown: `Normal` / `Important` / `Celebration` |
-| J | `Open` | Dropdown: `None`, `Notices`, `Exams`, `Payments`, `Bus`, `Clubs`, `Routine`, `Holidays`, `Quizzes`, `Results`, etc. |
+![Landscape tablet showing the full weekly grid and navigation rail](docs/screenshots/tablet-week.png)
 
-Paste [`aust-iums-data/tools/setup_scheduled_sheet.gs`](aust-iums-data/tools/setup_scheduled_sheet.gs) into **Extensions → Apps Script** and run `organizeMessagesTabs` once to build `Message Rules` and organize `Messages` without losing any rows. The **Amraust** menu provides **`+ New Scheduled Message`**, **`Manage Scheduled Messages`**, **`+ Add Evergreen Message`**, **`Manage Evergreen Messages`**, **`Edit Category Rules`**, **`Organize & Style Messages Tabs`**, and **`Fix Time Validation`**. *(Legacy `Messages A:C` and `Scheduled ID | Active | Schedule | When | ...` layouts remain supported.)*
+</details>
 
-Cloudflare watches saved changes (with a 1-minute cron backup), blocks formulas (`=`) in all rows, serves `GET /messages-v2.json` with `ETag`/`304`, and sends a silent `messages_updated` FCM refresh whenever message content changes so closed devices reschedule promptly. Offline the app uses the last valid cached feed, then the [bundled JSON fallback](assets/data/student_messages_fallback.json).
+<details>
+<summary><strong>See sign-in, payments, alerts, settings and dark mode</strong></summary>
 
-On Home, scheduled announcements appear in Today when there are no active or upcoming classes, or during holidays. They take priority over illustrated evergreen tips and greetings. Scheduled notifications stay in the Notifications Hub for 24 hours with unread dot tracking. When a student signs in or reopens the Android app, it can deliver missed alerts that are still current.
+| Sign in | Tuition and payments | Dark mode |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/01_login.png" width="260" alt="IUMS sign-in with website and password recovery options"> | <img src="docs/screenshots/payments.png" width="260" alt="Tuition balance, due date, IUMS payment link and receipt history"> | <img src="docs/screenshots/more-dark.png" width="260" alt="Campus services in the dark theme"> |
 
-Settings provides two independent switches:
-- **Weekend tips and holidays** (`student_messages` quiet channel)
-- **Campus announcements** (`student_announcements` standard alert channel)
+| Notices | Notifications | Settings |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/notices.png" width="260" alt="Search and category filters for recent AUST notices"> | <img src="docs/screenshots/notifications.png" width="260" alt="A scheduled routine announcement above university notices and club posts"> | <img src="docs/screenshots/settings.png" width="260" alt="Theme, auto-sync and individual notification switches"> |
 
-On Android, **Test student notification** schedules a sample alert 10 seconds later so students can check lock-screen delivery.
+</details>
 
-To verify locally, run `flutter test test/student_messages_test.dart`.
+## Student privacy
 
-## Build From Source
+**Sharing a quiz does not share your grades, payment history or IUMS password with classmates.** Amraust fetches academic records from IUMS and keeps [encrypted offline copies](lib/core/cache/snapshot_cache.dart) of your profile, photo, results and payments on the device.
 
-```bash
+- **Protect your grades.** A four-digit PIN hides your CGPA and locks Results. Fingerprint unlock is optional. Use your Android screen lock to protect other screens and review which alerts appear on the lock screen.
+- **Control saved sign-in.** Signing in with a password enables Auto-sync when the app can save your credentials in [encrypted storage](lib/core/storage/secure_credential_store.dart). Turn off **Settings → Auto-sync** to remove the saved password. Sign out before lending your device to clear the local session and cached records.
+- **Understand online checks.** For online PIN checks and bus reminder sync, the app sends your student ID and IUMS session token to a Cloudflare Worker over HTTPS. The Worker checks your identity with IUMS. It stores bus reminders and a verifier derived from your PIN in restricted Firestore records. During password-confirmed PIN recovery, the Worker forwards your password to IUMS without saving it.
+
+<details>
+<summary><strong>What else goes online, and who can see it?</strong></summary>
+
+| Feature | Data and access |
+|---|---|
+| App activity | Firebase creates an anonymous app account. Administrators can see [activity records](lib/core/identity/student_presence_service.dart) such as section, installation ID, platform, app version, sign-in status and last active time. |
+| Shared quizzes | The section and administrators can read the quiz details. The app uses a Firebase user ID and a hashed student ID to track ownership. |
+| Clubs | The app syncs the list of clubs you follow. Signed-in users can read active posts. Uploaded posters have public URLs. Coordinator records can include student ID, display name and department. |
+| Feedback | Administrators can review submissions with section and app version. The Worker can also send your display name and message to the team's private ntfy channel. Leave passwords and PINs out of messages. |
+
+Review the [Firestore access rules](backend/firestore.rules), [PIN handling](backend/worker/src/cgpa-pin.ts) and [bus reminder sync](backend/worker/src/bus-reminders.ts). These describe the safeguards in this source tree. No app can guarantee complete security.
+
+</details>
+
+## How it works
+
+![Amraust gets academic records from AUST, downloads schedules from Cloudflare Pages, sends account checks to Workers and uses Firebase for shared updates and alerts](docs/system.svg)
+
+**When you sign in**, Amraust requests your academic records directly from IUMS. It reads official notices from aust.edu and can use a cached copy from a Cloudflare Worker if that site is unreachable.
+
+**When a timetable changes**, a Cloudflare Worker validates the update and publishes the schedule files to Cloudflare Pages. Firebase Cloud Messaging asks phones to refresh. Amraust checks downloaded files against the published checksums and keeps the last verified copy for offline use.
+
+**When you tap Share with section**, the app saves the quiz to Cloud Firestore. A Worker checks the sender and quiz before asking Firebase Cloud Messaging to alert subscribed classmates. Their apps load the quiz and schedule reminders locally.
+
+**When a campus announcement is due**, the app uses the latest valid message feed from Cloudflare Workers and the Dhaka time zone to decide when to show a Home card, a notification or both. A bundled set of messages is available if there is no cached feed.
+
+## Development
+
+Use Flutter with Dart 3.14 or later in the 3.x series, the Android SDK and JDK 17. Run these commands from the repository root.
+
+```sh
+flutter pub get
 flutter analyze
 flutter test
-flutter build apk --release --split-per-abi
+flutter run
 ```
 
-Developed by AUST CSE 55.
+[Android releases and signing](docs/releasing.md) · [Cloudflare Worker setup](backend/worker/README.md) · [Schedule publishing](aust-iums-data/README.md) · [Student messages](docs/student-messages.md)
+
+Developed by AUST CSE 55. Amraust is an independent student project. For official records and notices, refer to [IUMS](https://iums.aust.edu/) and [AUST](https://aust.edu/notice).
