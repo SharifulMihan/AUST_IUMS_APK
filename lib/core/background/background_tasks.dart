@@ -21,16 +21,19 @@ Future<void> _refreshStudentFeed(
   SharedPreferences store,
   AppPreferences prefs,
 ) async {
-  bool enabled() =>
-      prefs.isSignedIn &&
-      !prefs.isDemoMode &&
-      prefs.notificationPreferences.studentMessagesEnabled;
-  if (!enabled()) return;
+  bool anyEnabled() {
+    final p = prefs.notificationPreferences;
+    return prefs.isSignedIn &&
+        !prefs.isDemoMode &&
+        (p.studentMessagesEnabled || p.studentAnnouncementsEnabled);
+  }
+  if (!anyEnabled()) return;
   if (await MessageFeed(prefs).refresh()) {
     await prefs.recordBackgroundChange('student_messages');
   }
-  final messages = MessageFeed.parse(prefs.cachedMessageFeed);
-  if (messages == null) return;
+  final messages =
+      MessageFeed.parse(prefs.cachedMessageFeed) ??
+      await loadBundledStudentMessages();
   final data = DataManifestService(prefs: prefs);
   final schedule = StudentSchedule(
     messages,
@@ -38,11 +41,29 @@ Future<void> _refreshStudentFeed(
     await data.loadAcademicCalendar(),
   );
   await store.reload();
-  if (!enabled()) return;
+  if (!anyEnabled()) return;
+  final current = prefs.notificationPreferences;
   final notifications = ExamNotificationService();
-  await notifications.syncStudentMessages(schedule);
+  await notifications.syncStudentMessages(
+    schedule,
+    evergreenEnabled: current.studentMessagesEnabled,
+    announcementsEnabled: current.studentAnnouncementsEnabled,
+  );
   await store.reload();
-  if (!enabled()) await notifications.syncStudentMessages(null);
+  if (!anyEnabled()) {
+    await notifications.syncStudentMessages(null);
+  } else {
+    final after = prefs.notificationPreferences;
+    if (after.studentMessagesEnabled != current.studentMessagesEnabled ||
+        after.studentAnnouncementsEnabled !=
+            current.studentAnnouncementsEnabled) {
+      await notifications.syncStudentMessages(
+        schedule,
+        evergreenEnabled: after.studentMessagesEnabled,
+        announcementsEnabled: after.studentAnnouncementsEnabled,
+      );
+    }
+  }
 }
 
 /// Top-level WorkManager background dispatcher.

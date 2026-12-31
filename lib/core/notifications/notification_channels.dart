@@ -12,6 +12,7 @@ abstract final class NotificationChannels {
   static const String clubsId = 'clubs';
   static const String busesId = 'bus_departures';
   static const String studentMessagesId = 'student_messages';
+  static const String studentAnnouncementsId = 'student_announcements';
 
   static const AndroidNotificationChannel studentMessages = AndroidNotificationChannel(
     studentMessagesId,
@@ -21,6 +22,14 @@ abstract final class NotificationChannels {
     playSound: false,
     enableVibration: false,
     showBadge: false,
+  );
+
+  static const AndroidNotificationChannel studentAnnouncements =
+      AndroidNotificationChannel(
+    studentAnnouncementsId,
+    'Campus announcements',
+    description: 'Scheduled updates, reminders, and special messages from Amraust.',
+    importance: Importance.high,
   );
 
   static const AndroidNotificationChannel notices = AndroidNotificationChannel(
@@ -83,6 +92,7 @@ abstract final class NotificationChannels {
     clubs,
     buses,
     studentMessages,
+    studentAnnouncements,
   ];
 
   static AndroidNotificationChannel byId(String id) {

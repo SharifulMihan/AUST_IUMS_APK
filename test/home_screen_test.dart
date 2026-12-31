@@ -13,7 +13,7 @@ import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
 import 'package:aust_iums/features/home/presentation/home_banner_carousel.dart';
 import 'package:aust_iums/features/home/presentation/home_screen.dart';
-import 'package:aust_iums/features/notifications/data/message_workbook.dart';
+import 'package:aust_iums/features/notifications/data/message_feed.dart';
 import 'package:aust_iums/features/notifications/domain/student_messages.dart';
 import 'package:aust_iums/features/notifications/presentation/notifications_providers.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
@@ -162,7 +162,8 @@ PaymentSummary _urgentPayment() => const PaymentSummary(
       ],
     );
 
-final _messages = readMessageWorkbook(File(messageAsset).readAsBytesSync());
+final _messages =
+    MessageFeed.parse(File(messageFallbackAsset).readAsStringSync())!;
 
 Future<void> _pumpHome(
   WidgetTester tester, {
@@ -170,6 +171,7 @@ Future<void> _pumpHome(
   required DateTime now,
   required IumsRepository repository,
   DateTime Function()? clock,
+  StudentMessages? messages,
   AcademicCalendar? calendar,
   HolidayCalendar? holidays,
   List<ScheduledQuiz> quizzes = const <ScheduledQuiz>[],
@@ -200,7 +202,7 @@ Future<void> _pumpHome(
             .overrideWithValue(CgpaPinStore(useMemoryFallbackForTest: true)),
         iumsRepositoryProvider.overrideWithValue(repository),
         routineClockProvider.overrideWithValue(clock ?? () => now),
-        studentMessagesProvider.overrideWith((_) async => _messages),
+        studentMessagesProvider.overrideWith((_) async => messages ?? _messages),
         academicCalendarProvider.overrideWith(
           (_) async => calendar ?? testCalendar,
         ),
@@ -626,6 +628,81 @@ void main() {
         final note = schedule.noticeOn(now)!;
         expect(find.text(note.message.body), note.isWeekend ? findsOneWidget : findsNothing);
         expect(find.text('Pobitro Brihoshpotibar'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('scheduled Home cards show only on no-class Today card and cycle cleanly', (tester) async {
+      final customMessages = StudentMessages(
+        _messages.groups,
+        scheduled: const [
+          ScheduledStudentMessage(
+            id: 'notif_only',
+            scheduleType: StudentScheduleType.date,
+            dates: {'2026-12-27'},
+            delivery: StudentMessageDelivery.notificationOnly,
+            title: 'Never On Home',
+            body: 'Notification only body.',
+          ),
+          ScheduledStudentMessage(
+            id: 'important_msg',
+            scheduleType: StudentScheduleType.date,
+            dates: {'2026-12-27'},
+            delivery: StudentMessageDelivery.homeCardOnly,
+            title: 'Campus Closed',
+            body: 'No classes today.',
+            style: StudentMessageStyle.important,
+            action: '/notices',
+          ),
+          ScheduledStudentMessage(
+            id: 'celeb_msg',
+            scheduleType: StudentScheduleType.dateRange,
+            startDate: '2026-12-27',
+            endDate: '2026-12-28',
+            delivery: StudentMessageDelivery.both,
+            title: 'Winter Gathering',
+            body: 'Join the meetup at 4 PM.',
+            style: StudentMessageStyle.celebration,
+          ),
+        ],
+      );
+
+      // While a class is active on Sunday, scheduled card stays hidden.
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2026, 12, 27, 13, 20), // active Sunday class; same Dhaka day in UTC and UTC+6
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+        messages: customMessages,
+      );
+      expect(find.byKey(const Key('home_today_scheduled_card')), findsNothing);
+      expect(find.text('Campus Closed'), findsNothing);
+      expect(find.text('Never On Home'), findsNothing);
+
+      // When there are no classes today, scheduled card takes over Today hero (1/2)
+      // and cycles to the second message on compact 360px / 1.3x text scale.
+      for (final theme in [AppTheme.light, AppTheme.dark]) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _pumpHome(
+          tester,
+          size: const Size(360, 800),
+          now: DateTime(2026, 12, 27, 17, 0), // all classes done; still 2026-12-27 in UTC and UTC+6
+          theme: theme,
+          textScale: 1.3,
+          repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+          messages: customMessages,
+        );
+        expect(find.byKey(const Key('home_today_scheduled_card')), findsOneWidget);
+        expect(find.text('Campus Closed'), findsOneWidget);
+        expect(find.text('Update'), findsOneWidget);
+        expect(find.text('Open Notices'), findsOneWidget);
+        expect(find.text('Never On Home'), findsNothing);
+        expect(find.text('1/2'), findsOneWidget);
+
+        await tester.tap(find.bySemanticsLabel('Next message'));
+        await tester.pumpAndSettle();
+        expect(find.text('Winter Gathering'), findsOneWidget);
+        expect(find.text('2/2'), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
     });

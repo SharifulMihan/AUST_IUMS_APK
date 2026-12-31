@@ -196,4 +196,34 @@ void main() {
     expect(find.text('Auto-sync disabled.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'Weekend tips and Campus announcements switches persist independently',
+      (tester) async {
+    final harness = await _buildSettingsHarness();
+    await tester.pumpWidget(harness.widget);
+    await tester.pumpAndSettle();
+
+    final tipsSwitch = find.byKey(
+      const Key('settings_notif_student_messages_switch'),
+    );
+    final annSwitch = find.byKey(
+      const Key('settings_notif_student_announcements_switch'),
+    );
+    await tester.scrollUntilVisible(annSwitch, 200);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<Switch>(tipsSwitch).value, isTrue);
+    expect(tester.widget<Switch>(annSwitch).value, isTrue);
+
+    await tester.tap(annSwitch);
+    await tester.pumpAndSettle();
+
+    expect(harness.prefs.notificationPreferences.studentMessagesEnabled, isTrue);
+    expect(
+      harness.prefs.notificationPreferences.studentAnnouncementsEnabled,
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -38,6 +38,9 @@ class NotificationsScreen extends ConsumerWidget {
     final versionKey = ref.watch(activeWhatsNewVersionKeyProvider);
     final hasUnreadUpdate = ref.watch(hasUnreadWhatsNewProvider);
     final studentNotice = ref.watch(todaysStudentNoticeProvider);
+    final scheduledAnnouncements =
+        ref.watch(activeScheduledNotificationsProvider);
+    final seenScheduledKeys = ref.watch(seenScheduledMessageKeysProvider);
 
     final recentNotices = notices.take(3).toList(growable: false);
     final recentPosts = followedPosts.take(3).toList(growable: false);
@@ -111,6 +114,27 @@ class NotificationsScreen extends ConsumerWidget {
     final noticesSection = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        for (final announcement in scheduledAnnouncements) ...[
+          ScheduledAnnouncementCard(
+            announcement,
+            isUnread: !seenScheduledKeys.contains(announcement.occurrenceKey),
+            onTap: () {
+              unawaited(
+                ref
+                    .read(seenScheduledMessageKeysProvider.notifier)
+                    .markSeen(<String>[announcement.occurrenceKey]),
+              );
+              if (announcement.action != null) {
+                openStudentMessageRoute(context, announcement.action!);
+              } else {
+                unawaited(showScheduledMessageSheet(context, announcement));
+              }
+            },
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (scheduledAnnouncements.isNotEmpty && studentNotice == null)
+          const SizedBox(height: 8),
         if (studentNotice != null) ...[
           StudentNoticeCard(studentNotice),
           const SizedBox(height: 20),

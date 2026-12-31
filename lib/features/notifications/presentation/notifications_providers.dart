@@ -5,12 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/providers.dart';
 import '../../clubs/presentation/clubs_providers.dart';
 import '../data/message_feed.dart';
-import '../data/message_workbook.dart';
 import '../domain/student_messages.dart';
 
 final studentMessagesProvider = FutureProvider<StudentMessages>((ref) async {
   final cached = ref.watch(appPreferencesProvider)?.cachedMessageFeed;
-  return MessageFeed.parse(cached) ?? await loadStudentMessages();
+  return MessageFeed.parse(cached) ?? await loadBundledStudentMessages();
 });
 
 final messageFeedProvider = Provider<MessageFeed?>((ref) {
@@ -65,13 +64,21 @@ final studentAlarmsProvider = Provider.autoDispose<void>((ref) {
     return;
   }
   ref.watch(notificationPermissionRevisionProvider);
-  final enabled = ref.watch(
+  final evergreenEnabled = ref.watch(
     notificationPrefsProvider.select((p) => p.studentMessagesEnabled),
   );
-  final schedule = enabled ? ref.watch(studentScheduleProvider) : null;
-  if (enabled && schedule == null) return;
+  final announcementsEnabled = ref.watch(
+    notificationPrefsProvider.select((p) => p.studentAnnouncementsEnabled),
+  );
+  final anyEnabled = evergreenEnabled || announcementsEnabled;
+  final schedule = anyEnabled ? ref.watch(studentScheduleProvider) : null;
+  if (anyEnabled && schedule == null) return;
   unawaited(
-    ref.watch(examNotificationServiceProvider).syncStudentMessages(schedule),
+    ref.watch(examNotificationServiceProvider).syncStudentMessages(
+          schedule,
+          evergreenEnabled: evergreenEnabled,
+          announcementsEnabled: announcementsEnabled,
+        ),
   );
 });
 
@@ -81,6 +88,56 @@ final todaysStudentNoticeProvider = Provider.autoDispose<StudentNotice?>((ref) {
   final notice = ref.watch(studentScheduleProvider)?.noticeOn(now);
   if (notice == null || notice.at.isAfter(now)) return null;
   return notice;
+});
+
+final activeScheduledHomeCardsProvider =
+    Provider.autoDispose<List<ResolvedScheduledMessage>>((ref) {
+  final now = ref.watch(todayClockProvider);
+  return ref.watch(studentScheduleProvider)?.scheduledHomeCardsAt(now) ??
+      const <ResolvedScheduledMessage>[];
+});
+
+final activeScheduledNotificationsProvider =
+    Provider.autoDispose<List<ResolvedScheduledMessage>>((ref) {
+  if (!ref.watch(notificationPrefsProvider).studentAnnouncementsEnabled) {
+    return const <ResolvedScheduledMessage>[];
+  }
+  final now = ref.watch(todayClockProvider);
+  return ref
+          .watch(studentScheduleProvider)
+          ?.activeScheduledNotificationsAt(now) ??
+      const <ResolvedScheduledMessage>[];
+});
+
+class SeenScheduledMessagesNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() {
+    return ref.watch(appPreferencesProvider)?.seenScheduledMessageKeys ??
+        const <String>{};
+  }
+
+  Future<void> markSeen(Iterable<String> keys) async {
+    final prefs = ref.read(appPreferencesProvider);
+    final next = <String>{
+      ...state,
+      ...keys.map((k) => k.trim()).where((k) => k.isNotEmpty),
+    };
+    if (next.length == state.length) return;
+    state = next;
+    await prefs?.markScheduledMessagesSeen(keys);
+  }
+}
+
+final seenScheduledMessageKeysProvider =
+    NotifierProvider<SeenScheduledMessagesNotifier, Set<String>>(
+  SeenScheduledMessagesNotifier.new,
+);
+
+final unreadScheduledAnnouncementsCountProvider = Provider<int>((ref) {
+  final active = ref.watch(activeScheduledNotificationsProvider);
+  if (active.isEmpty) return 0;
+  final seen = ref.watch(seenScheduledMessageKeysProvider);
+  return active.where((item) => !seen.contains(item.occurrenceKey)).length;
 });
 
 final installedAppVersionProvider = FutureProvider<String>((ref) async {
@@ -133,11 +190,18 @@ final hasUnreadWhatsNewProvider = Provider<bool>((ref) {
 final totalUnreadNotificationsProvider = Provider<int>((ref) {
   final notices = ref.watch(unreadNoticeCountProvider);
   final clubPosts = ref.watch(unreadClubPostCountProvider);
+  final scheduled = ref.watch(unreadScheduledAnnouncementsCountProvider);
   final appUpdate = ref.watch(hasUnreadWhatsNewProvider) ? 1 : 0;
-  return notices + clubPosts + appUpdate;
+  return notices + clubPosts + scheduled + appUpdate;
 });
 
 Future<void> markAllNotificationsRead(WidgetRef ref) async {
+  final scheduled = ref.read(activeScheduledNotificationsProvider);
+  if (scheduled.isNotEmpty) {
+    await ref
+        .read(seenScheduledMessageKeysProvider.notifier)
+        .markSeen(scheduled.map((s) => s.occurrenceKey));
+  }
   final notices = ref.read(noticesProvider).valueOrNull ?? const [];
   if (notices.isNotEmpty) {
     await ref

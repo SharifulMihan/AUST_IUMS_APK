@@ -37,23 +37,33 @@ Click your device architecture below to start downloading the release APK immedi
 
 [Preview Home and Notifications](docs/screenshots/student_messages.png)
 
-Edit [Messages in Google Sheets](https://docs.google.com/spreadsheets/d/1X9HDNEpp4Leq3z4UzpE-w_mi0Y2oUt1jLnl-pCXknT4/edit#gid=731892113) on a phone or computer. The same workbook holds bus and class schedules. Keep the header row and column order. Edit **Title** (up to 100 characters) and **Message** (up to 300), or copy a row with the same **Occasion** to add a choice. The [public feed](https://amraust-schedule-sync.mihanshariful.workers.dev/messages.json) includes all three columns, even in hidden rows. Keep private information out.
+Manage student messages directly in Google Sheets across two tabs:
 
-Cloudflare watches saved changes and checks every minute as a backup. Formulas or incomplete rows leave the last valid messages online. The old Windows publisher is retired. Local Excel files are offline copies.
+1. **`Messages` tab** (`A:C`: `Occasion | Title | Message`) — evergreen rotating tips (`After class`, `Thursday`, `Friday`, `Saturday`, `Exam ...`, and AUST holidays). Served at both `/messages.json` (`schema: 1`, legacy APKs) and inside `/messages-v2.json` (`schema: 2`).
+2. **`Scheduled` tab** (`A:J`) — custom announcements targeted to specific dates, date ranges, or weekdays (all evaluated in **Asia/Dhaka** time), with per-row delivery control (`Notification`, `Home Card`, or `Both`).
 
-Signed-in apps check on open and resume (two-minute cooldown), every ten minutes while open, and when students pull down on Home. The feed may be cached for 30 seconds. Android also checks roughly every six hours with a network connection when these notifications are enabled. Valid changes update Home and replace upcoming reminders. Offline the app uses the last valid feed, then the [bundled workbook](assets/data/student_messages.xlsx) as a fallback. Older installations need one upgrade to a build with feed support.
-
-| Occasion | Home | Quiet notification (device time) |
+| Column | Header | Values / Examples |
 | --- | --- | --- |
-| After class | After the final scheduled class | None |
-| Thursday | No Thursday special | 8 PM |
-| Friday | Revision and homework | 10 AM |
-| Saturday | Hobbies and activities | 11 AM |
-| AUST holiday | Existing holiday details | 10 AM on the first day |
+| A | `ID` | Optional stable slug (`spring-reg-27`); auto-generated if blank |
+| B | `Active` | `Yes` / `No` |
+| C | `Schedule` | `Date` / `Date Range` / `Days` |
+| D | `When` | `2027-01-15` (or comma-separated), `2027-01-15 to 2027-01-18`, or `Sun, Tue` / `Weekdays` (Sun–Thu) / `Weekend` (Fri–Sat) / `Daily` |
+| E | `Time` | Optional `HH:MM` or `h:mm AM/PM` Dhaka time (default `09:00` for notifications; blank = all day for Home Card only) |
+| F | `Delivery` | `Notification` / `Home Card` / `Both` |
+| G | `Title` | Plain text (1–100 chars) |
+| H | `Message` | Plain text (1–300 chars) |
+| I | `Style` | Optional: `Normal` / `Important` / `Celebration` |
+| J | `Action` | Optional allowlisted route (`/notices`, `/exams`, `/payments`, `/bus`, `/clubs`, `/holidays`, `/routine`, etc.) |
 
-The same selection stays in place all day. The three weekly groups also have `Exam` variants. Holiday breaks take priority over weekly tips. To add a holiday greeting, use the calendar name without its parenthetical translation. Unmatched names use `Other holiday`, with `{holiday}` in the title replaced by the calendar name. Dates come from the app’s AUST calendar, including downloaded corrections.
+Cloudflare watches saved changes (with a 1-minute cron backup), blocks formulas (`=`) in all rows, serves `GET /messages-v2.json` with `ETag`/`304`, and sends a silent `messages_updated` FCM refresh whenever message content changes so closed devices reschedule promptly. Offline the app uses the last valid cached feed, then the [bundled JSON fallback](assets/data/student_messages_fallback.json).
 
-Settings → **Weekend tips and holidays** controls the phone and in-app notifications independently of Home. Opening or resuming the app schedules the next 12 weeks and all remaining calendar holidays. Android may delay delivery. To check the bundled fallback, run `flutter test test/student_messages_test.dart`.
+On Home, scheduled Home card messages appear **only inside the Today card** when there are no active/upcoming classes (or during holidays), taking priority over evergreen rotating tips. Notification items appear in the Notifications Hub for 24 hours with unread dot tracking.
+
+Settings provides two independent switches:
+- **Weekend tips and holidays** (`student_messages` quiet channel)
+- **Campus announcements** (`student_announcements` standard alert channel)
+
+To verify locally, run `flutter test test/student_messages_test.dart`.
 
 ## Build From Source
 

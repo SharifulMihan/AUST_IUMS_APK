@@ -153,7 +153,12 @@ void main() {
       prefs.notificationPreferences.copyWith(studentMessagesEnabled: false),
     );
     expect(prefs.notificationPreferences.studentMessagesEnabled, isFalse);
+    expect(prefs.notificationPreferences.studentAnnouncementsEnabled, isTrue);
     expect(prefs.notificationPreferences.paymentsEnabled, isTrue);
+    await prefs.saveNotificationPreferences(
+      prefs.notificationPreferences.copyWith(studentAnnouncementsEnabled: false),
+    );
+    expect(prefs.notificationPreferences.studentAnnouncementsEnabled, isFalse);
   });
 
   test('Dhaka calendar reminders group dues and skip paid, malformed and past dates', () {

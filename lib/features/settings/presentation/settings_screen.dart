@@ -664,6 +664,23 @@ class _NotificationsSection extends ConsumerWidget {
         ),
         AmraustRow(
           padding: const EdgeInsets.symmetric(vertical: 6),
+          leading: const AmraustIconTile(iconName: 'announcement'),
+          title: 'Campus announcements',
+          subtitle: 'Scheduled date updates and reminders',
+          trailing: Switch(
+            key: const Key('settings_notif_student_announcements_switch'),
+            value: prefs.studentAnnouncementsEnabled,
+            onChanged: (v) => _toggleWithPermission(
+              ref,
+              v,
+              () => notifier.update(
+                prefs.copyWith(studentAnnouncementsEnabled: v),
+              ),
+            ),
+          ),
+        ),
+        AmraustRow(
+          padding: const EdgeInsets.symmetric(vertical: 6),
           leading: const AmraustIconTile(iconName: 'results-cap'),
           title: 'Results and data',
           subtitle: 'New results, new semester routine',

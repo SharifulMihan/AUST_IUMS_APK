@@ -29,6 +29,7 @@ abstract final class PushMessageTypes {
   static const String quizNew = 'quiz_new';
   static const String quizWithdrawn = 'quiz_withdrawn';
   static const String dataUpdated = 'data_updated';
+  static const String messagesUpdated = 'messages_updated';
   static const String syncNudge = 'sync_nudge';
   static const String paymentDue = 'payment_due';
   static const String clubPost = 'club_post';
@@ -54,6 +55,7 @@ abstract final class PushDeepLink {
       PushMessageTypes.clubPost => NotificationChannels.clubsId,
       PushMessageTypes.syncNudge ||
       PushMessageTypes.dataUpdated ||
+      PushMessageTypes.messagesUpdated ||
       PushMessageTypes.appUpdate =>
         NotificationChannels.syncId,
       _ => NotificationChannels.noticesId,
@@ -65,11 +67,13 @@ abstract final class PushDeepLink {
     '/routine',
     '/all-routines',
     '/exams',
+    '/quizzes',
     '/results',
     '/payments',
     '/notices',
     '/clubs',
     '/clubs/follow',
+    '/bus',
     '/notifications',
     '/whats-new',
     '/profile',
@@ -119,6 +123,7 @@ abstract final class PushDeepLink {
       case PushMessageTypes.syncNudge:
         return '/home';
       case PushMessageTypes.dataUpdated:
+      case PushMessageTypes.messagesUpdated:
         return null;
       default:
         final explicitRoute = (data['route'] ?? '').toString();
@@ -157,6 +162,25 @@ abstract final class PushDeepLink {
     if (raw.startsWith('bus:')) return '/bus';
     if (raw.startsWith('exam:')) return '/exams';
     if (raw.startsWith('payment:')) return '/payments';
+    if (raw.startsWith('student_ann:')) {
+      final parts = raw.substring('student_ann:'.length).split(':');
+      if (parts.length >= 3) {
+        final route = parts.sublist(2).join(':').trim();
+        final sanitized = _sanitizeExplicitRoute(route);
+        if (sanitized != null) {
+          final uri = Uri.parse(sanitized);
+          return uri
+              .replace(
+                queryParameters: <String, String>{
+                  ...uri.queryParameters,
+                  'direct': '1',
+                },
+              )
+              .toString();
+        }
+      }
+      return '/notifications';
+    }
     if (raw.startsWith('student:')) return '/notifications';
     if (raw.startsWith('notice:')) return '/notices';
     return null;

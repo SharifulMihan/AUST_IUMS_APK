@@ -1,10 +1,12 @@
-import { google, sendRefresh } from './google.mjs';
-import { encodeMessages } from './messages.mjs';
+import { google, sendMessagesRefresh, sendRefresh } from './google.mjs';
+import { encodeMessagesV2 } from './messages.mjs';
 import { release, ranges, tablesFromApi } from './release.mjs';
 
 const drive = 'https://www.googleapis.com/drive/v3/files/';
 const sheets = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let messageV2Ready = false;
+
 function note(env, name, value) {
   return env.DB.prepare(
     'INSERT OR REPLACE INTO status (name,value,at) VALUES(?,?,?)',
@@ -12,6 +14,32 @@ function note(env, name, value) {
     .bind(name, String(value).slice(0, 160), new Date().toISOString())
     .run();
 }
+
+async function ensureMessageV2Table(env) {
+  if (messageV2Ready) return;
+  await env.DB.prepare(
+    'CREATE TABLE IF NOT EXISTS message_feed_v2 (' +
+      'id INTEGER PRIMARY KEY CHECK (id = 1), ' +
+      'revision INTEGER NOT NULL, ' +
+      'checked_revision INTEGER NOT NULL, ' +
+      'content_hash TEXT NOT NULL, ' +
+      'body TEXT NOT NULL, ' +
+      'pending_push INTEGER DEFAULT 0, ' +
+      'last_push TEXT)',
+  ).run();
+  messageV2Ready = true;
+}
+
+function matchesEtag(ifNoneMatch, etag) {
+  if (!ifNoneMatch || !etag) return false;
+  const normalize = (v) => v.trim().replace(/^W\//i, '').replace(/^"|"$/g, '');
+  const target = normalize(etag);
+  return ifNoneMatch.split(',').some((candidate) => {
+    const trimmed = candidate.trim();
+    return trimmed === '*' || normalize(trimmed) === target;
+  });
+}
+
 async function watch(env) {
   const now = Date.now();
   const active = await env.DB.prepare(
@@ -37,25 +65,138 @@ async function watch(env) {
   ]);
   await note(env, 'watch', new Date(Number(sub.expiration)).toISOString());
 }
+
 async function version(env) {
   return (await google(env, drive + env.SHEET + '?fields=version', 'Drive'))
     .version;
 }
-async function publishMessages(env, rev) {
-  const prior = await env.DB.prepare('SELECT revision FROM message_feed WHERE id=1').first();
-  if (String(prior?.revision) === rev) return;
-  const result = await google(env,
-    sheets + env.SHEET + '/values/Messages!A1:C?valueRenderOption=FORMULA',
-    'Messages');
-  const body = encodeMessages(result.values);
-  if (await version(env) !== rev) throw Error('Messages edit in progress');
-  await env.DB.prepare(
-    'INSERT INTO message_feed(id,revision,body) VALUES(1,?,?) ' +
-    'ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, body=excluded.body ' +
-    'WHERE excluded.revision > message_feed.revision'
-  ).bind(rev, body).run();
-  await note(env, 'messages', 'Verified ' + rev);
+
+async function readScheduledTab(env) {
+  try {
+    const [formulaRes, formattedRes] = await Promise.all([
+      google(
+        env,
+        sheets + env.SHEET + '/values/Scheduled!A1:J?valueRenderOption=FORMULA',
+        'ScheduledFormula',
+      ),
+      google(
+        env,
+        sheets + env.SHEET + '/values/Scheduled!A1:J?valueRenderOption=FORMATTED_VALUE',
+        'ScheduledFormatted',
+      ),
+    ]);
+    return {
+      formulaValues: formulaRes.values ?? null,
+      formattedValues: formattedRes.values ?? null,
+      missing: false,
+    };
+  } catch (e) {
+    if (/HTTP 400\b/.test(e.message)) {
+      return { formulaValues: null, formattedValues: null, missing: true };
+    }
+    throw e;
+  }
 }
+
+async function publishMessages(env, rev) {
+  await ensureMessageV2Table(env);
+  const revNum = Number(rev);
+  if (!Number.isSafeInteger(revNum) || revNum <= 0) {
+    throw Error('Invalid Drive revision');
+  }
+  const prior = await env.DB.prepare(
+    'SELECT revision, checked_revision, content_hash, pending_push FROM message_feed_v2 WHERE id=1',
+  ).first();
+  if (prior?.checked_revision === revNum) return;
+  if (!prior) {
+    const checkedStatus = await env.DB.prepare(
+      'SELECT value FROM status WHERE name=?',
+    )
+      .bind('messages_checked_rev')
+      .first('value');
+    if (String(checkedStatus) === String(revNum)) return;
+  }
+
+  const [evergreenRes, scheduled] = await Promise.all([
+    google(
+      env,
+      sheets + env.SHEET + '/values/Messages!A1:C?valueRenderOption=FORMULA',
+      'Messages',
+    ),
+    readScheduledTab(env),
+  ]);
+
+  let encoded;
+  try {
+    encoded = await encodeMessagesV2(
+      evergreenRes.values,
+      scheduled.formulaValues,
+      scheduled.formattedValues,
+    );
+  } catch (e) {
+    if (prior) {
+      await env.DB.prepare(
+        'UPDATE message_feed_v2 SET checked_revision=? WHERE id=1 AND checked_revision<?',
+      )
+        .bind(revNum, revNum)
+        .run();
+    } else {
+      await note(env, 'messages_checked_rev', String(revNum)).catch(() => {});
+    }
+    await note(env, 'messages_error', e.message).catch(() => {});
+    return;
+  }
+
+  if ((await version(env)) !== rev) throw Error('Messages edit in progress');
+
+  const contentChanged = prior != null && encoded.contentHash !== prior.content_hash;
+  const commands = [
+    env.DB.prepare(
+      'INSERT INTO message_feed(id,revision,body) VALUES(1,?,?) ' +
+        'ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, body=excluded.body ' +
+        'WHERE excluded.revision >= message_feed.revision',
+    ).bind(revNum, encoded.v1Body),
+    env.DB.prepare(
+      'INSERT INTO message_feed_v2(id,revision,checked_revision,content_hash,body,pending_push) ' +
+        'VALUES(1,?,?,?,?,0) ' +
+        'ON CONFLICT(id) DO UPDATE SET ' +
+        'revision=excluded.revision, ' +
+        'checked_revision=excluded.checked_revision, ' +
+        'content_hash=excluded.content_hash, ' +
+        'body=excluded.body, ' +
+        'pending_push=CASE WHEN excluded.content_hash != message_feed_v2.content_hash THEN 1 ELSE message_feed_v2.pending_push END ' +
+        'WHERE excluded.revision >= message_feed_v2.revision',
+    ).bind(revNum, revNum, encoded.contentHash, encoded.v2Body),
+  ];
+  await env.DB.batch(commands);
+
+  if (scheduled.missing) {
+    await note(env, 'messages', 'Messages verified (Scheduled tab not created yet)');
+  } else {
+    await note(env, 'messages', (contentChanged ? 'Published ' : 'Verified ') + revNum);
+  }
+}
+
+async function notifyMessages(env) {
+  await ensureMessageV2Table(env);
+  const db = env.DB;
+  const now = Date.now();
+  const row = await db
+    .prepare(
+      'UPDATE message_feed_v2 SET pending_push=? WHERE id=1 AND pending_push>0 AND pending_push<? RETURNING content_hash',
+    )
+    .bind(now + 45000, now)
+    .first();
+  if (!row) return;
+  await sendMessagesRefresh(env, row.content_hash);
+  await db
+    .prepare(
+      'UPDATE message_feed_v2 SET pending_push=0,last_push=? WHERE id=1 AND content_hash=? AND pending_push=?',
+    )
+    .bind(new Date().toISOString(), row.content_hash, now + 45000)
+    .run();
+}
+
 async function publish(env, force) {
   const db = env.DB;
   const state = await db
@@ -127,6 +268,7 @@ async function publish(env, force) {
   if (results.at(-2).meta.changes)
     await note(env, 'sync', (changed ? 'Published ' : 'Verified ') + rev);
 }
+
 async function notify(env) {
   const db = env.DB;
   const now = Date.now();
@@ -149,6 +291,7 @@ async function notify(env) {
     .bind(new Date().toISOString(), row.manifest, now + 45000)
     .run();
 }
+
 async function run(env, source) {
   if (source === 'edit') {
     await note(env, 'webhook', 'Received edit');
@@ -176,22 +319,72 @@ async function run(env, source) {
   } catch (e) {
     await note(env, 'delivery', e.message);
   }
+  try {
+    await notifyMessages(env);
+  } catch (e) {
+    await note(env, 'messages_delivery', e.message);
+  }
 }
+
 export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(run(env, 'cron'));
   },
   async fetch(request, env, ctx) {
-    if (request.method === 'GET' && new URL(request.url).pathname === '/messages.json') {
-      const body = await env.DB.prepare('SELECT body FROM message_feed WHERE id=1').first('body');
-      if (!body) return new Response(null, { status: 503 });
-      return new Response(body, { headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'public, max-age=30',
-      } });
+    const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname === '/messages.json') {
+      const row = await env.DB.prepare(
+        'SELECT revision, body FROM message_feed WHERE id=1',
+      ).first();
+      if (!row?.body) return new Response(null, { status: 503 });
+      const etag = `"v1-${row.revision}"`;
+      if (matchesEtag(request.headers.get('If-None-Match'), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ETag: etag,
+            'Cache-Control': 'public, max-age=30',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+      return new Response(row.body, {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          ETag: etag,
+          'Cache-Control': 'public, max-age=30',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+    if (request.method === 'GET' && url.pathname === '/messages-v2.json') {
+      await ensureMessageV2Table(env);
+      const row = await env.DB.prepare(
+        'SELECT content_hash, body FROM message_feed_v2 WHERE id=1',
+      ).first();
+      if (!row?.body) return new Response(null, { status: 503 });
+      const etag = `"${row.content_hash}"`;
+      if (matchesEtag(request.headers.get('If-None-Match'), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ETag: etag,
+            'Cache-Control': 'public, max-age=30',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+      return new Response(row.body, {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          ETag: etag,
+          'Cache-Control': 'public, max-age=30',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
     }
     const h = request.headers;
-    if (request.method !== 'POST' || new URL(request.url).pathname !== '/drive')
+    if (request.method !== 'POST' || url.pathname !== '/drive')
       return new Response(null, { status: 404 });
     if (h.get('X-Goog-Resource-State') === 'sync')
       return new Response(null, { status: 204 });

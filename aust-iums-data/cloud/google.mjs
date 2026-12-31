@@ -94,3 +94,28 @@ export async function sendRefresh(env, validateOnly = false) {
     },
   );
 }
+
+export async function sendMessagesRefresh(env, contentHash, validateOnly = false) {
+  const { project_id } = JSON.parse(env.GOOGLE_SA);
+  return google(
+    env,
+    'https://fcm.googleapis.com/v1/projects/' + project_id + '/messages:send',
+    'FCM',
+    {
+      validate_only: validateOnly,
+      message: {
+        topic: 'all_users',
+        data: {
+          type: 'messages_updated',
+          hash: String(contentHash).slice(0, 32),
+          ts: String(Date.now()),
+        },
+        android: {
+          priority: 'high',
+          collapse_key: 'messages_update',
+          ttl: '21600s',
+        },
+      },
+    },
+  );
+}

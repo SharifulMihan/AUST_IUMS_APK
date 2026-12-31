@@ -239,8 +239,14 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
             ref.invalidate(noticesProvider);
           }
         }
-        _pendingNotificationDestination =
-            route == '/bus' ? route : '/notifications';
+        final parsed = Uri.tryParse(route);
+        if (parsed?.queryParameters['direct'] == '1' &&
+            parsed!.path.isNotEmpty) {
+          _pendingNotificationDestination = parsed.path;
+        } else {
+          _pendingNotificationDestination =
+              route == '/bus' ? route : '/notifications';
+        }
         _notificationTapPending = true;
         _openPendingNotifications();
       },
@@ -250,6 +256,16 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       onDataUpdated: () async {
         if (!mounted) return null;
         return syncSchedules(context, ref);
+      },
+      onMessagesUpdated: () async {
+        if (!mounted) return false;
+        final feed = ref.read(messageFeedProvider);
+        if (feed == null) return false;
+        final changed = await feed.refresh(force: true);
+        if (changed && mounted) {
+          ref.invalidate(studentMessagesProvider);
+        }
+        return changed;
       },
     );
   }
@@ -269,7 +285,12 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     }
     _notificationTapPending = false;
     if (location != _pendingNotificationDestination) {
-      unawaited(router.push<void>(_pendingNotificationDestination));
+      if (const {'/home', '/routine', '/quizzes', '/more'}
+          .contains(_pendingNotificationDestination)) {
+        router.go(_pendingNotificationDestination);
+      } else {
+        unawaited(router.push<void>(_pendingNotificationDestination));
+      }
     }
   }
 
