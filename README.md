@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  <strong>An unofficial Android companion for students at Ahsanullah University of Science and Technology (AUST).</strong><br>
+  <strong></strong><br>
   Find your next classroom, check a quiz deadline, catch the bus and review your IUMS results.
 </p>
 
@@ -125,4 +125,4 @@ flutter run
 
 [Android releases and signing](docs/releasing.md) · [Cloudflare Worker setup](backend/worker/README.md) · [Schedule publishing](aust-iums-data/README.md) · [Student messages](docs/student-messages.md)
 
-Developed by AUST CSE 55. Amraust is an independent student project. For official records and notices, refer to [IUMS](https://iums.aust.edu/) and [AUST](https://aust.edu/notice).
+Developed by Terminal 55. Amraust is an independent student project. For official records and notices, refer to [IUMS](https://iums.aust.edu/) and [AUST](https://aust.edu/notice).
