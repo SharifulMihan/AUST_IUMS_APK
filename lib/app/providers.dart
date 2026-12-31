@@ -134,9 +134,9 @@ final currentTermIdProvider = StateProvider<String?>((ref) {
 /// routine, academic calendar, or holiday dataset.
 final remoteDataRevisionProvider = StateProvider<int>((ref) => 0);
 
-/// One-shot flag set when a user finishes interactive login for the first time,
-/// telling [AppShell] to show the notification permission explanation dialog
-/// (never shown on cold start).
+/// One-shot trigger set when a user finishes interactive login so [IumsApp]
+/// prompts for notification permission upon reaching `/home` if notifications
+/// are still disabled.
 final pendingNotificationPromptProvider = StateProvider<bool>((ref) => false);
 
 /// Queued notification deep link received while the app was still starting on
@@ -530,9 +530,7 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     }
 
     ref.read(iumsSessionStateProvider.notifier).state = IumsSessionState.active;
-    if (prefs != null && !prefs.notificationPromptShown) {
-      ref.read(pendingNotificationPromptProvider.notifier).state = true;
-    }
+    ref.read(pendingNotificationPromptProvider.notifier).state = true;
 
     final candidateId = incomingId ??
         normalizeStudentAccountId(state.studentId) ??

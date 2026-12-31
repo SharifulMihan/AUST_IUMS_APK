@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/background/background_tasks.dart';
+import '../core/notifications/exam_notification_service.dart';
+import '../core/notifications/notification_channels.dart';
 import '../core/notifications/routine_notification.dart';
 import '../core/remote_config/data_manifest_service.dart';
 import '../design/theme/app_theme.dart';
@@ -38,6 +40,14 @@ class IumsApp extends ConsumerStatefulWidget {
 }
 
 class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
+  static const Set<String> _kNotificationPromptExcludedRoutes = <String>{
+    '/splash',
+    '/setup-pin',
+    '/signin',
+    '/portal',
+    '/whats-new',
+  };
+
   bool _startupCompleted = false;
   bool _notificationTapPending = false;
   String _pendingNotificationDestination = '/notifications';
@@ -48,6 +58,11 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   final _firstScreen = Completer<void>();
   bool _pushConfigured = false;
   bool _pushStarted = false;
+  bool _notificationPromptInFlight = false;
+  bool _promptedThisForegroundVisit = false;
+  bool _awaitingSystemPermissionResult = false;
+  bool _sawLifecycleTransitionDuringOsPrompt = false;
+  bool _awaitingNotificationSettingsReturn = false;
 
   @override
   void initState() {
@@ -78,9 +93,22 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   }
 
   void _onRouteChanged() {
-    if (!_startupCompleted &&
-        _routerDelegate?.currentConfiguration.uri.path != '/splash') {
+    final path = _routerDelegate?.currentConfiguration.uri.path ?? '';
+    if (!_startupCompleted && path != '/splash') {
       WidgetsBinding.instance.addPostFrameCallback((_) => _runPostSplashStartup());
+    } else if (_startupCompleted &&
+        path.isNotEmpty &&
+        !_kNotificationPromptExcludedRoutes.contains(path)) {
+      if (ref.read(pendingNotificationPromptProvider)) {
+        ref.read(pendingNotificationPromptProvider.notifier).state = false;
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => unawaited(_maybePromptNotificationPermission(force: true)),
+        );
+      } else if (!_promptedThisForegroundVisit && !_notificationPromptInFlight) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => unawaited(_maybePromptNotificationPermission()),
+        );
+      }
     }
     if (_notificationTapPending) scheduleMicrotask(_openPendingNotifications);
   }
@@ -98,6 +126,125 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     unawaited(BackgroundTasks.enableStudentMessages());
     unawaited(_consumeBackgroundChanges());
     unawaited(_resolveAppVersionAndRecordPresence());
+    if (ref.read(pendingNotificationPromptProvider)) {
+      final path = _routerDelegate?.currentConfiguration.uri.path ?? '';
+      if (path.isNotEmpty && !_kNotificationPromptExcludedRoutes.contains(path)) {
+        ref.read(pendingNotificationPromptProvider.notifier).state = false;
+      }
+    }
+    unawaited(_maybePromptNotificationPermission());
+  }
+
+  Future<void> _maybePromptNotificationPermission({bool force = false}) async {
+    if (!mounted ||
+        !_startupCompleted ||
+        _notificationPromptInFlight ||
+        _awaitingSystemPermissionResult ||
+        _awaitingNotificationSettingsReturn) {
+      return;
+    }
+    if (!force && _promptedThisForegroundVisit) return;
+
+    final router = ref.read(routerProvider);
+    final path = router.routerDelegate.currentConfiguration.uri.path;
+    if (path.isEmpty || _kNotificationPromptExcludedRoutes.contains(path)) {
+      return;
+    }
+    final navContext = router.routerDelegate.navigatorKey.currentContext;
+    if (navContext == null || !navContext.mounted) return;
+
+    _notificationPromptInFlight = true;
+    try {
+      final prefs = ref.read(appPreferencesProvider);
+      final notifService = ref.read(examNotificationServiceProvider);
+      final permissionState = await notifService.getPermissionState(
+        osPromptAttempted: prefs?.notificationOsPromptAttempted ?? false,
+      );
+      if (!mounted) return;
+      if (permissionState == NotificationPermissionState.enabled) {
+        ref.read(pendingNotificationPromptProvider.notifier).state = false;
+        return;
+      }
+      if (permissionState == NotificationPermissionState.unsupported) {
+        return;
+      }
+
+      final activePath = router.routerDelegate.currentConfiguration.uri.path;
+      if (activePath.isEmpty ||
+          _kNotificationPromptExcludedRoutes.contains(activePath) ||
+          !navContext.mounted) {
+        return;
+      }
+
+      _promptedThisForegroundVisit = true;
+      unawaited(prefs?.setNotificationPromptShown(true));
+      final accepted = await showNotificationPermissionDialog(
+        navContext,
+        openSettings:
+            permissionState == NotificationPermissionState.needsSystemSettings,
+      );
+      if (!mounted || !accepted) return;
+
+      if (permissionState == NotificationPermissionState.needsSystemSettings) {
+        _awaitingNotificationSettingsReturn = true;
+        final opened = await notifService.openNotificationSettings();
+        if (!opened) {
+          _awaitingNotificationSettingsReturn = false;
+        }
+        return;
+      }
+
+      _awaitingSystemPermissionResult = true;
+      _sawLifecycleTransitionDuringOsPrompt = false;
+      await prefs?.setNotificationOsPromptAttempted(true);
+      bool granted = false;
+      try {
+        granted = await notifService.requestPermission();
+      } finally {
+        _awaitingSystemPermissionResult = false;
+      }
+      if (!mounted) return;
+      if (granted) {
+        _onNotificationPermissionGranted();
+      } else if (!_sawLifecycleTransitionDuringOsPrompt) {
+        final enabledNow = await notifService.areNotificationsEnabled();
+        if (mounted && enabledNow == false) {
+          _awaitingNotificationSettingsReturn = true;
+          final opened = await notifService.openNotificationSettings();
+          if (!opened) {
+            _awaitingNotificationSettingsReturn = false;
+          }
+        }
+      }
+    } finally {
+      _notificationPromptInFlight = false;
+    }
+  }
+
+  Future<void> _reconcileAfterSettingsReturn() async {
+    final enabled =
+        await ref.read(examNotificationServiceProvider).areNotificationsEnabled();
+    if (mounted && enabled == true) {
+      _onNotificationPermissionGranted();
+    }
+  }
+
+  void _onNotificationPermissionGranted() {
+    ref.read(pendingNotificationPromptProvider.notifier).state = false;
+    ref.invalidate(busReminderAlarmReconcileProvider);
+    ref.invalidate(routineNotificationProvider);
+    ref.invalidate(studentAlarmsProvider);
+    ref.read(notificationPermissionRevisionProvider.notifier).state++;
+    _syncPaymentAlarms();
+    if (ref.read(firebaseReadyProvider)) {
+      unawaited(
+        ref.read(pushServiceProvider).syncTopics(
+              prefs: ref.read(notificationPrefsProvider),
+              sectionKey: ref.read(sectionKeyProvider),
+              followedClubIds: ref.read(followedClubIdsProvider),
+            ),
+      );
+    }
   }
 
   Future<void> _resolveAppVersionAndRecordPresence() async {
@@ -306,12 +453,47 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Re-lock CGPA & Results when the app moves to the background.
     // Do NOT lock on `inactive`, because Android's BiometricPrompt triggers it.
-    if (state == AppLifecycleState.paused ||
+    if (state == AppLifecycleState.inactive) {
+      if (_awaitingSystemPermissionResult) {
+        _sawLifecycleTransitionDuringOsPrompt = true;
+      }
+    } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      if (_awaitingSystemPermissionResult) {
+        _sawLifecycleTransitionDuringOsPrompt = true;
+      }
+      if (!_notificationPromptInFlight &&
+          !_awaitingSystemPermissionResult &&
+          !_awaitingNotificationSettingsReturn) {
+        _promptedThisForegroundVisit = false;
+      }
       ref.read(cgpaUnlockedProvider.notifier).state = false;
     } else if (state == AppLifecycleState.resumed) {
+      if (_awaitingNotificationSettingsReturn) {
+        _awaitingNotificationSettingsReturn = false;
+        unawaited(_reconcileAfterSettingsReturn());
+      } else if (_startupCompleted &&
+          !_promptedThisForegroundVisit &&
+          !_notificationPromptInFlight &&
+          !_awaitingSystemPermissionResult) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => unawaited(_maybePromptNotificationPermission()),
+        );
+      }
       ref.invalidate(todayClockProvider);
-      ref.invalidate(messageRefreshProvider);
+      final resumedSession = ref.read(appSessionProvider);
+      if (resumedSession.isAuthenticated && !resumedSession.isDemo) {
+        final feed = ref.read(messageFeedProvider);
+        if (feed != null) {
+          unawaited(
+            feed.refresh(force: true).then((changed) {
+              if (changed && mounted) {
+                ref.invalidate(studentMessagesProvider);
+              }
+            }).catchError((_) {}),
+          );
+        }
+      }
       ref.invalidate(studentAlarmsProvider);
       ref.invalidate(busReminderCloudSyncProvider);
       ref.invalidate(busReminderAlarmReconcileProvider);

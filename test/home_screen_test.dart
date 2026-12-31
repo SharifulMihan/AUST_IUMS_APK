@@ -632,6 +632,57 @@ void main() {
       }
     });
 
+    testWidgets('Home honors customized evergreen rules for holiday cards and disabled after-class tips', (tester) async {
+      final holidayDay = testHolidays.holidays.first.startDate;
+      final customRulesMessages = StudentMessages(
+        _messages.groups,
+        rules: {
+          ...kDefaultEvergreenRules,
+          'After class': const EvergreenCategoryRule(
+            active: false,
+            trigger: EvergreenTrigger.afterClass,
+            days: {1, 2, 3, 4, 7},
+            delivery: StudentMessageDelivery.homeCardOnly,
+            style: StudentMessageStyle.normal,
+          ),
+          'Holidays': const EvergreenCategoryRule(
+            active: true,
+            trigger: EvergreenTrigger.holiday,
+            timeMinutes: 9 * 60,
+            delivery: StudentMessageDelivery.both,
+            style: StudentMessageStyle.celebration,
+            action: '/holidays',
+            holidayMode: HolidayTriggerMode.allDays,
+          ),
+        },
+      );
+
+      // Holiday with delivery=both shows custom holiday greeting on Home Hero.
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(holidayDay.year, holidayDay.month, holidayDay.day, 10),
+        messages: customRulesMessages,
+        repository: _StubHomeRepository(),
+      );
+      expect(find.byKey(const Key('home_today_holiday_advice')), findsOneWidget);
+      expect(find.text('Holiday'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Disabled After class hides after-class advice card.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpHome(
+        tester,
+        size: const Size(390, 844),
+        now: DateTime(2026, 12, 27, 15, 30),
+        messages: customRulesMessages,
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+      );
+      expect(find.byKey(const Key('home_today_advice')), findsNothing);
+      expect(find.text('All done for today'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('scheduled Home cards show only on no-class Today card and cycle cleanly', (tester) async {
       final customMessages = StudentMessages(
         _messages.groups,

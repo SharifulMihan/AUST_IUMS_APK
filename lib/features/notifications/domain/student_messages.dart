@@ -3,7 +3,124 @@ import '../../holidays/domain/holiday_models.dart';
 
 typedef StudentMessage = ({String title, String body});
 
-enum StudentOccasion { thursday, friday, saturday, holiday }
+enum StudentOccasion { afterClass, thursday, friday, saturday, holiday }
+
+enum HolidayTriggerMode { firstDay, allDays }
+
+enum EvergreenTrigger { afterClass, weekly, examWeekly, holiday }
+
+class EvergreenMessageOverride {
+  const EvergreenMessageOverride({
+    this.hasTime = false,
+    this.timeMinutes,
+    this.delivery,
+    this.style,
+    this.hasAction = false,
+    this.action,
+  });
+
+  final bool hasTime;
+  final int? timeMinutes;
+  final StudentMessageDelivery? delivery;
+  final StudentMessageStyle? style;
+  final bool hasAction;
+  final String? action;
+}
+
+class EvergreenCategoryRule {
+  const EvergreenCategoryRule({
+    required this.active,
+    required this.trigger,
+    required this.delivery,
+    required this.style,
+    this.days = const <int>{},
+    this.timeMinutes,
+    this.action,
+    this.holidayMode,
+  });
+
+  final bool active;
+  final EvergreenTrigger trigger;
+  final Set<int> days;
+  final int? timeMinutes;
+  final StudentMessageDelivery delivery;
+  final StudentMessageStyle style;
+  final String? action;
+  final HolidayTriggerMode? holidayMode;
+}
+
+const Map<String, EvergreenCategoryRule> kDefaultEvergreenRules =
+    <String, EvergreenCategoryRule>{
+  'After class': EvergreenCategoryRule(
+    active: true,
+    trigger: EvergreenTrigger.afterClass,
+    days: <int>{1, 2, 3, 4, 7},
+    timeMinutes: null,
+    delivery: StudentMessageDelivery.homeCardOnly,
+    style: StudentMessageStyle.normal,
+    action: '/routine',
+  ),
+  'Thursday': EvergreenCategoryRule(
+    active: true,
+    trigger: EvergreenTrigger.weekly,
+    days: <int>{4},
+    timeMinutes: 20 * 60,
+    delivery: StudentMessageDelivery.notificationOnly,
+    style: StudentMessageStyle.normal,
+  ),
+  'Friday': EvergreenCategoryRule(
+    active: true,
+    trigger: EvergreenTrigger.weekly,
+    days: <int>{5},
+    timeMinutes: 10 * 60,
+    delivery: StudentMessageDelivery.both,
+    style: StudentMessageStyle.normal,
+  ),
+  'Saturday': EvergreenCategoryRule(
+    active: true,
+    trigger: EvergreenTrigger.weekly,
+    days: <int>{6},
+    timeMinutes: 11 * 60,
+    delivery: StudentMessageDelivery.both,
+    style: StudentMessageStyle.normal,
+  ),
+  'Exam Thursday': EvergreenCategoryRule(
+    active: true,
+    trigger: EvergreenTrigger.examWeekly,
+    days: <int>{4},
+    timeMinutes: 20 * 60,
+    delivery: StudentMessageDelivery.notificationOnly,
+    style: StudentMessageStyle.normal,
+    action: '/exams',
+  ),
+  'Exam Friday': EvergreenCategoryRule(
+    active: true,
+    trigger: EvergreenTrigger.examWeekly,
+    days: <int>{5},
+    timeMinutes: 10 * 60,
+    delivery: StudentMessageDelivery.both,
+    style: StudentMessageStyle.normal,
+    action: '/exams',
+  ),
+  'Exam Saturday': EvergreenCategoryRule(
+    active: true,
+    trigger: EvergreenTrigger.examWeekly,
+    days: <int>{6},
+    timeMinutes: 11 * 60,
+    delivery: StudentMessageDelivery.both,
+    style: StudentMessageStyle.normal,
+    action: '/exams',
+  ),
+  'Holidays': EvergreenCategoryRule(
+    active: true,
+    trigger: EvergreenTrigger.holiday,
+    timeMinutes: 10 * 60,
+    delivery: StudentMessageDelivery.notificationOnly,
+    style: StudentMessageStyle.celebration,
+    action: '/holidays',
+    holidayMode: HolidayTriggerMode.firstDay,
+  ),
+};
 
 enum StudentMessageDelivery {
   notificationOnly,
@@ -159,40 +276,93 @@ class ResolvedScheduledMessage {
 }
 
 class StudentNotice {
-  const StudentNotice(this.occasion, this.at, this.message);
+  const StudentNotice(
+    this.occasion,
+    this.at,
+    this.message, {
+    this.delivery = StudentMessageDelivery.both,
+    this.style = StudentMessageStyle.normal,
+    this.action,
+    this.category = '',
+  });
 
   final StudentOccasion occasion;
   final DateTime at;
   final StudentMessage message;
+  final StudentMessageDelivery delivery;
+  final StudentMessageStyle style;
+  final String? action;
+  final String category;
 
   bool get isWeekend =>
       occasion == StudentOccasion.friday ||
       occasion == StudentOccasion.saturday;
 
+  bool get showsOnHomeCard => delivery.showsHomeCard;
+  bool get showsNotification => delivery.showsNotification;
+
   // Independent of the row index, so editing a message replaces its alarm.
-  int get id => 5000000 + _dayNumber(at);
+  int get id =>
+      (occasion == StudentOccasion.afterClass ? 5100000 : 5000000) +
+      _dayNumber(at);
 }
 
 class StudentMessages {
   const StudentMessages(
     this.groups, {
     this.scheduled = const <ScheduledStudentMessage>[],
+    this.rules = const <String, EvergreenCategoryRule>{},
+    this.overrides = const <String, Map<int, EvergreenMessageOverride>>{},
   });
 
   final Map<String, List<StudentMessage>> groups;
   final List<ScheduledStudentMessage> scheduled;
+  final Map<String, EvergreenCategoryRule> rules;
+  final Map<String, Map<int, EvergreenMessageOverride>> overrides;
 
-  StudentMessage? pick(String group, int index) {
+  EvergreenCategoryRule ruleFor(String category) =>
+      rules[category] ??
+      kDefaultEvergreenRules[category] ??
+      kDefaultEvergreenRules['Holidays']!;
+
+  ({StudentMessage message, EvergreenMessageOverride? override})?
+  pickWithOverride(String group, int index) {
     final choices = groups[group];
     if (choices == null || choices.isEmpty) return null;
-    return choices[index % choices.length];
+    final slot = index % choices.length;
+    return (
+      message: choices[slot],
+      override: overrides[group]?[slot],
+    );
   }
 
-  StudentMessage? afterClass(DateTime day) {
+  StudentMessage? pick(String group, int index) =>
+      pickWithOverride(group, index)?.message;
+
+  StudentNotice? afterClassNotice(DateTime day) {
+    final rule = ruleFor('After class');
+    if (!rule.active || !rule.days.contains(day.weekday)) return null;
     // Count five class days per week starting on Sunday.
     final days = _dayNumber(day) - 3; // 4 January 1970 was a Sunday.
-    return pick('After class', (days ~/ 7) * 5 + days % 7);
+    final picked = pickWithOverride('After class', (days ~/ 7) * 5 + days % 7);
+    if (picked == null) return null;
+    final ov = picked.override;
+    final mins = ov != null && ov.hasTime ? ov.timeMinutes : rule.timeMinutes;
+    final at = mins == null
+        ? DateTime(day.year, day.month, day.day)
+        : DateTime(day.year, day.month, day.day, mins ~/ 60, mins % 60);
+    return StudentNotice(
+      StudentOccasion.afterClass,
+      at,
+      picked.message,
+      delivery: ov?.delivery ?? rule.delivery,
+      style: ov?.style ?? rule.style,
+      action: ov != null && ov.hasAction ? ov.action : rule.action,
+      category: 'After class',
+    );
   }
+
+  StudentMessage? afterClass(DateTime day) => afterClassNotice(day)?.message;
 }
 
 class StudentSchedule {
@@ -207,13 +377,48 @@ class StudentSchedule {
   final HolidayCalendar holidays;
   final AcademicCalendar academic;
 
+  StudentNotice _materializeNotice(
+    StudentOccasion occasion,
+    String category,
+    DateTime day,
+    EvergreenCategoryRule rule,
+    ({StudentMessage message, EvergreenMessageOverride? override}) picked,
+  ) {
+    final ov = picked.override;
+    final delivery = ov?.delivery ?? rule.delivery;
+    final mins = ov != null && ov.hasTime ? ov.timeMinutes : rule.timeMinutes;
+    final effectiveMins =
+        mins ?? (delivery.showsNotification ? 9 * 60 : 0);
+    final at = DateTime(
+      day.year,
+      day.month,
+      day.day,
+      effectiveMins ~/ 60,
+      effectiveMins % 60,
+    );
+    return StudentNotice(
+      occasion,
+      at,
+      picked.message,
+      delivery: delivery,
+      style: ov?.style ?? rule.style,
+      action: ov != null && ov.hasAction ? ov.action : rule.action,
+      category: category,
+    );
+  }
+
   StudentNotice? noticeOn(DateTime day) {
+    final holidayRule = messages.ruleFor('Holidays');
     final holiday = holidays.holidays
         .where((h) => h.isOngoingOn(day))
         .firstOrNull;
     if (holiday != null) {
-      // Only greet at the start of a break. Keep the rest of it quiet.
-      if (_dayNumber(day) != _dayNumber(holiday.startDate)) return null;
+      if (!holidayRule.active) return null;
+      final isFirstDay = _dayNumber(day) == _dayNumber(holiday.startDate);
+      if (holidayRule.holidayMode != HolidayTriggerMode.allDays &&
+          !isFirstDay) {
+        return null;
+      }
       final name = holiday.name.split(' (').first.trim();
       final index = holidays.holidays
           .where(
@@ -222,49 +427,115 @@ class StudentSchedule {
                 h.startDate.isBefore(holiday.startDate),
           )
           .length;
-      final copy =
-          messages.pick(name, index) ?? messages.pick('Other holiday', 0);
-      if (copy == null) return null;
-      return StudentNotice(
+      final dayOffset = holidayRule.holidayMode == HolidayTriggerMode.allDays
+          ? (_dayNumber(day) - _dayNumber(holiday.startDate))
+          : 0;
+      final picked =
+          messages.pickWithOverride(name, index + dayOffset) ??
+          messages.pickWithOverride('Other holiday', 0);
+      if (picked == null) return null;
+      final replaced = (
+        title: picked.message.title.replaceAll('{holiday}', name),
+        body: picked.message.body,
+      );
+      return _materializeNotice(
         StudentOccasion.holiday,
-        DateTime(day.year, day.month, day.day, 10),
-        (title: copy.title.replaceAll('{holiday}', name), body: copy.body),
+        name,
+        day,
+        holidayRule,
+        (message: replaced, override: picked.override),
       );
     }
 
-    final slot = switch (day.weekday) {
-      DateTime.thursday => (StudentOccasion.thursday, 'Thursday', 20),
-      DateTime.friday => (StudentOccasion.friday, 'Friday', 10),
-      DateTime.saturday => (StudentOccasion.saturday, 'Saturday', 11),
-      _ => null,
-    };
-    if (slot == null) return null;
-    final (occasion, key, hour) = slot;
-    final at = DateTime(day.year, day.month, day.day, hour);
-    final exams = academic.majorExams.any(
-      (e) => e.statusAt(at) == ExamStatus.ongoing,
-    );
+    const slots = <(StudentOccasion, String, String)>[
+      (StudentOccasion.thursday, 'Thursday', 'Exam Thursday'),
+      (StudentOccasion.friday, 'Friday', 'Exam Friday'),
+      (StudentOccasion.saturday, 'Saturday', 'Exam Saturday'),
+    ];
     final week = _dayNumber(day) ~/ 7;
-    final copy =
-        messages.pick(exams ? 'Exam $key' : key, week) ??
-        messages.pick(key, week);
-    return copy == null ? null : StudentNotice(occasion, at, copy);
+    for (final (occasion, normalKey, examKey) in slots) {
+      final examRule = messages.ruleFor(examKey);
+      final normalRule = messages.ruleFor(normalKey);
+      final matchesExam = examRule.days.contains(day.weekday);
+      final matchesNormal = normalRule.days.contains(day.weekday);
+      if (!matchesExam && !matchesNormal) continue;
+
+      final probeMins =
+          (matchesNormal ? normalRule.timeMinutes : examRule.timeMinutes) ??
+          10 * 60;
+      final probeAt = DateTime(
+        day.year,
+        day.month,
+        day.day,
+        probeMins ~/ 60,
+        probeMins % 60,
+      );
+      final isExam = academic.majorExams.any(
+        (e) => e.statusAt(probeAt) == ExamStatus.ongoing,
+      );
+
+      if (isExam && matchesExam) {
+        if (!examRule.active) continue;
+        final picked =
+            messages.pickWithOverride(examKey, week) ??
+            (normalRule.active
+                ? messages.pickWithOverride(normalKey, week)
+                : null);
+        if (picked == null) continue;
+        return _materializeNotice(occasion, examKey, day, examRule, picked);
+      }
+      if (!isExam && matchesNormal) {
+        if (!normalRule.active) continue;
+        final picked = messages.pickWithOverride(normalKey, week);
+        if (picked == null) continue;
+        return _materializeNotice(occasion, normalKey, day, normalRule, picked);
+      }
+    }
+    return null;
   }
 
   /// Refill four weeks of weekly local reminders on launch/resume. Also queue
   /// later holiday greetings from the published calendar, even when offline.
   List<StudentNotice> upcoming(DateTime now) {
+    final holidayRule = messages.ruleFor('Holidays');
     final dates = <DateTime>{
       for (var i = 0; i < evergreenLookaheadDays; i++)
         DateTime(now.year, now.month, now.day + i),
-      for (final h in holidays.holidays) h.startDate,
+      for (final h in holidays.holidays)
+        for (
+          var offset = 0;
+          offset <
+              (holidayRule.holidayMode == HolidayTriggerMode.allDays
+                  ? h.durationDays.clamp(1, 30)
+                  : 1);
+          offset++
+        )
+          DateTime(h.startDate.year, h.startDate.month, h.startDate.day + offset),
     };
-    return dates
+    final items = dates
         .map(noticeOn)
         .whereType<StudentNotice>()
-        .where((n) => n.at.isAfter(now))
-        .toList()
-      ..sort((a, b) => a.at.compareTo(b.at));
+        .where((n) => n.showsNotification && n.at.isAfter(now))
+        .toList();
+
+    final afterClassRule = messages.ruleFor('After class');
+    if (afterClassRule.active &&
+        afterClassRule.delivery.showsNotification &&
+        afterClassRule.timeMinutes != null) {
+      for (var i = 0; i < evergreenLookaheadDays; i++) {
+        final day = DateTime(now.year, now.month, now.day + i);
+        if (holidays.holidays.any((h) => h.isOngoingOn(day))) continue;
+        final notice = messages.afterClassNotice(day);
+        if (notice != null &&
+            notice.showsNotification &&
+            notice.at.isAfter(now)) {
+          items.add(notice);
+        }
+      }
+    }
+
+    items.sort((a, b) => a.at.compareTo(b.at));
+    return items;
   }
 
   /// Home card messages active right now on today's Dhaka calendar date.

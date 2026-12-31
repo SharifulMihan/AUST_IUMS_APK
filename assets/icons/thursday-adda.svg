@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 80" fill="none" stroke="#573320" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Two little glasses of dudh cha. -->
+  <g transform="rotate(-11 30 49)">
+    <path fill="#fff4d7" stroke-width="2" d="M12 30Q14 45 17 65Q25 70 37 66L43 30Z"/>
+    <path fill="#d38743" stroke="none" d="M15 39L40 38L36 63Q28 66 19 63Z"/>
+    <path stroke-width="1.4" d="M15 39Q27 43 41 38M18 63Q28 67 37 63M24 61L22 47M28 62L28 46M33 60L34 47"/>
+    <path fill="#fff4d7" stroke-width="2" d="M12 30C11 25 42 25 43 30C44 34 12 35 12 30Z"/>
+    <path stroke="#fff4d7" stroke-width="2" d="M18 43l2 12"/>
+  </g>
+  <g transform="rotate(13 61 46)">
+    <path fill="#fff4d7" stroke-width="2.2" d="M44 24L50 61Q58 66 71 62L77 24Z"/>
+    <path fill="#e6a455" stroke="none" d="M47 33L74 33L70 59Q60 62 52 59Z"/>
+    <path stroke-width="1.5" d="M46 33Q57 37 75 32M51 59Q60 63 71 59M57 57L55 41M61 58L61 42M66 57L68 41"/>
+    <path fill="#fff4d7" stroke-width="2" d="M44 24C45 19 77 20 77 24C77 29 45 28 44 24Z"/>
+    <path stroke="#fff4d7" stroke-width="2" d="M51 38l2 13"/>
+  </g>
+  <path stroke-width="2.6" stroke="#d88a34" d="M35 17l-6-6M41 13l-1-9M47 14l4-7"/>
+  <path stroke-width="1.5" stroke="#bc8446" d="M14 74q18-3 30-2m-22 5 9-1m19-8 19 3m-14 1 6 1"/>
+</svg>

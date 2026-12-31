@@ -5,14 +5,12 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'schedule_sync.dart';
-import '../core/notifications/notification_channels.dart';
 import '../core/update/app_update_models.dart';
 import '../design/components/amraust_icon.dart';
 import '../design/layout/responsive_layout.dart';
 import '../design/theme/app_semantic_colors.dart';
 import '../design/theme/app_typography.dart';
 import '../design/tokens/app_tokens.dart';
-import '../features/bus/data/bus_reminders.dart';
 import '../features/update/presentation/app_update_sheet.dart';
 import 'providers.dart';
 
@@ -65,7 +63,6 @@ class _AppShellState extends ConsumerState<AppShell>
       _startupUpdateCheckRan = true;
       unawaited(_checkForAppUpdate(isColdStart: true));
       unawaited(_runStartupRemoteDataRefresh());
-      unawaited(_maybePromptNotificationPermission());
     });
   }
 
@@ -80,42 +77,6 @@ class _AppShellState extends ConsumerState<AppShell>
     if (state == AppLifecycleState.resumed) {
       unawaited(_checkForAppUpdate(isColdStart: false));
       unawaited(syncSchedules(context, ref, force: false));
-    }
-  }
-
-  Future<void> _maybePromptNotificationPermission() async {
-    final pendingFlag = ref.read(pendingNotificationPromptProvider);
-    if (pendingFlag) {
-      ref.read(pendingNotificationPromptProvider.notifier).state = false;
-    }
-
-    final session = ref.read(appSessionProvider);
-    final repo = ref.read(iumsRepositoryProvider);
-    final prefs = ref.read(appPreferencesProvider);
-    if (!session.isAuthenticated ||
-        session.isDemo ||
-        repo.isDemo ||
-        prefs == null) {
-      return;
-    }
-    if (prefs.notificationPromptShown) return;
-
-    final notifService = ref.read(examNotificationServiceProvider);
-    if (!pendingFlag) {
-      final enabled = await notifService.areNotificationsEnabled();
-      if (enabled != false || !mounted) return;
-    }
-
-    await prefs.setNotificationPromptShown(true);
-    if (!mounted) return;
-    final allow = await showNotificationPermissionDialog(context);
-    if (allow) {
-      await notifService.requestPermission();
-      if (mounted) {
-        ref.invalidate(busReminderAlarmReconcileProvider);
-        ref.invalidate(routineNotificationProvider);
-        ref.read(notificationPermissionRevisionProvider.notifier).state++;
-      }
     }
   }
 
