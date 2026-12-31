@@ -824,11 +824,25 @@ final appIdentityProvider = Provider<AppIdentity?>((ref) {
   return derived.isValid ? derived : null;
 });
 
+final publishedQuizTermProvider = FutureProvider<String?>((ref) async {
+  final prefs = ref.watch(appPreferencesProvider);
+  final term = await ref.watch(dataManifestServiceProvider).loadPublishedTermId();
+  if (term == null) return null;
+  final normalized = SectionKey.normalizeTermId(term);
+  // A full release may have finished while the metadata request was running.
+  return prefs?.cachedCurrentTermId ?? normalized;
+});
+
 final sectionKeyProvider = Provider<String?>((ref) {
   final identity = ref.watch(appIdentityProvider);
   if (identity == null || !identity.isValid) return null;
   final manifestTermId = ref.watch(currentTermIdProvider);
-  return SectionKey.from(identity, manifestTermId);
+  if (manifestTermId != null) return SectionKey.from(identity, manifestTermId);
+  final session = ref.watch(appSessionProvider);
+  if (!session.hasLiveIumsSession) return SectionKey.from(identity);
+  final publishedTerm = ref.watch(publishedQuizTermProvider).valueOrNull;
+  if (publishedTerm == null) return null;
+  return SectionKey.from(identity, publishedTerm);
 });
 
 String? normalizeStudentAccountId(String? raw) {
@@ -974,7 +988,7 @@ final routineClockProvider = Provider<DateTime Function()>(
   (ref) => DateTime.now,
 );
 
-final paymentPermissionRevisionProvider = StateProvider<int>((ref) => 0);
+final notificationPermissionRevisionProvider = StateProvider<int>((ref) => 0);
 
 final paymentsProvider = FutureProvider<PaymentSummary>((ref) {
   ref.watch(

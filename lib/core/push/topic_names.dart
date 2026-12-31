@@ -157,6 +157,7 @@ abstract final class PushDeepLink {
     if (raw.startsWith('bus:')) return '/bus';
     if (raw.startsWith('exam:')) return '/exams';
     if (raw.startsWith('payment:')) return '/payments';
+    if (raw.startsWith('student:')) return '/notifications';
     if (raw.startsWith('notice:')) return '/notices';
     return null;
   }

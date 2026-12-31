@@ -76,6 +76,7 @@ rules_version = '2';
 //   - clubPostRequests/{requestId}: post creation request / idempotency tracking
 //   - clubPosterUploads/{posterId}: uploaded poster metadata tracking
 //   - clubDailyPostCounts/{key}: per-day club post quota tracking
+//   - privateBusReminders/{accountHash}: IUMS-authenticated bus preferences
 //
 // ===============================================================
 
@@ -516,6 +517,10 @@ service cloud.firestore {
 
     // Default deny everything else.
     match /privateCgpaPins/{student} {
+      allow read, write: if false;
+    }
+
+    match /privateBusReminders/{accountHash} {
       allow read, write: if false;
     }
 

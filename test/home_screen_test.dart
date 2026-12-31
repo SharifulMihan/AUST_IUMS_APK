@@ -1,4 +1,5 @@
 import 'schedule_fixtures.dart';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:aust_iums/app/providers.dart';
@@ -12,6 +13,9 @@ import 'package:aust_iums/features/exams/domain/exam_models.dart';
 import 'package:aust_iums/features/holidays/domain/holiday_models.dart';
 import 'package:aust_iums/features/home/presentation/home_banner_carousel.dart';
 import 'package:aust_iums/features/home/presentation/home_screen.dart';
+import 'package:aust_iums/features/notifications/data/message_workbook.dart';
+import 'package:aust_iums/features/notifications/domain/student_messages.dart';
+import 'package:aust_iums/features/notifications/presentation/notifications_providers.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/iums_repository.dart';
 import 'package:aust_iums/features/shared/domain/models/attendance_models.dart';
@@ -158,11 +162,14 @@ PaymentSummary _urgentPayment() => const PaymentSummary(
       ],
     );
 
+final _messages = readMessageWorkbook(File(messageAsset).readAsBytesSync());
+
 Future<void> _pumpHome(
   WidgetTester tester, {
   required Size size,
   required DateTime now,
   required IumsRepository repository,
+  DateTime Function()? clock,
   AcademicCalendar? calendar,
   HolidayCalendar? holidays,
   List<ScheduledQuiz> quizzes = const <ScheduledQuiz>[],
@@ -192,7 +199,8 @@ Future<void> _pumpHome(
         cgpaPinStoreProvider
             .overrideWithValue(CgpaPinStore(useMemoryFallbackForTest: true)),
         iumsRepositoryProvider.overrideWithValue(repository),
-        routineClockProvider.overrideWithValue(() => now),
+        routineClockProvider.overrideWithValue(clock ?? () => now),
+        studentMessagesProvider.overrideWith((_) async => _messages),
         academicCalendarProvider.overrideWith(
           (_) async => calendar ?? testCalendar,
         ),
@@ -535,6 +543,7 @@ void main() {
         calendar: AcademicCalendar.empty,
       );
       expect(find.text('Holiday'), findsOneWidget);
+      expect(find.byKey(const Key('home_today_advice')), findsNothing);
       expect(find.text('Martyr Day & International Mother Language Day'), findsOneWidget);
       expect(find.text('Add a quiz'), findsOneWidget);
       expect(find.text('0 quizzes'), findsOneWidget);
@@ -551,6 +560,7 @@ void main() {
       );
       expect(find.text('Up next'), findsOneWidget);
       expect(find.text('Data Structures Lab'), findsOneWidget); // only once!
+      expect(find.byKey(const Key('home_today_advice')), findsNothing);
       expect(find.text('Later today'), findsOneWidget);
       expect(find.text('Electronic Devices and Circuits'), findsOneWidget);
 
@@ -562,6 +572,7 @@ void main() {
         repository: _StubHomeRepository(routine: _sampleSundayRoutine),
       );
       expect(find.text('All done for today'), findsOneWidget);
+      expect(find.text(_messages.afterClass(DateTime(2026, 12, 27))!.body), findsOneWidget);
       expect(find.textContaining('Next: Saturday at 8:30 AM'), findsOneWidget);
       expect(find.text('Later today'), findsNothing);
 
@@ -573,8 +584,50 @@ void main() {
         repository: _StubHomeRepository(routine: _sampleSundayRoutine),
       );
       expect(find.text('No classes today'), findsOneWidget);
+      expect(find.byKey(const Key('home_today_advice')), findsOneWidget);
       expect(find.textContaining('Next: Tomorrow at 8:30 AM'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Today switches to advice at the last class end without reopening', (tester) async {
+      var now = DateTime(2026, 12, 27, 15, 29);
+      await _pumpHome(
+        tester,
+        size: const Size(360, 800),
+        now: now,
+        clock: () => now,
+        repository: _StubHomeRepository(routine: _sampleSundayRoutine),
+      );
+      expect(find.text('Now'), findsOneWidget);
+      now = now.add(const Duration(minutes: 1));
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pump();
+      expect(find.text(_messages.afterClass(now)!.body), findsOneWidget);
+    });
+
+    testWidgets('Home matches weekend notifications and keeps Thursday night private', (tester) async {
+      final schedule = StudentSchedule(
+        _messages, testHolidays, testCalendar,
+      );
+      for (final now in [
+        DateTime(2026, 12, 31, 21),
+        DateTime(2027, 1, 1, 9),
+        DateTime(2027, 1, 2, 11),
+        DateTime(2027, 2, 5, 11),
+      ]) {
+        await _pumpHome(
+          tester,
+          size: const Size(360, 800),
+          textScale: 1.3,
+          theme: AppTheme.dark,
+          now: now,
+          repository: _StubHomeRepository(),
+        );
+        final note = schedule.noticeOn(now)!;
+        expect(find.text(note.message.body), note.isWeekend ? findsOneWidget : findsNothing);
+        expect(find.text('Pobitro Brihoshpotibar'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
     });
 
     testWidgets('responsive & 1.3x text scale sweep across 360/390/800/1024 light & dark', (tester) async {

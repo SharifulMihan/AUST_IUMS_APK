@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,7 +17,9 @@ import '../../clubs/domain/club_models.dart';
 import '../../clubs/presentation/clubs_providers.dart';
 import '../../exams/domain/exam_models.dart';
 import '../../holidays/domain/holiday_models.dart';
+import '../../notifications/domain/student_messages.dart';
 import '../../notifications/presentation/notifications_providers.dart';
+import '../../notifications/presentation/student_notice_card.dart';
 import '../../portal/presentation/iums_portal_screen.dart';
 import '../../shared/data/cached_iums_repository.dart';
 import '../../shared/domain/models/routine_models.dart';
@@ -33,6 +36,14 @@ class HomeScreen extends ConsumerWidget {
     final wasExpired =
         ref.read(iumsSessionStateProvider) == IumsSessionState.expired;
     if (!repo.isDemo) {
+      final feed = ref.read(messageFeedProvider);
+      if (feed != null) {
+        unawaited(feed.refresh(force: true).then((changed) {
+          if (changed && ref.context.mounted) {
+            ref.invalidate(studentMessagesProvider);
+          }
+        }));
+      }
       ref.read(iumsSessionStateProvider.notifier).state =
           IumsSessionState.syncing;
     }
@@ -127,7 +138,10 @@ class HomeScreen extends ConsumerWidget {
     final session = ref.watch(appSessionProvider);
     final syncState = ref.watch(iumsSessionStateProvider);
     final lastSyncedAt = ref.watch(lastSyncedAtProvider);
-    final now = ref.watch(routineClockProvider)();
+    final now = ref.watch(todayClockProvider);
+    final schedule = ref.watch(studentScheduleProvider);
+    final notice = schedule?.noticeOn(now);
+    final weekend = notice != null && notice.isWeekend ? notice : null;
 
     final isTablet = context.isTablet;
     final isLargeTablet = context.isLargeTablet;
@@ -313,6 +327,10 @@ class HomeScreen extends ConsumerWidget {
                       const SizedBox(height: AmraustSpacing.betweenCards),
                     ],
                     examWeekHero,
+                    if (weekend != null) ...[
+                      const SizedBox(height: AmraustSpacing.betweenCards),
+                      StudentNoticeCard(weekend),
+                    ],
                     if (afterExamCard != null) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
                       afterExamCard,
@@ -328,6 +346,10 @@ class HomeScreen extends ConsumerWidget {
                       const SizedBox(height: AmraustSpacing.betweenCards),
                     ],
                     examWeekHero,
+                    if (weekend != null) ...[
+                      const SizedBox(height: AmraustSpacing.betweenCards),
+                      StudentNoticeCard(weekend),
+                    ],
                     if (afterExamCard != null) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
                       afterExamCard,
@@ -364,9 +386,13 @@ class HomeScreen extends ConsumerWidget {
                   .where((c) => c.endMinutes <= nowMinutes)
                   .toList(growable: false);
 
-              final nextClassHint = _findNextClassHint(allClasses, now);
+              final nextClassHint = _findNextClassHint(allClasses, now, holidayCalendar);
 
               final heroCard = _TodayHeroCard(
+                advice: weekend?.message ??
+                    (doneToday.isNotEmpty && doneToday.length == todayClasses.length
+                        ? schedule?.messages.afterClass(now)
+                        : null),
                 ongoingHoliday: ongoingHoliday,
                 currentClass: currentClass,
                 nextClassToday: upcomingToday.firstOrNull,
@@ -547,10 +573,16 @@ class HomeScreen extends ConsumerWidget {
     return 'Tap to sync your latest data.';
   }
 
-  String? _findNextClassHint(List<RoutineClass> allClasses, DateTime now) {
+  String? _findNextClassHint(
+    List<RoutineClass> allClasses,
+    DateTime now,
+    HolidayCalendar calendar,
+  ) {
     if (allClasses.isEmpty) return null;
     final todayIdx = RoutineClass.dayIndexFromDateTime(now);
     for (var offset = 1; offset <= 7; offset++) {
+      final date = DateTime(now.year, now.month, now.day + offset);
+      if (calendar.holidays.any((h) => h.isOngoingOn(date))) continue;
       final targetIdx = (todayIdx + offset) % 7;
       final dayClasses = allClasses
           .where((c) => c.dayIndex == targetIdx)
@@ -827,6 +859,7 @@ class _HomeStatusBanner extends StatelessWidget {
 
 class _TodayHeroCard extends StatelessWidget {
   const _TodayHeroCard({
+    required this.advice,
     required this.ongoingHoliday,
     required this.currentClass,
     required this.nextClassToday,
@@ -839,6 +872,7 @@ class _TodayHeroCard extends StatelessWidget {
     required this.onHolidayTap,
   });
 
+  final StudentMessage? advice;
   final AustHoliday? ongoingHoliday;
   final RoutineClass? currentClass;
   final RoutineClass? nextClassToday;
@@ -1017,6 +1051,68 @@ class _TodayHeroCard extends StatelessWidget {
         : isRoutineLoading
         ? "Loading today's classes..."
         : (hasClassesToday ? 'All done for today' : 'No classes today');
+    final message = advice;
+    if (!routineUnavailable && !isRoutineLoading && message != null) {
+      return AmraustCard(
+        key: const Key('home_today_advice'),
+        radius: AmraustRadii.hero,
+        margin: EdgeInsets.zero,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+        onTap: onRoutineTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const AmraustHighlighterLabel(label: 'Today'),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    headline,
+                    textAlign: TextAlign.end,
+                    style: AmraustText.style(
+                      size: 15, weight: FontWeight.w500, color: semantic.inkMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              message.title,
+              style: AmraustText.style(
+                size: 23, weight: FontWeight.w700, height: 1.15, color: semantic.ink,
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              message.body,
+              style: AmraustText.style(
+                size: 16, height: 1.3, color: semantic.inkMuted,
+              ),
+            ),
+            if (nextClassHint != null) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  AmraustIcon('routine-calendar', size: 17, color: semantic.action),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      nextClassHint!,
+                      style: AmraustText.style(
+                        size: 15, weight: FontWeight.w600, height: 1.25, color: semantic.action,
+                      ),
+                    ),
+                  ),
+                  AmraustIcon('chevron-right', size: 17, color: semantic.action),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     final subtitle = routineUnavailable
         ? 'Open Routine to retry.'
         : isRoutineLoading

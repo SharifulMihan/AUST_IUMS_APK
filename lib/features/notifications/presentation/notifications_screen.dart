@@ -16,6 +16,7 @@ import '../../clubs/presentation/clubs_providers.dart';
 import '../../notices/presentation/notice_detail_screen.dart';
 import '../../shared/domain/models/notice_models.dart';
 import 'notifications_providers.dart';
+import 'student_notice_card.dart';
 
 /// Unified three-section Notifications hub (`14-notifications`).
 class NotificationsScreen extends ConsumerWidget {
@@ -36,6 +37,7 @@ class NotificationsScreen extends ConsumerWidget {
     final availableUpdate = ref.watch(availableAppUpdateProvider);
     final versionKey = ref.watch(activeWhatsNewVersionKeyProvider);
     final hasUnreadUpdate = ref.watch(hasUnreadWhatsNewProvider);
+    final studentNotice = ref.watch(todaysStudentNoticeProvider);
 
     final recentNotices = notices.take(3).toList(growable: false);
     final recentPosts = followedPosts.take(3).toList(growable: false);
@@ -109,6 +111,10 @@ class NotificationsScreen extends ConsumerWidget {
     final noticesSection = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (studentNotice != null) ...[
+          StudentNoticeCard(studentNotice),
+          const SizedBox(height: 20),
+        ],
         _SectionHeaderWithAction(
           title: 'AUST notices',
           subtitle: 'Official, from aust.edu',

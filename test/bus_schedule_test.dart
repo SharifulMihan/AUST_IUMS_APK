@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:aust_iums/core/notifications/exam_notification_service.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
+import 'package:aust_iums/features/bus/data/bus_reminder_api.dart';
 import 'package:aust_iums/features/bus/data/bus_reminders.dart';
 import 'package:aust_iums/features/bus/domain/bus_timetable.dart';
 import 'package:aust_iums/features/bus/presentation/bus_screen.dart';
@@ -163,6 +164,75 @@ void main() {
     );
     expect(requests, isEmpty);
     expect(store.read(table, DateTime.now()), isEmpty);
+
+    // An upgraded install starts with two existing, device-only reminders.
+    final shuttle = table.byId[23]!;
+    final second = BusReminder(
+      bus: shuttle,
+      minute: shuttle.trips.first.departure,
+      day: date,
+      frequent: false,
+      weekdays: const {DateTime.thursday},
+    );
+    expect(await store.change(table, revised), BusReminderResult.saved);
+    expect(await store.change(table, second), BusReminderResult.saved);
+    final cloud = <String, Object?>{};
+    Future<BusReminderEntries> exchange(
+      BusReminderEntries legacy,
+      BusReminderEntries changes,
+    ) async {
+      final merged = {...legacy, ...cloud, ...changes};
+      cloud
+        ..clear()
+        ..addAll(merged);
+      return {...cloud}..removeWhere((_, item) => item == null);
+    }
+
+    BusReminderStore accountStore(SharedPreferences storage, String account) =>
+        BusReminderStore(
+          storage,
+          ExamNotificationService(),
+          account: account,
+          legacyOwner: () => 'student-a',
+        );
+    final upgraded = accountStore(prefs, 'student-a');
+    await upgraded.prepareAccount();
+    expect(upgraded.read(table, DateTime.now()), hasLength(2));
+    expect(
+      accountStore(prefs, 'student-b').read(table, DateTime.now()),
+      isEmpty,
+    );
+    expect(await upgraded.syncCloud(exchange), isFalse);
+    expect(cloud, hasLength(2));
+
+    SharedPreferences.setMockInitialValues({});
+    requests.clear();
+    final cleanPrefs = await SharedPreferences.getInstance();
+    final reinstalled = accountStore(cleanPrefs, 'student-a');
+    expect(reinstalled.read(table, DateTime.now()), isEmpty);
+    expect(await reinstalled.syncCloud(exchange), isTrue);
+    expect(reinstalled.read(table, DateTime.now()), hasLength(2));
+    await reinstalled.reconcile(table);
+    expect(requests.values.map((item) => item['payload']).toSet(), {
+      'bus:${revised.key}',
+      'bus:${second.key}',
+    });
+
+    // A failed sync preserves a local deletion for a later attempt.
+    expect(
+      await reinstalled.change(table, revised, remove: true),
+      BusReminderResult.saved,
+    );
+    expect(
+      await reinstalled.syncCloud((_, _) async => throw StateError('offline')),
+      isNull,
+    );
+    final reopened = accountStore(cleanPrefs, 'student-a');
+    expect(reopened.read(table, DateTime.now()).single.key, second.key);
+    expect(await reopened.syncCloud(exchange), isFalse);
+    expect(cloud[revised.syncKey], isNull);
+    expect(await upgraded.syncCloud(exchange), isTrue);
+    expect(upgraded.read(table, DateTime.now()).single.key, second.key);
   });
 
   testWidgets(

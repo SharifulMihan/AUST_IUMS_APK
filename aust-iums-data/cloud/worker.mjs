@@ -1,4 +1,5 @@
 import { google, sendRefresh } from './google.mjs';
+import { encodeMessages } from './messages.mjs';
 import { release, ranges, tablesFromApi } from './release.mjs';
 
 const drive = 'https://www.googleapis.com/drive/v3/files/';
@@ -40,6 +41,21 @@ async function version(env) {
   return (await google(env, drive + env.SHEET + '?fields=version', 'Drive'))
     .version;
 }
+async function publishMessages(env, rev) {
+  const prior = await env.DB.prepare('SELECT revision FROM message_feed WHERE id=1').first();
+  if (String(prior?.revision) === rev) return;
+  const result = await google(env,
+    sheets + env.SHEET + '/values/Messages!A1:C?valueRenderOption=FORMULA',
+    'Messages');
+  const body = encodeMessages(result.values);
+  if (await version(env) !== rev) throw Error('Messages edit in progress');
+  await env.DB.prepare(
+    'INSERT INTO message_feed(id,revision,body) VALUES(1,?,?) ' +
+    'ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, body=excluded.body ' +
+    'WHERE excluded.revision > message_feed.revision'
+  ).bind(rev, body).run();
+  await note(env, 'messages', 'Verified ' + rev);
+}
 async function publish(env, force) {
   const db = env.DB;
   const state = await db
@@ -47,6 +63,11 @@ async function publish(env, force) {
     .first();
   const rev = await version(env);
   if (!rev) throw Error('Missing Drive revision');
+  try {
+    await publishMessages(env, rev);
+  } catch (e) {
+    await note(env, 'messages', e.message).catch(() => {});
+  }
   if (!force) await note(env, 'backup', 'Checked ' + rev);
   if (!force && state.drive_version === rev) return;
   const query = new URLSearchParams({ valueRenderOption: 'FORMATTED_VALUE' });
@@ -161,6 +182,14 @@ export default {
     ctx.waitUntil(run(env, 'cron'));
   },
   async fetch(request, env, ctx) {
+    if (request.method === 'GET' && new URL(request.url).pathname === '/messages.json') {
+      const body = await env.DB.prepare('SELECT body FROM message_feed WHERE id=1').first('body');
+      if (!body) return new Response(null, { status: 503 });
+      return new Response(body, { headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=30',
+      } });
+    }
     const h = request.headers;
     if (request.method !== 'POST' || new URL(request.url).pathname !== '/drive')
       return new Response(null, { status: 404 });

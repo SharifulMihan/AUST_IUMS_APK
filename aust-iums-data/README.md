@@ -12,6 +12,8 @@ Firebase requests an app refresh after the public manifest is verified. Push del
 
 ## Editing rules
 
+Edit student advice in the **Messages** tab from Google Sheets on a phone or desktop. Only columns A through C are published to the [public message feed](https://amraust-schedule-sync.mihanshariful.workers.dev/messages.json). Keep the headers and use plain text. Incomplete rows or formulas leave the last valid feed in place. Messages publish independently of schedule releases and do not send schedule alerts. See [student messages](../README.md#student-messages) for timing and limits.
+
 | Tab | What to edit |
 | --- | --- |
 | Settings | Set the current term ID, label, reference numbers, holiday year, holiday title and minimum compatible app version. Keep the ID lowercase. |

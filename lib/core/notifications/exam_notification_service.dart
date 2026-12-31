@@ -5,6 +5,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../../design/tokens/app_tokens.dart';
 import '../../features/exams/domain/exam_models.dart';
+import '../../features/notifications/domain/student_messages.dart';
 import '../../features/shared/domain/models/payment_models.dart';
 import 'notification_channels.dart';
 
@@ -448,6 +449,71 @@ class ExamNotificationService {
           // Never crash app flows if OS notification scheduling is unavailable.
         }
       });
+
+  /// Only reconcile our own alarms. A null schedule means the student
+  /// opted out, including when Android notification access is disabled.
+  Future<void> syncStudentMessages(StudentSchedule? schedule) => _enqueue(() async {
+    await initialize();
+    if (!_initialized) return;
+    if (schedule != null && await areNotificationsEnabled() != true) return;
+    final pending = await _plugin.pendingNotificationRequests();
+    final now = DateTime.now();
+    final desired = {
+      if (schedule != null)
+        for (final notice in schedule.upcoming(now)) notice.id: notice,
+    };
+    String payload(StudentNotice notice) =>
+        'student:${notice.at.millisecondsSinceEpoch}';
+    final today = schedule?.noticeOn(now);
+    for (final request in pending) {
+      if (request.payload?.startsWith('student:') != true) continue;
+      // Android can deliver an inexact alarm a little after its target.
+      final notice = desired[request.id] ??
+          (today?.id == request.id ? today : null);
+      if (notice != null &&
+          request.payload == payload(notice) &&
+          request.title == notice.message.title &&
+          request.body == notice.message.body) {
+        desired.remove(request.id);
+      } else {
+        await _plugin.cancel(request.id);
+      }
+    }
+
+    const channel = NotificationChannels.studentMessages;
+    for (final notice in desired.values) {
+      if (!notice.at.isAfter(DateTime.now())) continue;
+      try {
+        await _plugin.zonedSchedule(
+          notice.id,
+          notice.message.title,
+          notice.message.body,
+          tz.TZDateTime.from(notice.at, tz.UTC),
+          NotificationDetails(
+            android: AndroidNotificationDetails(
+              channel.id,
+              channel.name,
+              channelDescription: channel.description,
+              importance: channel.importance,
+              priority: Priority.low,
+              playSound: false,
+              enableVibration: false,
+              channelShowBadge: false,
+              icon: smallIconName,
+              styleInformation: BigTextStyleInformation(notice.message.body),
+              timeoutAfter: const Duration(hours: 4).inMilliseconds,
+            ),
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: payload(notice),
+        );
+      } catch (_) {
+        // A failed alarm can be retried on resume.
+      }
+    }
+  });
 
   Future<void> syncPayments({
     required bool enabled,

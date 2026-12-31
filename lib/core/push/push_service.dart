@@ -40,9 +40,19 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       onDataUpdated: () async {
         final service = DataManifestService(prefs: prefs);
         final result = await service.refresh(force: true);
-        if (result.updatedKeys.contains(DataManifestService.keyBus)) {
-          await BusReminderStore(sp, ExamNotificationService())
-              .reconcile(await service.loadBusTimetable());
+        final account = BusReminderStore.accountId(prefs.noticeAccount);
+        if (account != null &&
+            result.updatedKeys.contains(DataManifestService.keyBus)) {
+          await BusReminderStore(
+            sp,
+            ExamNotificationService(),
+            account: account,
+            legacyOwner: () => BusReminderStore.accountId(
+              prefs.firebaseUidOwnerStudentId ?? prefs.noticeAccount,
+            ),
+            isActive: () => prefs.isSignedIn && !prefs.isDemoMode &&
+                BusReminderStore.accountId(prefs.noticeAccount) == account,
+          ).reconcile(await service.loadBusTimetable());
         }
         return result;
       },

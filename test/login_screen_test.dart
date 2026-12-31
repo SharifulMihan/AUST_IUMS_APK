@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:aust_iums/app/app.dart';
 import 'package:aust_iums/app/providers.dart';
+import 'package:aust_iums/features/notifications/presentation/notifications_providers.dart';
 import 'package:aust_iums/core/network/iums_api_client.dart';
 import 'package:aust_iums/core/network/iums_endpoints.dart';
 import 'package:aust_iums/core/notifications/notification_channels.dart';
@@ -122,6 +123,7 @@ Future<
 
   final container = ProviderContainer(
     overrides: [
+      messageFeedProvider.overrideWithValue(null),
       appPreferencesProvider.overrideWithValue(prefs),
       skipSplashProvider.overrideWithValue(true),
       routineCatalogProvider.overrideWith((_) async => catalog),
@@ -441,7 +443,7 @@ void main() {
     expect(
       find.text(
         'See your class routine on the lock screen and get alerts for '
-        'notices, quizzes, exams and fees. '
+        'notices, exams, fees, weekend tips and holidays. '
         'You can change this anytime in Settings.',
       ),
       findsOneWidget,

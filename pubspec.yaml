@@ -36,6 +36,8 @@ dependencies:
   flutter_svg: ^2.0.17
   image_picker: ^1.1.2
   image: ^4.3.0
+  archive: ^4.8.0
+  xml: ^7.2.0
 
 dev_dependencies:
   flutter_test:
@@ -56,6 +58,7 @@ flutter:
     - assets/bus/lilac.svg
     - assets/bus/mint.svg
     - assets/bus/more.svg
+    - assets/data/student_messages.xlsx
   fonts:
     - family: Anek Bangla
       fonts:

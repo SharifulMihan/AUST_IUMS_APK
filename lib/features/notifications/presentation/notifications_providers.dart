@@ -1,7 +1,87 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../clubs/presentation/clubs_providers.dart';
+import '../data/message_feed.dart';
+import '../data/message_workbook.dart';
+import '../domain/student_messages.dart';
+
+final studentMessagesProvider = FutureProvider<StudentMessages>((ref) async {
+  final cached = ref.watch(appPreferencesProvider)?.cachedMessageFeed;
+  return MessageFeed.parse(cached) ?? await loadStudentMessages();
+});
+
+final messageFeedProvider = Provider<MessageFeed?>((ref) {
+  final prefs = ref.watch(appPreferencesProvider);
+  return prefs == null ? null : MessageFeed(prefs);
+});
+
+final messageRefreshProvider = Provider.autoDispose<void>((ref) {
+  final live = ref.watch(appSessionProvider.select(
+    (s) => s.isAuthenticated && !s.isDemo,
+  ));
+  final feed = ref.watch(messageFeedProvider);
+  if (!live || feed == null) return;
+  var disposed = false;
+  Future<void> refresh() async {
+    if (await feed.refresh() && !disposed) {
+      ref.invalidate(studentMessagesProvider);
+    }
+  }
+  unawaited(refresh());
+  final timer = Timer.periodic(const Duration(minutes: 10), (_) => refresh());
+  ref.onDispose(() {
+    disposed = true;
+    timer.cancel();
+  });
+});
+
+// Refresh class status and today's message even if the tab stays open.
+final todayClockProvider = Provider.autoDispose<DateTime>((ref) {
+  final now = ref.watch(routineClockProvider)();
+  final timer = Timer(
+    Duration(milliseconds: 60000 - now.second * 1000 - now.millisecond),
+    ref.invalidateSelf,
+  );
+  ref.onDispose(timer.cancel);
+  return now;
+});
+
+final studentScheduleProvider = Provider<StudentSchedule?>((ref) {
+  final messages = ref.watch(studentMessagesProvider).valueOrNull;
+  final holidays = ref.watch(holidaysProvider).valueOrNull;
+  final calendar = ref.watch(academicCalendarProvider).valueOrNull;
+  if (messages == null || holidays == null || calendar == null) return null;
+  return StudentSchedule(messages, holidays, calendar);
+});
+
+final studentAlarmsProvider = Provider.autoDispose<void>((ref) {
+  final session = ref.watch(appSessionProvider);
+  if (!session.isAuthenticated ||
+      session.isDemo ||
+      ref.watch(appPreferencesProvider)?.isSignedIn != true) {
+    return;
+  }
+  ref.watch(notificationPermissionRevisionProvider);
+  final enabled = ref.watch(
+    notificationPrefsProvider.select((p) => p.studentMessagesEnabled),
+  );
+  final schedule = enabled ? ref.watch(studentScheduleProvider) : null;
+  if (enabled && schedule == null) return;
+  unawaited(
+    ref.watch(examNotificationServiceProvider).syncStudentMessages(schedule),
+  );
+});
+
+final todaysStudentNoticeProvider = Provider.autoDispose<StudentNotice?>((ref) {
+  if (!ref.watch(notificationPrefsProvider).studentMessagesEnabled) return null;
+  final now = ref.watch(todayClockProvider);
+  final notice = ref.watch(studentScheduleProvider)?.noticeOn(now);
+  if (notice == null || notice.at.isAfter(now)) return null;
+  return notice;
+});
 
 final installedAppVersionProvider = FutureProvider<String>((ref) async {
   try {
