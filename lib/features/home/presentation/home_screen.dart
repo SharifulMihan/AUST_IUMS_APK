@@ -145,8 +145,13 @@ class HomeScreen extends ConsumerWidget {
     final lastSyncedAt = ref.watch(lastSyncedAtProvider);
     final now = ref.watch(todayClockProvider);
     final schedule = ref.watch(studentScheduleProvider);
-    final notice = schedule?.noticeOn(now);
-    final weekend = notice != null && notice.isWeekend ? notice : null;
+    final notice = ref.watch(todaysStudentNoticeProvider);
+    final studentCards = <Widget>[
+      if (notice != null) ...[
+        StudentNoticeCard(notice),
+        const SizedBox(height: AmraustSpacing.betweenCards),
+      ],
+    ];
     final scheduledHomeCards = ref.watch(activeScheduledHomeCardsProvider);
 
     final isTablet = context.isTablet;
@@ -332,6 +337,7 @@ class HomeScreen extends ConsumerWidget {
                       bannerWidget,
                       const SizedBox(height: AmraustSpacing.betweenCards),
                     ],
+                    ...studentCards,
                     examWeekHero,
                     if (scheduledHomeCards.isNotEmpty) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
@@ -346,9 +352,6 @@ class HomeScreen extends ConsumerWidget {
                           }
                         },
                       ),
-                    ] else if (weekend != null) ...[
-                      const SizedBox(height: AmraustSpacing.betweenCards),
-                      StudentNoticeCard(weekend),
                     ],
                     if (afterExamCard != null) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
@@ -364,6 +367,7 @@ class HomeScreen extends ConsumerWidget {
                       statusBanners[i],
                       const SizedBox(height: AmraustSpacing.betweenCards),
                     ],
+                    ...studentCards,
                     examWeekHero,
                     if (scheduledHomeCards.isNotEmpty) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
@@ -378,9 +382,6 @@ class HomeScreen extends ConsumerWidget {
                           }
                         },
                       ),
-                    ] else if (weekend != null) ...[
-                      const SizedBox(height: AmraustSpacing.betweenCards),
-                      StudentNoticeCard(weekend),
                     ],
                     if (afterExamCard != null) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
@@ -421,10 +422,11 @@ class HomeScreen extends ConsumerWidget {
               final nextClassHint = _findNextClassHint(allClasses, now, holidayCalendar);
 
               final heroCard = _TodayHeroCard(
-                advice: weekend?.message ??
-                    (doneToday.isNotEmpty && doneToday.length == todayClasses.length
-                        ? schedule?.messages.afterClass(now)
-                        : null),
+                advice: notice == null &&
+                        doneToday.isNotEmpty &&
+                        doneToday.length == todayClasses.length
+                    ? schedule?.messages.afterClass(now)
+                    : null,
                 scheduledCards: scheduledHomeCards,
                 ongoingHoliday: ongoingHoliday,
                 currentClass: currentClass,
@@ -484,6 +486,7 @@ class HomeScreen extends ConsumerWidget {
                     bannerWidget,
                     const SizedBox(height: AmraustSpacing.betweenCards),
                   ],
+                  ...studentCards,
                   heroCard,
                   ?todayListSection,
                   const SizedBox(height: 20),
@@ -498,6 +501,7 @@ class HomeScreen extends ConsumerWidget {
                     statusBanners[i],
                     const SizedBox(height: AmraustSpacing.betweenCards),
                   ],
+                  ...studentCards,
                   heroCard,
                   ?todayListSection,
                 ],

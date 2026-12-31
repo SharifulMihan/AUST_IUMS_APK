@@ -506,6 +506,28 @@ class _NotificationsSection extends ConsumerWidget {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _previewStudentMessage(BuildContext context, WidgetRef ref) async {
+    final service = ref.read(examNotificationServiceProvider);
+    final granted = await service.requestPermission();
+    String message;
+    if (!granted) {
+      message = 'Allow Amraust notifications in Android settings to run the test.';
+    } else if (!await service.canScheduleExactly() &&
+        !(context.mounted && await service.canScheduleExactly(request: true))) {
+      message = 'Allow Alarms & reminders, then tap the test again.';
+    } else {
+      if (!context.mounted) return;
+      final scheduled = await service.scheduleStudentTestNotification();
+      message = scheduled
+          ? 'Test scheduled for 10 seconds from now. You can lock your phone.'
+          : 'Could not schedule the test notification. Try again.';
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final prefs = ref.watch(notificationPrefsProvider);
@@ -662,6 +684,16 @@ class _NotificationsSection extends ConsumerWidget {
             ),
           ),
         ),
+        if (RoutineNotification.supported)
+          AmraustRow(
+            key: const Key('settings_student_message_test'),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            leading: const AmraustIconTile(iconName: 'bell'),
+            title: 'Test student notification',
+            subtitle: 'Send a test alert after 10 seconds',
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _previewStudentMessage(context, ref),
+          ),
         AmraustRow(
           padding: const EdgeInsets.symmetric(vertical: 6),
           leading: const AmraustIconTile(iconName: 'announcement'),

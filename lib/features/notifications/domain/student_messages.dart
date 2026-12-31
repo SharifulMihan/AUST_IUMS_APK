@@ -25,10 +25,10 @@ enum StudentMessageStyle {
   celebration;
 
   int get priorityOrder => switch (this) {
-        StudentMessageStyle.important => 0,
-        StudentMessageStyle.celebration => 1,
-        StudentMessageStyle.normal => 2,
-      };
+    StudentMessageStyle.important => 0,
+    StudentMessageStyle.celebration => 1,
+    StudentMessageStyle.normal => 2,
+  };
 }
 
 enum StudentScheduleType {
@@ -37,10 +37,10 @@ enum StudentScheduleType {
   days;
 
   int get specificityOrder => switch (this) {
-        StudentScheduleType.date => 0,
-        StudentScheduleType.dateRange => 1,
-        StudentScheduleType.days => 2,
-      };
+    StudentScheduleType.date => 0,
+    StudentScheduleType.dateRange => 1,
+    StudentScheduleType.days => 2,
+  };
 }
 
 /// Returns the Asia/Dhaka (UTC+6) calendar day as a UTC midnight DateTime.
@@ -159,15 +159,14 @@ class ResolvedScheduledMessage {
 }
 
 class StudentNotice {
-  const StudentNotice(this.occasion, this.at, this.message);
+  const StudentNotice(this.occasion, this.at, this.message, {this.holidayName});
 
   final StudentOccasion occasion;
+  final String? holidayName;
   final DateTime at;
   final StudentMessage message;
 
-  bool get isWeekend =>
-      occasion == StudentOccasion.friday ||
-      occasion == StudentOccasion.saturday;
+  DateTime get expiresAt => DateTime(at.year, at.month, at.day + 1);
 
   // Independent of the row index, so editing a message replaces its alarm.
   int get id => 5000000 + _dayNumber(at);
@@ -229,6 +228,7 @@ class StudentSchedule {
         StudentOccasion.holiday,
         DateTime(day.year, day.month, day.day, 10),
         (title: copy.title.replaceAll('{holiday}', name), body: copy.body),
+        holidayName: name,
       );
     }
 
@@ -249,6 +249,11 @@ class StudentSchedule {
         messages.pick(exams ? 'Exam $key' : key, week) ??
         messages.pick(key, week);
     return copy == null ? null : StudentNotice(occasion, at, copy);
+  }
+
+  StudentNotice? activeNoticeAt(DateTime now) {
+    final notice = noticeOn(now);
+    return notice == null || now.isBefore(notice.at) ? null : notice;
   }
 
   /// Refill four weeks of weekly local reminders on launch/resume. Also queue
@@ -292,45 +297,42 @@ class StudentSchedule {
     }
 
     matches.sort((a, b) {
-      final styleCmp =
-          a.$2.style.priorityOrder.compareTo(b.$2.style.priorityOrder);
+      final styleCmp = a.$2.style.priorityOrder.compareTo(
+        b.$2.style.priorityOrder,
+      );
       if (styleCmp != 0) return styleCmp;
-      final specCmp = a.$2.scheduleType.specificityOrder
-          .compareTo(b.$2.scheduleType.specificityOrder);
+      final specCmp = a.$2.scheduleType.specificityOrder.compareTo(
+        b.$2.scheduleType.specificityOrder,
+      );
       if (specCmp != 0) return specCmp;
       return a.$1.compareTo(b.$1);
     });
     return matches.map((entry) => entry.$2).toList(growable: false);
   }
 
-  /// Scheduled notification items currently inside their 24-hour visibility
-  /// window in the Notifications Hub (checking today and yesterday in Dhaka).
+  /// Today's scheduled notifications, from their trigger until Dhaka midnight.
   List<ResolvedScheduledMessage> activeScheduledNotificationsAt(DateTime now) {
     final today = dhakaDate(now);
-    final yesterday = DateTime.utc(today.year, today.month, today.day - 1);
+    final dateKey = formatDhakaDate(today);
     final nowUtc = now.toUtc();
     final matches = <(int order, ResolvedScheduledMessage item)>[];
 
-    for (final day in <DateTime>[today, yesterday]) {
-      final dateKey = formatDhakaDate(day);
-      for (var i = 0; i < messages.scheduled.length; i++) {
-        final item = messages.scheduled[i];
-        if (!item.delivery.showsNotification || !item.matchesDhakaDate(day)) {
-          continue;
-        }
-        final trigger =
-            item.triggerAtUtcOn(day) ?? dhakaWallClockToUtc(day, 9, 0);
-        if (nowUtc.isBefore(trigger)) continue;
-        if (nowUtc.difference(trigger) >= const Duration(hours: 24)) continue;
-        matches.add((
-          i,
-          ResolvedScheduledMessage(
-            source: item,
-            dhakaDateKey: dateKey,
-            triggerAtUtc: trigger,
-          ),
-        ));
+    for (var i = 0; i < messages.scheduled.length; i++) {
+      final item = messages.scheduled[i];
+      if (!item.delivery.showsNotification || !item.matchesDhakaDate(today)) {
+        continue;
       }
+      final trigger =
+          item.triggerAtUtcOn(today) ?? dhakaWallClockToUtc(today, 9, 0);
+      if (nowUtc.isBefore(trigger)) continue;
+      matches.add((
+        i,
+        ResolvedScheduledMessage(
+          source: item,
+          dhakaDateKey: dateKey,
+          triggerAtUtc: trigger,
+        ),
+      ));
     }
 
     matches.sort((a, b) {

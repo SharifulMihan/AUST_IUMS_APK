@@ -9,7 +9,7 @@ const MANDATORY_EVERGREEN_GROUPS = [
   'Other holiday',
 ];
 
-const SCHEDULED_HEADERS = [
+const LEGACY_SCHEDULED_HEADERS = [
   'id',
   'active',
   'schedule',
@@ -20,6 +20,19 @@ const SCHEDULED_HEADERS = [
   'message',
   'style',
   'action',
+];
+
+const EASY_SCHEDULED_HEADERS = [
+  'active',
+  'title',
+  'message',
+  'delivery',
+  'start date',
+  'end date',
+  'days',
+  'time',
+  'style',
+  'open',
 ];
 
 const ALLOWED_ACTIONS = new Set([
@@ -39,11 +52,43 @@ const ALLOWED_ACTIONS = new Set([
   '/more',
 ]);
 
+const FRIENDLY_ACTIONS = {
+  none: null,
+  home: '/home',
+  routine: '/routine',
+  'all routines': '/all-routines',
+  'all-routines': '/all-routines',
+  exam: '/exams',
+  exams: '/exams',
+  quiz: '/quizzes',
+  quizzes: '/quizzes',
+  result: '/results',
+  results: '/results',
+  cgpa: '/results',
+  fee: '/payments',
+  fees: '/payments',
+  payment: '/payments',
+  payments: '/payments',
+  notice: '/notices',
+  notices: '/notices',
+  club: '/clubs',
+  clubs: '/clubs',
+  bus: '/bus',
+  'bus schedule': '/bus',
+  holiday: '/holidays',
+  holidays: '/holidays',
+  notification: '/notifications',
+  notifications: '/notifications',
+  setting: '/settings',
+  settings: '/settings',
+  more: '/more',
+};
+
 const ALLOWED_STYLES = new Set(['normal', 'important', 'celebration']);
 const ID_RE = /^[a-z0-9_-]{2,48}$/;
 const ISO_DATE_RE = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/;
 const TIME_24_RE = /^(\d{1,2}):(\d{2})$/;
-const TIME_12_RE = /^(\d{1,2}):(\d{2})\s*(am|pm)$/i;
+const TIME_12_RE = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i;
 const SHEETS_EPOCH_UTC = Date.UTC(1899, 11, 30);
 const MS_PER_DAY = 86400000;
 const MAX_PAYLOAD_BYTES = 256000;
@@ -81,11 +126,19 @@ function isFormula(value) {
 }
 
 function asCellText(formulaCell, formattedCell) {
-  const preferred = formattedCell !== undefined && formattedCell !== null
-    ? formattedCell
-    : formulaCell;
+  const preferred =
+    formattedCell !== undefined && formattedCell !== null
+      ? formattedCell
+      : formulaCell;
   if (preferred === undefined || preferred === null) return '';
   return String(preferred).trim();
+}
+
+function hasCellValue(formulaCell, formattedCell) {
+  return (
+    typeof formulaCell === 'number' ||
+    asCellText(formulaCell, formattedCell) !== ''
+  );
 }
 
 function pad2(n) {
@@ -104,7 +157,9 @@ function parseIsoDate(rawFormula, rawFormatted, rowLabel) {
     rawFormula > 20000 &&
     rawFormula < 100000
   ) {
-    return formatUtcDate(SHEETS_EPOCH_UTC + Math.round(rawFormula) * MS_PER_DAY);
+    // Sheets stores time as a fractional day, even in date-only cells.
+    // Use the calendar day here. The Time column controls delivery.
+    return formatUtcDate(SHEETS_EPOCH_UTC + Math.floor(rawFormula) * MS_PER_DAY);
   }
   const text = asCellText(rawFormula, rawFormatted);
   const match = ISO_DATE_RE.exec(text);
@@ -125,11 +180,14 @@ function parseIsoDate(rawFormula, rawFormatted, rowLabel) {
   return `${y}-${pad2(m)}-${pad2(d)}`;
 }
 
-function parseActive(text, rowLabel) {
+function parseActive(rawFormula, rawFormatted, rowLabel) {
+  if (rawFormula === true) return true;
+  if (rawFormula === false) return false;
+  const text = asCellText(rawFormula, rawFormatted);
   const lower = text.toLowerCase();
-  if (['yes', 'true', '1'].includes(lower)) return true;
-  if (['no', 'false', '0'].includes(lower)) return false;
-  throw Error(`${rowLabel}: invalid Active "${text}" (use Yes or No)`);
+  if (['yes', 'true', '1', 'on', 'checked'].includes(lower)) return true;
+  if (['no', 'false', '0', 'off'].includes(lower)) return false;
+  throw Error(`${rowLabel}: invalid Active "${text}" (use checkbox or Yes/No)`);
 }
 
 function parseScheduleType(text, rowLabel) {
@@ -137,29 +195,40 @@ function parseScheduleType(text, rowLabel) {
   if (['date', 'dates'].includes(lower)) return 'date';
   if (['date range', 'date_range', 'range'].includes(lower)) return 'date_range';
   if (['days', 'day', 'weekly'].includes(lower)) return 'days';
-  throw Error(`${rowLabel}: invalid Schedule "${text}" (use Date, Date Range, or Days)`);
+  throw Error(
+    `${rowLabel}: invalid Schedule "${text}" (use Date, Date Range, or Days)`,
+  );
 }
 
 function parseDelivery(text, rowLabel) {
   const lower = text.toLowerCase().replace(/\s+/g, ' ');
-  if (['notification', 'notification only', 'notification_only', 'notif'].includes(lower)) {
+  if (
+    ['notification', 'notification only', 'notification_only', 'notif'].includes(
+      lower,
+    )
+  ) {
     return 'notification';
   }
-  if (['home card', 'home_card', 'card', 'card only', 'home'].includes(lower)) {
+  if (
+    ['home card', 'home_card', 'card', 'card only', 'home'].includes(lower)
+  ) {
     return 'home_card';
   }
   if (['both', 'notification and card'].includes(lower)) {
     return 'both';
   }
-  throw Error(`${rowLabel}: invalid Delivery "${text}" (use Notification, Home Card, or Both)`);
+  throw Error(
+    `${rowLabel}: invalid Delivery "${text}" (use Notification, Home Card, or Both)`,
+  );
 }
 
 function parseTime(rawFormula, rawFormatted, delivery, rowLabel) {
   const text = asCellText(rawFormula, rawFormatted);
-  if (
+  const lower = text.toLowerCase().replace(/\s+/g, ' ');
+  const isEmpty =
     (rawFormula === undefined || rawFormula === null || rawFormula === '') &&
-    text === ''
-  ) {
+    text === '';
+  if (isEmpty || lower === 'all day' || lower === 'all-day' || lower === 'anytime') {
     return delivery === 'home_card' ? null : '09:00';
   }
   if (
@@ -183,7 +252,7 @@ function parseTime(rawFormula, rawFormatted, delivery, rowLabel) {
   const m12 = TIME_12_RE.exec(text);
   if (m12) {
     let h = Number(m12[1]);
-    const min = Number(m12[2]);
+    const min = m12[2] === undefined ? 0 : Number(m12[2]);
     const meridiem = m12[3].toLowerCase();
     if (h >= 1 && h <= 12 && min >= 0 && min <= 59) {
       if (meridiem === 'am' && h === 12) h = 0;
@@ -192,7 +261,60 @@ function parseTime(rawFormula, rawFormatted, delivery, rowLabel) {
     }
     throw Error(`${rowLabel}: invalid Time "${text}"`);
   }
-  throw Error(`${rowLabel}: invalid Time "${text}" (use HH:MM)`);
+  throw Error(`${rowLabel}: invalid Time "${text}" (use e.g. 9:00 AM or 20:30)`);
+}
+
+function parseDaysList(rawFormula, rawFormatted, rowLabel) {
+  const text = asCellText(rawFormula, rawFormatted);
+  const parts = text
+    .split(',')
+    .map((s) => s.trim().toLowerCase().replace(/\s+/g, ' '))
+    .filter(Boolean);
+  if (!parts.length) {
+    throw Error(`${rowLabel}: empty Days`);
+  }
+  const daySet = new Set();
+  for (const part of parts) {
+    const mapped = DAY_TOKENS[part];
+    if (!mapped) {
+      throw Error(`${rowLabel}: invalid day token "${part}"`);
+    }
+    for (const d of mapped) daySet.add(d);
+  }
+  return {
+    dates: [],
+    startDate: null,
+    endDate: null,
+    days: [...daySet].sort((a, b) => a - b),
+  };
+}
+
+function parseDateRangeValues(startDate, endDate, rowLabel) {
+  const startMs = Date.parse(`${startDate}T00:00:00Z`);
+  const endMs = Date.parse(`${endDate}T00:00:00Z`);
+  if (endMs < startMs) {
+    throw Error(`${rowLabel}: Date Range end must be on or after start`);
+  }
+  const spanDays = Math.round((endMs - startMs) / MS_PER_DAY) + 1;
+  if (spanDays > MAX_DATE_RANGE_DAYS) {
+    throw Error(`${rowLabel}: Date Range exceeds ${MAX_DATE_RANGE_DAYS} days`);
+  }
+  if (startDate === endDate) {
+    return {
+      schedule: 'date',
+      dates: [startDate],
+      startDate: null,
+      endDate: null,
+      days: [],
+    };
+  }
+  return {
+    schedule: 'date_range',
+    dates: [],
+    startDate,
+    endDate,
+    days: [],
+  };
 }
 
 function parseWhen(schedule, rawFormula, rawFormatted, rowLabel) {
@@ -206,7 +328,10 @@ function parseWhen(schedule, rawFormula, rawFormatted, rowLabel) {
       };
     }
     const text = asCellText(rawFormula, rawFormatted);
-    const parts = text.split(',').map((s) => s.trim()).filter(Boolean);
+    const parts = text
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     if (!parts.length) {
       throw Error(`${rowLabel}: empty When for Date`);
     }
@@ -216,38 +341,57 @@ function parseWhen(schedule, rawFormula, rawFormatted, rowLabel) {
 
   if (schedule === 'date_range') {
     const text = asCellText(rawFormula, rawFormatted);
-    const parts = text.split(/\s+to\s+|\.\.|\s+-\s+/i).map((s) => s.trim()).filter(Boolean);
+    const parts = text
+      .split(/\s+to\s+|\.\.|\s+-\s+/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
     if (parts.length !== 2) {
-      throw Error(`${rowLabel}: invalid Date Range "${text}" (use YYYY-MM-DD to YYYY-MM-DD)`);
+      throw Error(
+        `${rowLabel}: invalid Date Range "${text}" (use YYYY-MM-DD to YYYY-MM-DD)`,
+      );
     }
     const startDate = parseIsoDate(null, parts[0], rowLabel);
     const endDate = parseIsoDate(null, parts[1], rowLabel);
-    const startMs = Date.parse(`${startDate}T00:00:00Z`);
-    const endMs = Date.parse(`${endDate}T00:00:00Z`);
-    if (endMs < startMs) {
-      throw Error(`${rowLabel}: Date Range end must be on or after start`);
-    }
-    const spanDays = Math.round((endMs - startMs) / MS_PER_DAY) + 1;
-    if (spanDays > MAX_DATE_RANGE_DAYS) {
-      throw Error(`${rowLabel}: Date Range exceeds ${MAX_DATE_RANGE_DAYS} days`);
-    }
-    return { dates: [], startDate, endDate, days: [] };
+    const ranged = parseDateRangeValues(startDate, endDate, rowLabel);
+    return {
+      dates: ranged.dates,
+      startDate: ranged.startDate,
+      endDate: ranged.endDate,
+      days: [],
+    };
   }
 
-  const text = asCellText(rawFormula, rawFormatted);
-  const parts = text.split(',').map((s) => s.trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean);
-  if (!parts.length) {
-    throw Error(`${rowLabel}: empty When for Days`);
+  return parseDaysList(rawFormula, rawFormatted, rowLabel);
+}
+
+function parseAction(rawFormula, rawFormatted, rowLabel) {
+  const actionText = asCellText(rawFormula, rawFormatted);
+  if (actionText === '') return null;
+  const normalized = actionText.toLowerCase().replace(/\s+/g, ' ');
+  if (Object.hasOwn(FRIENDLY_ACTIONS, normalized)) {
+    return FRIENDLY_ACTIONS[normalized];
   }
-  const daySet = new Set();
-  for (const part of parts) {
-    const mapped = DAY_TOKENS[part];
-    if (!mapped) {
-      throw Error(`${rowLabel}: invalid day token "${part}"`);
-    }
-    for (const d of mapped) daySet.add(d);
+  if (ALLOWED_ACTIONS.has(normalized)) {
+    return normalized;
   }
-  return { dates: [], startDate: null, endDate: null, days: [...daySet].sort((a, b) => a - b) };
+  throw Error(`${rowLabel}: invalid Open/Action "${actionText}"`);
+}
+
+function detectScheduledLayout(headerRow) {
+  if (headerRow.length !== 10) return null;
+  const isEasy = EASY_SCHEDULED_HEADERS.every((expected, i) => {
+    const actual = headerRow[i];
+    if (i === 4) return actual === expected || actual === 'date';
+    if (i === 9) return actual === expected || actual === 'action';
+    return actual === expected;
+  });
+  if (isEasy) return 'easy';
+
+  const isLegacy = LEGACY_SCHEDULED_HEADERS.every(
+    (expected, i) => headerRow[i] === expected,
+  );
+  if (isLegacy) return 'legacy';
+  return null;
 }
 
 async function sha256Hex(text) {
@@ -256,8 +400,28 @@ async function sha256Hex(text) {
   return [...digest].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function assignAutoId(seedKey, usedIds) {
+  const base = `auto_${(await sha256Hex(seedKey)).slice(0, 12)}`;
+  let id = base;
+  let suffix = 2;
+  while (usedIds.has(id)) {
+    id = `${base}_${suffix++}`;
+  }
+  usedIds.add(id);
+  return id;
+}
+
+function buildWhenKey(schedule, when) {
+  if (schedule === 'date') return when.dates.join(',');
+  if (schedule === 'date_range') return `${when.startDate}..${when.endDate}`;
+  return when.days.join(',');
+}
+
 export function encodeMessages(values) {
-  if (JSON.stringify(values?.[0]) !== JSON.stringify(['Occasion', 'Title', 'Message'])) {
+  if (
+    JSON.stringify(values?.[0]) !==
+    JSON.stringify(['Occasion', 'Title', 'Message'])
+  ) {
     throw Error('Check Messages headers');
   }
   const rows = [];
@@ -293,15 +457,17 @@ export async function encodeScheduledRows(formulaValues, formattedValues) {
   if (!Array.isArray(formulaValues) || formulaValues.length === 0) {
     throw Error('Check Scheduled headers');
   }
-  const headerRow = formulaValues[0].map((v) => String(v ?? '').trim().toLowerCase());
-  if (
-    headerRow.length !== SCHEDULED_HEADERS.length ||
-    SCHEDULED_HEADERS.some((h, i) => headerRow[i] !== h)
-  ) {
+  const headerRow = formulaValues[0].map((v) =>
+    String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' '),
+  );
+  const layout = detectScheduledLayout(headerRow);
+  if (!layout) {
     throw Error('Check Scheduled headers');
   }
 
-  const formatted = Array.isArray(formattedValues) ? formattedValues : formulaValues;
+  const formatted = Array.isArray(formattedValues)
+    ? formattedValues
+    : formulaValues;
   const scheduled = [];
   const usedIds = new Set();
 
@@ -317,12 +483,106 @@ export async function encodeScheduledRows(formulaValues, formattedValues) {
       }
     }
 
+    if (layout === 'easy') {
+      // Treat a row containing only an unchecked checkbox (FALSE) as blank.
+      const restBlank = [1, 2, 3, 4, 5, 6, 7, 8, 9].every(
+        (col) => !hasCellValue(fRow[col], vRow[col]),
+      );
+      if (restBlank && !hasCellValue(fRow[0], vRow[0])) continue;
+      if (restBlank && (fRow[0] === false || asCellText(fRow[0], vRow[0]).toLowerCase() === 'false')) {
+        continue;
+      }
+
+      const active = parseActive(fRow[0], vRow[0], rowLabel);
+      if (!active) continue;
+
+      const rawTitle = fRow[1];
+      const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+      if (!title || title.length > 100) {
+        throw Error(`${rowLabel}: Title must be 1 to 100 characters`);
+      }
+
+      const rawMessage = fRow[2];
+      const message = typeof rawMessage === 'string' ? rawMessage.trim() : '';
+      if (!message || message.length > 300) {
+        throw Error(`${rowLabel}: Message must be 1 to 300 characters`);
+      }
+
+      const delivery = parseDelivery(asCellText(fRow[3], vRow[3]), rowLabel);
+      const hasStart = hasCellValue(fRow[4], vRow[4]);
+      const hasEnd = hasCellValue(fRow[5], vRow[5]);
+      const hasDays = hasCellValue(fRow[6], vRow[6]);
+
+      if ((hasStart || hasEnd) && hasDays) {
+        throw Error(`${rowLabel}: choose either Date(s) or Days, not both`);
+      }
+      if (hasEnd && !hasStart) {
+        throw Error(`${rowLabel}: End Date requires a Start Date`);
+      }
+      if (!hasStart && !hasDays) {
+        throw Error(`${rowLabel}: set a Start Date or pick Days`);
+      }
+
+      let schedule;
+      let when;
+      if (hasDays) {
+        schedule = 'days';
+        when = parseDaysList(fRow[6], vRow[6], rowLabel);
+      } else if (hasEnd) {
+        const startDate = parseIsoDate(fRow[4], vRow[4], rowLabel);
+        const endDate = parseIsoDate(fRow[5], vRow[5], rowLabel);
+        const ranged = parseDateRangeValues(startDate, endDate, rowLabel);
+        schedule = ranged.schedule;
+        when = {
+          dates: ranged.dates,
+          startDate: ranged.startDate,
+          endDate: ranged.endDate,
+          days: [],
+        };
+      } else {
+        schedule = 'date';
+        when = parseWhen('date', fRow[4], vRow[4], rowLabel);
+      }
+
+      const time = parseTime(fRow[7], vRow[7], delivery, rowLabel);
+      const styleText = asCellText(fRow[8], vRow[8]).toLowerCase() || 'normal';
+      if (!ALLOWED_STYLES.has(styleText)) {
+        throw Error(
+          `${rowLabel}: invalid Style "${styleText}" (use Normal, Important, or Celebration)`,
+        );
+      }
+      const action = parseAction(fRow[9], vRow[9], rowLabel);
+
+      // Stable auto-ID omits title/message so fixing typos updates the same alarm.
+      const id = await assignAutoId(
+        `${schedule}|${buildWhenKey(schedule, when)}|${time ?? ''}|${delivery}`,
+        usedIds,
+      );
+
+      scheduled.push({
+        id,
+        schedule,
+        dates: when.dates,
+        startDate: when.startDate,
+        endDate: when.endDate,
+        days: when.days,
+        time,
+        delivery,
+        title,
+        message,
+        style: styleText,
+        action,
+      });
+      continue;
+    }
+
+    // Legacy v2 layout: ID | Active | Schedule | When | Time | Delivery | Title | Message | Style | Action
     const rowBlank = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].every(
-      (col) => asCellText(fRow[col], vRow[col]) === '',
+      (col) => !hasCellValue(fRow[col], vRow[col]),
     );
     if (rowBlank) continue;
 
-    const active = parseActive(asCellText(fRow[1], vRow[1]), rowLabel);
+    const active = parseActive(fRow[1], vRow[1], rowLabel);
     if (!active) continue;
 
     const schedule = parseScheduleType(asCellText(fRow[2], vRow[2]), rowLabel);
@@ -344,18 +604,12 @@ export async function encodeScheduledRows(formulaValues, formattedValues) {
 
     const styleText = asCellText(fRow[8], vRow[8]).toLowerCase() || 'normal';
     if (!ALLOWED_STYLES.has(styleText)) {
-      throw Error(`${rowLabel}: invalid Style "${styleText}" (use Normal, Important, or Celebration)`);
+      throw Error(
+        `${rowLabel}: invalid Style "${styleText}" (use Normal, Important, or Celebration)`,
+      );
     }
 
-    const actionText = asCellText(fRow[9], vRow[9]);
-    let action = null;
-    if (actionText !== '') {
-      const normalizedAction = actionText.toLowerCase();
-      if (!ALLOWED_ACTIONS.has(normalizedAction)) {
-        throw Error(`${rowLabel}: invalid Action route "${actionText}"`);
-      }
-      action = normalizedAction;
-    }
+    const action = parseAction(fRow[9], vRow[9], rowLabel);
 
     const rawId = asCellText(fRow[0], vRow[0]).toLowerCase();
     let id;
@@ -366,21 +620,14 @@ export async function encodeScheduledRows(formulaValues, formattedValues) {
       if (usedIds.has(rawId)) {
         throw Error(`Duplicate Scheduled ID "${rawId}"`);
       }
+      usedIds.add(rawId);
       id = rawId;
     } else {
-      const whenKey = schedule === 'date'
-        ? when.dates.join(',')
-        : schedule === 'date_range'
-          ? `${when.startDate}..${when.endDate}`
-          : when.days.join(',');
-      const base = `auto_${(await sha256Hex(`${schedule}|${whenKey}|${time ?? ''}|${delivery}|${title}`)).slice(0, 12)}`;
-      id = base;
-      let suffix = 2;
-      while (usedIds.has(id)) {
-        id = `${base}_${suffix++}`;
-      }
+      id = await assignAutoId(
+        `${schedule}|${buildWhenKey(schedule, when)}|${time ?? ''}|${delivery}|${title}`,
+        usedIds,
+      );
     }
-    usedIds.add(id);
 
     scheduled.push({
       id,

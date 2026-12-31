@@ -57,7 +57,7 @@ Manage student messages directly in Google Sheets across two tabs:
 
 Cloudflare watches saved changes (with a 1-minute cron backup), blocks formulas (`=`) in all rows, serves `GET /messages-v2.json` with `ETag`/`304`, and sends a silent `messages_updated` FCM refresh whenever message content changes so closed devices reschedule promptly. Offline the app uses the last valid cached feed, then the [bundled JSON fallback](assets/data/student_messages_fallback.json).
 
-On Home, scheduled Home card messages appear **only inside the Today card** when there are no active/upcoming classes (or during holidays), taking priority over evergreen rotating tips. Notification items appear in the Notifications Hub for 24 hours with unread dot tracking.
+Weekend tips and holiday greetings appear above Today on Home from their scheduled time until midnight. Scheduled announcements with notification delivery appear in the Notifications Hub until Dhaka midnight. Android can deliver missed student notifications when a student signs in or opens the app later that day.
 
 Settings provides two independent switches:
 - **Weekend tips and holidays** (`student_messages` quiet channel)

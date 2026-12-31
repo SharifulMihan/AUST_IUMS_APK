@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../../design/tokens/app_tokens.dart';
@@ -202,15 +203,87 @@ abstract final class PaymentReminderPlanner {
   }
 }
 
+class _StudentAlert {
+  const _StudentAlert(this.item, this.expiresAt, this.channel, this.priority);
+
+  factory _StudentAlert.evergreen(StudentNotice notice) => _StudentAlert(
+    PlannedExamNotification(
+      id: notice.id,
+      title: notice.message.title,
+      body: notice.message.body,
+      scheduledAt: notice.at,
+      payload: 'student:${notice.at.millisecondsSinceEpoch}',
+    ),
+    notice.expiresAt,
+    NotificationChannels.studentMessages,
+    Priority.defaultPriority,
+  );
+
+  factory _StudentAlert.announcement(ResolvedScheduledMessage message) {
+    final trigger = message.triggerAtUtc!;
+    return _StudentAlert(
+      PlannedExamNotification(
+        id: message.notificationId,
+        title: message.title,
+        body: message.body,
+        scheduledAt: trigger,
+        payload: message.payload,
+      ),
+      dhakaWallClockToUtc(dhakaDate(trigger), 24, 0),
+      NotificationChannels.studentAnnouncements,
+      message.style == StudentMessageStyle.normal
+          ? Priority.defaultPriority
+          : Priority.high,
+    );
+  }
+
+  static const receiptPrefix = 'student_alert_v1:';
+  static const scheduleVersion = 2;
+  final PlannedExamNotification item;
+  final DateTime expiresAt;
+  final AndroidNotificationChannel channel;
+  final Priority priority;
+
+  String get receiptKey =>
+      '$receiptPrefix${expiresAt.millisecondsSinceEpoch}:${item.id}';
+
+  static bool owns(PendingNotificationRequest request) =>
+      request.payload?.startsWith('student:') == true ||
+      request.payload?.startsWith('student_ann:') == true;
+
+  NotificationDetails details(Duration remaining) => NotificationDetails(
+    android: AndroidNotificationDetails(
+      channel.id,
+      channel.name,
+      channelDescription: channel.description,
+      importance: channel.importance,
+      priority: priority,
+      visibility: NotificationVisibility.public,
+      playSound: channel.playSound,
+      enableVibration: channel.enableVibration,
+      channelShowBadge: channel.showBadge,
+      color: AmraustPalette.fillLight,
+      icon: ExamNotificationService.smallIconName,
+      styleInformation: BigTextStyleInformation(item.body),
+      onlyAlertOnce: true,
+      timeoutAfter: remaining.inMilliseconds,
+    ),
+  );
+}
+
 /// Manages local Android notifications and shared channel registration for
 /// upcoming major exams and student-scheduled quizzes.
 class ExamNotificationService {
-  ExamNotificationService({FlutterLocalNotificationsPlugin? plugin})
-      : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+  ExamNotificationService({
+    FlutterLocalNotificationsPlugin? plugin,
+    DateTime Function()? clock,
+  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+       _clock = clock ?? DateTime.now;
 
   static const String smallIconName = 'ic_stat_notification';
 
   final FlutterLocalNotificationsPlugin _plugin;
+  final DateTime Function() _clock;
   bool _initialized = false;
   Future<void>? _initializing;
   Future<void> _serialQueue = Future<void>.value();
@@ -369,6 +442,42 @@ class ExamNotificationService {
     }
   }
 
+  /// Uses an Android alarm so the test can fire with the screen locked.
+  Future<bool> scheduleStudentTestNotification() async {
+    var scheduled = false;
+    await _enqueue(() async {
+      await initialize();
+      if (!_initialized) return;
+      final start = _clock().add(const Duration(seconds: 10));
+      final alert = _StudentAlert(
+        PlannedExamNotification(
+          id: 5900000,
+          title: 'Student notification test',
+          body: 'Amraust student notifications are working.',
+          scheduledAt: start,
+          payload: 'student-test',
+        ),
+        start.add(const Duration(minutes: 5)),
+        NotificationChannels.studentMessages,
+        Priority.defaultPriority,
+      );
+      final item = alert.item;
+      await _plugin.zonedSchedule(
+        item.id,
+        item.title,
+        item.body,
+        tz.TZDateTime.from(start, tz.UTC),
+        alert.details(alert.expiresAt.difference(start)),
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+        payload: item.payload,
+      );
+      scheduled = true;
+    });
+    return scheduled;
+  }
+
   /// Requests Android 13+ notification permission if not yet granted and
   /// returns `true` when notifications are allowed (or not gated by OS prompt).
   Future<bool> requestPermission() async {
@@ -450,148 +559,130 @@ class ExamNotificationService {
         }
       });
 
-  /// Only reconcile our own alarms (`student:` and `student_ann:`). A null
-  /// schedule means the student signed out or disabled both toggles.
+  /// Reconcile student alarms and deliver missed alerts before midnight.
   Future<void> syncStudentMessages(
     StudentSchedule? schedule, {
     bool evergreenEnabled = true,
     bool announcementsEnabled = true,
-  }) =>
-      _enqueue(() async {
-        await initialize();
-        if (!_initialized) return;
-        final wantEvergreen = schedule != null && evergreenEnabled;
-        final wantAnnouncements = schedule != null && announcementsEnabled;
-        if ((wantEvergreen || wantAnnouncements) &&
-            await areNotificationsEnabled() != true) {
-          return;
-        }
-        final pending = await _plugin.pendingNotificationRequests();
-        final now = DateTime.now();
-        final nowUtc = now.toUtc();
+  }) => _enqueue(() async {
+    await initialize();
+    if (!_initialized) return;
+    final wantEvergreen = schedule != null && evergreenEnabled;
+    final wantAnnouncements = schedule != null && announcementsEnabled;
+    if ((wantEvergreen || wantAnnouncements) &&
+        await areNotificationsEnabled() != true) {
+      return;
+    }
 
-        // 1. Reconcile evergreen `student:` alarms.
-        final desired = {
-          if (wantEvergreen)
-            for (final notice in schedule.upcoming(now)) notice.id: notice,
-        };
-        String payload(StudentNotice notice) =>
-            'student:${notice.at.millisecondsSinceEpoch}';
-        final today = wantEvergreen ? schedule.noticeOn(now) : null;
-        for (final request in pending) {
-          if (request.payload?.startsWith('student:') != true) continue;
-          // Android can deliver an inexact alarm a little after its target.
-          final notice = desired[request.id] ??
-              (today?.id == request.id ? today : null);
-          if (notice != null &&
-              request.payload == payload(notice) &&
-              request.title == notice.message.title &&
-              request.body == notice.message.body) {
-            desired.remove(request.id);
-          } else {
-            await _plugin.cancel(request.id);
-          }
-        }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final pending = await _plugin.pendingNotificationRequests();
+    final now = _clock();
+    final today = wantEvergreen ? schedule.activeNoticeAt(now) : null;
+    final alerts = <_StudentAlert>[
+      if (today != null) _StudentAlert.evergreen(today),
+      if (wantAnnouncements)
+        for (final item in schedule.activeScheduledNotificationsAt(now))
+          _StudentAlert.announcement(item),
+      if (wantEvergreen)
+        for (final notice in schedule.upcoming(now))
+          _StudentAlert.evergreen(notice),
+      if (wantAnnouncements)
+        for (final item in schedule.upcomingScheduledNotifications(now))
+          _StudentAlert.announcement(item),
+    ];
+    final wanted = {for (final alert in alerts) alert.item.id: alert};
+    final receipts = await _studentReceipts(prefs);
+    final retained = <int>{};
 
-        const channel = NotificationChannels.studentMessages;
-        for (final notice in desired.values) {
-          if (!notice.at.isAfter(DateTime.now())) continue;
-          try {
-            await _plugin.zonedSchedule(
-              notice.id,
-              notice.message.title,
-              notice.message.body,
-              tz.TZDateTime.from(notice.at, tz.UTC),
-              NotificationDetails(
-                android: AndroidNotificationDetails(
-                  channel.id,
-                  channel.name,
-                  channelDescription: channel.description,
-                  importance: channel.importance,
-                  priority: Priority.low,
-                  playSound: false,
-                  enableVibration: false,
-                  channelShowBadge: false,
-                  icon: smallIconName,
-                  styleInformation: BigTextStyleInformation(notice.message.body),
-                  timeoutAfter: const Duration(hours: 4).inMilliseconds,
-                ),
-              ),
-              androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-              uiLocalNotificationDateInterpretation:
-                  UILocalNotificationDateInterpretation.absoluteTime,
-              payload: payload(notice),
-            );
-          } catch (_) {
-            // A failed alarm can be retried on resume.
-          }
+    for (final request in pending.where(_StudentAlert.owns)) {
+      final alert = wanted[request.id];
+      if (alert != null &&
+          alert.item.scheduledAt.isAfter(now) &&
+              prefs.get(alert.receiptKey) == _StudentAlert.scheduleVersion &&
+          request.payload == alert.item.payload &&
+          request.title == alert.item.title &&
+          request.body == alert.item.body) {
+        retained.add(request.id);
+      } else {
+        // A due alarm can still be pending because Android schedules it
+        // inexactly. Remove the pending copy before delivering it immediately.
+        await _plugin.cancel(request.id);
+        for (final key in receipts[request.id] ?? const <String>[]) {
+          await prefs.remove(key);
         }
+      }
+    }
 
-        // 2. Reconcile scheduled `student_ann:` alarms.
-        final desiredAnnouncements = {
-          if (wantAnnouncements)
-            for (final item in schedule.upcomingScheduledNotifications(now))
-              item.notificationId: item,
-        };
-        final recentActive = {
-          if (wantAnnouncements)
-            for (final item in schedule.activeScheduledNotificationsAt(now))
-              if (item.triggerAtUtc != null &&
-                  nowUtc.difference(item.triggerAtUtc!) <=
-                      const Duration(minutes: 15))
-                item.notificationId: item,
-        };
-        for (final request in pending) {
-          if (request.payload?.startsWith('student_ann:') != true) continue;
-          final item =
-              desiredAnnouncements[request.id] ?? recentActive[request.id];
-          if (item != null &&
-              request.payload == item.payload &&
-              request.title == item.title &&
-              request.body == item.body) {
-            desiredAnnouncements.remove(request.id);
-          } else {
-            await _plugin.cancel(request.id);
-          }
-        }
-
-        const annChannel = NotificationChannels.studentAnnouncements;
-        for (final item in desiredAnnouncements.values) {
-          final triggerUtc = item.triggerAtUtc;
-          if (triggerUtc == null || !triggerUtc.isAfter(DateTime.now().toUtc())) {
-            continue;
-          }
-          final priority = item.style == StudentMessageStyle.normal
-              ? Priority.defaultPriority
-              : Priority.high;
-          try {
-            await _plugin.zonedSchedule(
-              item.notificationId,
+    Set<int?>? visible;
+    for (final alert in wanted.values) {
+      final item = alert.item;
+      if (retained.contains(item.id)) continue;
+      final isDue = !item.scheduledAt.isAfter(_clock());
+          if (isDue && prefs.containsKey(alert.receiptKey)) continue;
+      try {
+        if (isDue) {
+          visible ??= await _visibleNotificationIds();
+          if (!visible.contains(item.id)) {
+            final remaining = alert.expiresAt.difference(_clock());
+            if (remaining.inMilliseconds <= 0) continue;
+            await _plugin.show(
+              item.id,
               item.title,
               item.body,
-              tz.TZDateTime.from(triggerUtc, tz.UTC),
-              NotificationDetails(
-                android: AndroidNotificationDetails(
-                  annChannel.id,
-                  annChannel.name,
-                  channelDescription: annChannel.description,
-                  importance: annChannel.importance,
-                  priority: priority,
-                  color: AmraustPalette.fillLight,
-                  icon: smallIconName,
-                  styleInformation: BigTextStyleInformation(item.body),
-                ),
-              ),
-              androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-              uiLocalNotificationDateInterpretation:
-                  UILocalNotificationDateInterpretation.absoluteTime,
+              alert.details(remaining),
               payload: item.payload,
             );
-          } catch (_) {
-            // A failed alarm can be retried on resume.
           }
+        } else {
+          await _plugin.zonedSchedule(
+            item.id,
+            item.title,
+            item.body,
+            tz.TZDateTime.from(item.scheduledAt, tz.UTC),
+            alert.details(alert.expiresAt.difference(item.scheduledAt)),
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+            payload: item.payload,
+          );
         }
-      });
+        // Remember successful schedules and deliveries across app restarts.
+            await prefs.setInt(alert.receiptKey, _StudentAlert.scheduleVersion);
+      } catch (_) {
+        // Failed deliveries can be retried on the next sync.
+      }
+    }
+  });
+
+  Future<Set<int?>> _visibleNotificationIds() async {
+    try {
+      return (await _plugin.getActiveNotifications())
+          .map((item) => item.id)
+          .toSet();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<Map<int, List<String>>> _studentReceipts(
+    SharedPreferences prefs,
+  ) async {
+    final receipts = <int, List<String>>{};
+    final now = _clock().millisecondsSinceEpoch;
+    for (final key in prefs.getKeys()) {
+      if (!key.startsWith(_StudentAlert.receiptPrefix)) continue;
+      final parts = key.split(':');
+      final expiry = int.tryParse(parts[1]);
+      final id = int.tryParse(parts.last);
+      if (expiry == null || id == null || expiry <= now) {
+        await prefs.remove(key);
+      } else {
+        (receipts[id] ??= []).add(key);
+      }
+    }
+    return receipts;
+  }
 
   Future<void> syncPayments({
     required bool enabled,
@@ -735,7 +826,21 @@ class ExamNotificationService {
       await initialize();
       if (!_initialized) return;
       _scheduledExamAndQuizIds.clear();
+      var pending = const <PendingNotificationRequest>[];
+      try {
+        pending = await _plugin.pendingNotificationRequests();
+      } catch (_) {
+        // Cancel all even if Android could not list the pending alarms.
+      }
       await _plugin.cancelAll();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final receipts = await _studentReceipts(prefs);
+      for (final request in pending.where(_StudentAlert.owns)) {
+        for (final key in receipts[request.id] ?? const <String>[]) {
+          await prefs.remove(key);
+        }
+      }
     } catch (_) {}
   });
 }

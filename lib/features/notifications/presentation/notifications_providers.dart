@@ -85,9 +85,7 @@ final studentAlarmsProvider = Provider.autoDispose<void>((ref) {
 final todaysStudentNoticeProvider = Provider.autoDispose<StudentNotice?>((ref) {
   if (!ref.watch(notificationPrefsProvider).studentMessagesEnabled) return null;
   final now = ref.watch(todayClockProvider);
-  final notice = ref.watch(studentScheduleProvider)?.noticeOn(now);
-  if (notice == null || notice.at.isAfter(now)) return null;
-  return notice;
+  return ref.watch(studentScheduleProvider)?.activeNoticeAt(now);
 });
 
 final activeScheduledHomeCardsProvider =
