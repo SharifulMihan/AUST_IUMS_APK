@@ -37,7 +37,6 @@ class NotificationsScreen extends ConsumerWidget {
     final availableUpdate = ref.watch(availableAppUpdateProvider);
     final versionKey = ref.watch(activeWhatsNewVersionKeyProvider);
     final hasUnreadUpdate = ref.watch(hasUnreadWhatsNewProvider);
-    final studentNotice = ref.watch(todaysStudentNoticeProvider);
     final scheduledAnnouncements =
         ref.watch(activeScheduledNotificationsProvider);
     final seenScheduledKeys = ref.watch(seenScheduledMessageKeysProvider);
@@ -133,12 +132,8 @@ class NotificationsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
         ],
-        if (scheduledAnnouncements.isNotEmpty && studentNotice == null)
+        if (scheduledAnnouncements.isNotEmpty)
           const SizedBox(height: 8),
-        if (studentNotice != null) ...[
-          StudentNoticeCard(studentNotice),
-          const SizedBox(height: 20),
-        ],
         _SectionHeaderWithAction(
           title: 'AUST notices',
           subtitle: 'Official, from aust.edu',

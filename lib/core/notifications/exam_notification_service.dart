@@ -228,7 +228,7 @@ class _StudentAlert {
     DateTime(notice.at.year, notice.at.month, notice.at.day + 1),
     NotificationChannels.studentMessages,
     switch (notice.style) {
-      StudentMessageStyle.normal => Priority.low,
+      StudentMessageStyle.normal => Priority.defaultPriority,
       StudentMessageStyle.important => Priority.high,
       StudentMessageStyle.celebration => Priority.defaultPriority,
     },
@@ -244,7 +244,7 @@ class _StudentAlert {
         scheduledAt: trigger,
         payload: message.payload,
       ),
-      trigger.add(const Duration(hours: 24)),
+      dhakaWallClockToUtc(dhakaDate(trigger), 24, 0),
       NotificationChannels.studentAnnouncements,
       message.style == StudentMessageStyle.normal
           ? Priority.defaultPriority
@@ -253,7 +253,7 @@ class _StudentAlert {
   }
 
   static const receiptPrefix = 'student_alert_v1:';
-  static const scheduleVersion = 2;
+  static const scheduleVersion = 3;
   final PlannedExamNotification item;
   final DateTime expiresAt;
   final AndroidNotificationChannel channel;
@@ -281,11 +281,7 @@ class _StudentAlert {
       icon: ExamNotificationService.smallIconName,
       styleInformation: BigTextStyleInformation(item.body),
       onlyAlertOnce: true,
-      timeoutAfter:
-          channel.id == NotificationChannels.studentMessagesId &&
-              remaining > const Duration(hours: 4)
-          ? const Duration(hours: 4).inMilliseconds
-          : remaining.inMilliseconds,
+      timeoutAfter: remaining.inMilliseconds,
     ),
   );
 }
@@ -628,7 +624,7 @@ class ExamNotificationService {
         }
       });
 
-  /// Reconcile student alarms and deliver missed alerts within their window.
+  /// Reconcile student alarms and deliver missed alerts before midnight.
   Future<void> syncStudentMessages(
     StudentSchedule? schedule, {
     bool evergreenEnabled = true,

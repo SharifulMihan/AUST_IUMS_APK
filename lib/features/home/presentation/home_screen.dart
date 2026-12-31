@@ -145,8 +145,13 @@ class HomeScreen extends ConsumerWidget {
     final lastSyncedAt = ref.watch(lastSyncedAtProvider);
     final now = ref.watch(todayClockProvider);
     final schedule = ref.watch(studentScheduleProvider);
-    final notice = schedule?.noticeOn(now);
-    final homeNotice = notice != null && notice.showsOnHomeCard ? notice : null;
+    final homeNotice = ref.watch(activeHomeStudentNoticeProvider);
+    final studentCards = <Widget>[
+      if (homeNotice != null) ...[
+        StudentNoticeCard(homeNotice),
+        const SizedBox(height: AmraustSpacing.betweenCards),
+      ],
+    ];
     final scheduledHomeCards = ref.watch(activeScheduledHomeCardsProvider);
 
     final isTablet = context.isTablet;
@@ -332,6 +337,7 @@ class HomeScreen extends ConsumerWidget {
                       bannerWidget,
                       const SizedBox(height: AmraustSpacing.betweenCards),
                     ],
+                    ...studentCards,
                     examWeekHero,
                     if (scheduledHomeCards.isNotEmpty) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
@@ -346,9 +352,6 @@ class HomeScreen extends ConsumerWidget {
                           }
                         },
                       ),
-                    ] else if (homeNotice != null) ...[
-                      const SizedBox(height: AmraustSpacing.betweenCards),
-                      StudentNoticeCard(homeNotice),
                     ],
                     if (afterExamCard != null) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
@@ -364,6 +367,7 @@ class HomeScreen extends ConsumerWidget {
                       statusBanners[i],
                       const SizedBox(height: AmraustSpacing.betweenCards),
                     ],
+                    ...studentCards,
                     examWeekHero,
                     if (scheduledHomeCards.isNotEmpty) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
@@ -378,9 +382,6 @@ class HomeScreen extends ConsumerWidget {
                           }
                         },
                       ),
-                    ] else if (homeNotice != null) ...[
-                      const SizedBox(height: AmraustSpacing.betweenCards),
-                      StudentNoticeCard(homeNotice),
                     ],
                     if (afterExamCard != null) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
@@ -421,13 +422,15 @@ class HomeScreen extends ConsumerWidget {
               final nextClassHint = _findNextClassHint(allClasses, now, holidayCalendar);
 
               final afterClassNotice =
-                  doneToday.isNotEmpty && doneToday.length == todayClasses.length
+                  homeNotice == null &&
+                          doneToday.isNotEmpty &&
+                          doneToday.length == todayClasses.length
                       ? schedule?.messages.afterClassNotice(now)
                       : null;
-              final heroNotice = homeNotice ??
-                  (afterClassNotice != null && afterClassNotice.showsOnHomeCard
-                      ? afterClassNotice
-                      : null);
+              final heroNotice = afterClassNotice != null &&
+                      afterClassNotice.showsOnHomeCard
+                  ? afterClassNotice
+                  : null;
 
               final heroCard = _TodayHeroCard(
                 adviceNotice: heroNotice,
@@ -490,6 +493,7 @@ class HomeScreen extends ConsumerWidget {
                     bannerWidget,
                     const SizedBox(height: AmraustSpacing.betweenCards),
                   ],
+                  ...studentCards,
                   heroCard,
                   ?todayListSection,
                   const SizedBox(height: 20),
@@ -504,6 +508,7 @@ class HomeScreen extends ConsumerWidget {
                     statusBanners[i],
                     const SizedBox(height: AmraustSpacing.betweenCards),
                   ],
+                  ...studentCards,
                   heroCard,
                   ?todayListSection,
                 ],
@@ -1163,76 +1168,6 @@ class _TodayHeroCardState extends State<_TodayHeroCard> {
           rightLabel: holiday.name,
           fallbackTap: onHolidayTap,
           isHoliday: true,
-        );
-      }
-      if (adviceNotice != null &&
-          adviceNotice.occasion == StudentOccasion.holiday) {
-        final actionRoute = adviceNotice.action;
-        final illustration = studentCardStyle(adviceNotice);
-        final cardColor = adviceNotice.style == StudentMessageStyle.important
-            ? semantic.tint
-            : illustration?.background(context) ?? semantic.card;
-        return AmraustCard(
-          key: const Key('home_today_holiday_advice'),
-          color: cardColor,
-          radius: AmraustRadii.hero,
-          margin: EdgeInsets.zero,
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-          onTap: actionRoute != null
-              ? () => widget.onActionTap(actionRoute)
-              : onHolidayTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const AmraustHighlighterLabel(label: 'Holiday'),
-                  if (adviceNotice.style ==
-                      StudentMessageStyle.celebration) ...[
-                    const SizedBox(width: 6),
-                    AmraustIcon('sun', size: 17, color: semantic.action),
-                  ],
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      holiday.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.end,
-                      style: AmraustText.style(
-                        size: 14.5,
-                        weight: FontWeight.w500,
-                        color: semantic.inkMuted,
-                      ),
-                    ),
-                  ),
-                  if (illustration != null) ...[
-                    const SizedBox(width: 8),
-                    illustration.illustrationWidget(),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                adviceNotice.message.title,
-                style: AmraustText.style(
-                  size: 24,
-                  weight: FontWeight.w700,
-                  height: 1.15,
-                  color: semantic.ink,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                adviceNotice.message.body,
-                style: AmraustText.style(
-                  size: 15.5,
-                  height: 1.35,
-                  color: semantic.inkMuted,
-                ),
-              ),
-            ],
-          ),
         );
       }
       return AmraustCard(

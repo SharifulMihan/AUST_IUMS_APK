@@ -11,14 +11,15 @@ abstract final class NotificationChannels {
   static const String syncId = 'sync';
   static const String clubsId = 'clubs';
   static const String busesId = 'bus_departures';
-  static const String studentMessagesId = 'student_messages';
+  // Android keeps the original importance of an existing channel.
+  static const String studentMessagesId = 'student_messages_v2';
   static const String studentAnnouncementsId = 'student_announcements';
 
   static const AndroidNotificationChannel studentMessages = AndroidNotificationChannel(
     studentMessagesId,
-    'Weekend tips and holidays',
+    'Student messages',
     description: 'Thursday adda, weekend ideas and holiday greetings.',
-    importance: Importance.low,
+    importance: Importance.defaultImportance,
     playSound: false,
     enableVibration: false,
     showBadge: false,

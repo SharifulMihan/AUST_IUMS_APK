@@ -25,10 +25,10 @@ Paste [`aust-iums-data/tools/setup_scheduled_sheet.gs`](../aust-iums-data/tools/
 
 Cloudflare watches saved changes (with a 1-minute cron backup), blocks formulas (`=`) in all rows, serves `GET /messages-v2.json` with `ETag`/`304`, and sends a silent `messages_updated` FCM refresh whenever message content changes so closed devices reschedule promptly. Offline the app uses the last valid cached feed, then the [bundled JSON fallback](../assets/data/student_messages_fallback.json).
 
-On Home, scheduled announcements appear in Today when there are no active or upcoming classes, or during holidays. They take priority over illustrated evergreen tips and greetings. Scheduled notifications stay in the Notifications Hub for 24 hours with unread dot tracking. When a student signs in or reopens the Android app, it can deliver missed alerts that are still current.
+Illustrated weekend tips and holiday greetings with Home delivery appear above Today from their scheduled time until midnight. Scheduled announcements appear in Today when there are no active or upcoming classes, or during holidays. Scheduled notifications stay in the Notifications Hub until Dhaka midnight with unread dot tracking. When a student signs in or reopens the Android app, it can deliver missed alerts before they expire.
 
 Students can control the two categories separately in Settings.
-- **Weekend tips and holidays** (`student_messages` quiet channel)
+- **Weekend tips and holidays** (`student_messages_v2` silent channel)
 - **Campus announcements** (`student_announcements` standard alert channel)
 
 On Android, **Test student notification** schedules a sample alert 10 seconds later so students can check lock-screen delivery.

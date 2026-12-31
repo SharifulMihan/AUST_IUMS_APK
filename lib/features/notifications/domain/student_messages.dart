@@ -65,7 +65,7 @@ const Map<String, EvergreenCategoryRule> kDefaultEvergreenRules =
     trigger: EvergreenTrigger.weekly,
     days: <int>{4},
     timeMinutes: 20 * 60,
-    delivery: StudentMessageDelivery.notificationOnly,
+    delivery: StudentMessageDelivery.both,
     style: StudentMessageStyle.normal,
   ),
   'Friday': EvergreenCategoryRule(
@@ -89,7 +89,7 @@ const Map<String, EvergreenCategoryRule> kDefaultEvergreenRules =
     trigger: EvergreenTrigger.examWeekly,
     days: <int>{4},
     timeMinutes: 20 * 60,
-    delivery: StudentMessageDelivery.notificationOnly,
+    delivery: StudentMessageDelivery.both,
     style: StudentMessageStyle.normal,
     action: '/exams',
   ),
@@ -115,7 +115,7 @@ const Map<String, EvergreenCategoryRule> kDefaultEvergreenRules =
     active: true,
     trigger: EvergreenTrigger.holiday,
     timeMinutes: 10 * 60,
-    delivery: StudentMessageDelivery.notificationOnly,
+    delivery: StudentMessageDelivery.both,
     style: StudentMessageStyle.celebration,
     action: '/holidays',
     holidayMode: HolidayTriggerMode.firstDay,
@@ -574,34 +574,29 @@ class StudentSchedule {
     return matches.map((entry) => entry.$2).toList(growable: false);
   }
 
-  /// Scheduled notification items currently inside their 24-hour visibility
-  /// window in the Notifications Hub (checking today and yesterday in Dhaka).
+  /// Today's scheduled notifications, from their trigger until Dhaka midnight.
   List<ResolvedScheduledMessage> activeScheduledNotificationsAt(DateTime now) {
     final today = dhakaDate(now);
-    final yesterday = DateTime.utc(today.year, today.month, today.day - 1);
+    final dateKey = formatDhakaDate(today);
     final nowUtc = now.toUtc();
     final matches = <(int order, ResolvedScheduledMessage item)>[];
 
-    for (final day in <DateTime>[today, yesterday]) {
-      final dateKey = formatDhakaDate(day);
-      for (var i = 0; i < messages.scheduled.length; i++) {
-        final item = messages.scheduled[i];
-        if (!item.delivery.showsNotification || !item.matchesDhakaDate(day)) {
-          continue;
-        }
-        final trigger =
-            item.triggerAtUtcOn(day) ?? dhakaWallClockToUtc(day, 9, 0);
-        if (nowUtc.isBefore(trigger)) continue;
-        if (nowUtc.difference(trigger) >= const Duration(hours: 24)) continue;
-        matches.add((
-          i,
-          ResolvedScheduledMessage(
-            source: item,
-            dhakaDateKey: dateKey,
-            triggerAtUtc: trigger,
-          ),
-        ));
+    for (var i = 0; i < messages.scheduled.length; i++) {
+      final item = messages.scheduled[i];
+      if (!item.delivery.showsNotification || !item.matchesDhakaDate(today)) {
+        continue;
       }
+      final trigger =
+          item.triggerAtUtcOn(today) ?? dhakaWallClockToUtc(today, 9, 0);
+      if (nowUtc.isBefore(trigger)) continue;
+      matches.add((
+        i,
+        ResolvedScheduledMessage(
+          source: item,
+          dhakaDateKey: dateKey,
+          triggerAtUtc: trigger,
+        ),
+      ));
     }
 
     matches.sort((a, b) {

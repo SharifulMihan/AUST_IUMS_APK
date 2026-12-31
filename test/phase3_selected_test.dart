@@ -146,7 +146,7 @@ void main() {
     expect(plugin.pending, hasLength(count + 1));
     final alarm = plugin.pending.values.last;
     expect(alarm.body, 'Edited');
-    expect(PushDeepLink.resolveFromLocalPayload(alarm.payload), '/notifications');
+    expect(PushDeepLink.resolveFromLocalPayload(alarm.payload), '/home?direct=1');
     await service.syncStudentMessages(null);
     expect(plugin.pending.keys, [42]);
     await prefs.saveNotificationPreferences(
@@ -613,6 +613,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(NotificationsScreen), findsNothing);
     expect(find.byType(HomeScreen), findsOneWidget);
+  });
+
+  testWidgets('student alerts open Home on cold and warm starts', (tester) async {
+    const studentId = '20230104088';
+    await prefs.setLastStudentId(studentId);
+    final pinStore = CgpaPinStore(useMemoryFallbackForTest: true);
+    await pinStore.savePin(studentId, '1234');
+    plugin.launchPayload = 'student:1798725600000';
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appPreferencesProvider.overrideWithValue(prefs),
+          initialAccessTokenProvider.overrideWithValue('test-token'),
+          cgpaPinStoreProvider.overrideWithValue(pinStore),
+          iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
+          examNotificationServiceProvider.overrideWithValue(service),
+        ],
+        child: const IumsApp(),
+      ),
+    );
+    for (var frame = 0; frame < 60; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(NotificationsScreen), findsNothing);
+
+    plugin.onTap!(plugin.tap(null));
+    await tester.pumpAndSettle();
+    expect(find.byType(NotificationsScreen), findsOneWidget);
+
+    plugin.onTap!(plugin.tap('student:1798776000000'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(NotificationsScreen), findsNothing);
   });
 
   test('background sync invalidates cached routine once and ignores unchanged refresh', () async {

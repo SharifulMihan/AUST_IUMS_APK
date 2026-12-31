@@ -110,7 +110,7 @@ Review the [Firestore access rules](backend/firestore.rules), [PIN handling](bac
 
 **When you tap Share with section**, the app saves the quiz to Cloud Firestore. A Worker checks the sender and quiz before asking Firebase Cloud Messaging to alert subscribed classmates. Their apps load the quiz and schedule reminders locally.
 
-**When a campus announcement is due**, the app uses the latest valid message feed from Cloudflare Workers and the Dhaka time zone to decide when to show a Home card, a notification or both. A bundled set of messages is available if there is no cached feed.
+**When a campus announcement is due**, the app uses the latest valid message feed from Cloudflare Workers and the Dhaka time zone to decide when to show a Home card, a notification or both. Scheduled notifications stay in the Notifications Hub until Dhaka midnight. A bundled set of messages is available if there is no cached feed.
 
 ## Development
 
