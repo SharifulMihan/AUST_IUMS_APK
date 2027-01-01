@@ -1,29 +1,29 @@
 {
-  "tag_name": "v3.2.5",
-  "name": "Amraust v3.2.5",
+  "tag_name": "v3.2.6",
+  "name": "Amraust v3.2.6",
   "draft": false,
   "prerelease": false,
-  "published_at": "2027-01-01T10:12:06Z",
-  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v3.2.5",
-  "body": "Make your 2027 fantastic\n\n- Moved Auto-sync to the bottom of Settings.\n\n### SHA-256 Checksums\n\n```\n580db750d12b96fdd72e98c72b81394317fdf0ade5819b693c704daa2b2c2b49  app-arm64-v8a-release.apk\n0d94a53cc0aa26fe4f2eef83cdc3f4d730661aa44d330555de01c609886d347b  app-armeabi-v7a-release.apk\nca24847cd1663c75a7a9a97226fc94ad94704f0cd85dd8a7cdcd6a622ffb66e1  app-x86_64-release.apk\n```",
+  "published_at": "2027-01-01T10:51:49.919178Z",
+  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v3.2.6",
+  "body": "- Added Guest mode on the sign-in screen so you can explore amraust offline before signing in.\n- Added full Guest preview across Home, Routine, Quizzes & Exams, Results (PIN: 1234), Clubs, Holidays, Bus, Payments, Notices, Profile, and Settings.\n\n### SHA-256 Checksums\n\n```\nd0bfde667a71d0895e122abe9a4bcd973331aee0bdb8f094cfe0abd5d9dce68e  app-arm64-v8a-release.apk\ne36699c178d3f938627f7b5b87091a3b5910777637c30d6d2c069a7442cd47f4  app-armeabi-v7a-release.apk\n12b9366513604b9628d77ce14eaa47872ba1ecd8c1b6d7ae1c8e4c3eb12c23ec  app-x86_64-release.apk\n```",
   "assets": [
     {
       "name": "app-arm64-v8a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.5/app-arm64-v8a-release.apk",
-      "size": 29304487,
-      "digest": "sha256:580db750d12b96fdd72e98c72b81394317fdf0ade5819b693c704daa2b2c2b49"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.6/app-arm64-v8a-release.apk",
+      "size": 29855640,
+      "digest": "sha256:d0bfde667a71d0895e122abe9a4bcd973331aee0bdb8f094cfe0abd5d9dce68e"
     },
     {
       "name": "app-armeabi-v7a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.5/app-armeabi-v7a-release.apk",
-      "size": 27923955,
-      "digest": "sha256:0d94a53cc0aa26fe4f2eef83cdc3f4d730661aa44d330555de01c609886d347b"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.6/app-armeabi-v7a-release.apk",
+      "size": 28524260,
+      "digest": "sha256:e36699c178d3f938627f7b5b87091a3b5910777637c30d6d2c069a7442cd47f4"
     },
     {
       "name": "app-x86_64-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.5/app-x86_64-release.apk",
-      "size": 30802379,
-      "digest": "sha256:ca24847cd1663c75a7a9a97226fc94ad94704f0cd85dd8a7cdcd6a622ffb66e1"
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.6/app-x86_64-release.apk",
+      "size": 31353532,
+      "digest": "sha256:12b9366513604b9628d77ce14eaa47872ba1ecd8c1b6d7ae1c8e4c3eb12c23ec"
     }
   ]
 }
