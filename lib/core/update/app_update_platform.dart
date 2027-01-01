@@ -40,7 +40,8 @@ class MethodChannelAppUpdatePlatform implements AppUpdatePlatform {
 
   @override
   Future<AppUpdateEnvironment> getEnvironment() =>
-      _pending[_channel] ??= _readEnvironment().whenComplete(() => _pending.remove(_channel));
+      _pending[_channel] ??= _readEnvironment()
+          .whenComplete(() => _pending.remove(_channel));
 
   Future<AppUpdateEnvironment> _readEnvironment() async {
     final map = await _channel.invokeMapMethod<String, dynamic>(

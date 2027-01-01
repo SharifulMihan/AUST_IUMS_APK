@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -435,55 +437,76 @@ class _CheckForUpdatesTile extends ConsumerStatefulWidget {
 }
 
 class _CheckForUpdatesTileState extends ConsumerState<_CheckForUpdatesTile> {
+  static const Duration _uiCheckTimeout = Duration(seconds: 15);
+
   bool _checking = false;
+  String? _statusSubtitle;
 
   Future<void> _checkNow() async {
     ref
         .read(visitedMoreSectionsProvider.notifier)
         .markVisited(MoreExplorationSections.updates);
     if (_checking) return;
-    setState(() => _checking = true);
-    final service = ref.read(appUpdateServiceProvider);
-    final result = await service.checkForUpdate(force: true);
-    if (!mounted) return;
-    setState(() => _checking = false);
+    setState(() {
+      _checking = true;
+      _statusSubtitle = 'Checking for updates...';
+    });
 
-    final messenger = ScaffoldMessenger.of(context);
+    final service = ref.read(appUpdateServiceProvider);
+    AppUpdateCheckResult result;
+    try {
+      result = await service
+          .checkForUpdate(force: true)
+          .timeout(_uiCheckTimeout);
+    } on TimeoutException {
+      result = const AppUpdateCheckResult.error(
+        'Update check timed out. Please try again.',
+      );
+    } catch (_) {
+      result = const AppUpdateCheckResult.error(
+        'Could not check for updates. Please try again.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _checking = false);
+      }
+    }
+    if (!mounted) return;
+
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    void showMessage(String message) {
+      messenger?.removeCurrentSnackBar();
+      messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+
     switch (result.status) {
       case AppUpdateCheckStatus.updateAvailable:
         final update = result.update;
         if (update != null) {
+          setState(() => _statusSubtitle = null);
           ref.read(availableAppUpdateProvider.notifier).state = update;
           await showAppUpdateSheet(
             context: context,
             service: service,
             update: update,
           );
+        } else {
+          setState(() => _statusSubtitle = 'Could not check for updates');
+          showMessage('Could not check for updates. Please try again.');
         }
       case AppUpdateCheckStatus.upToDate:
+        final versionLabel = result.currentVersion?.displayLabel ?? 'v1.0.0';
         ref.read(availableAppUpdateProvider.notifier).state = null;
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              "You're on the latest version (${result.currentVersion?.displayLabel ?? 'v1.0.0'}).",
-            ),
-          ),
-        );
+        setState(() => _statusSubtitle = 'Up to date ($versionLabel)');
+        showMessage("You're on the latest version ($versionLabel).");
       case AppUpdateCheckStatus.unsupportedPlatform:
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('In-app updates are available on Android devices.'),
-          ),
-        );
+        setState(() => _statusSubtitle = 'Available on Android devices');
+        showMessage('In-app updates are available on Android devices.');
       case AppUpdateCheckStatus.error:
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              result.errorMessage ??
-                  'Could not check for updates. Please try again.',
-            ),
-          ),
-        );
+        final message = result.errorMessage ??
+            'Could not check for updates. Please try again.';
+        setState(() => _statusSubtitle = 'Could not check for updates');
+        showMessage(message);
     }
   }
 
@@ -493,13 +516,16 @@ class _CheckForUpdatesTileState extends ConsumerState<_CheckForUpdatesTile> {
     final visited = ref.watch(visitedMoreSectionsProvider);
     final showExploreDot = !visited.contains(MoreExplorationSections.updates);
     final semantic = context.semantic;
+    final subtitle = _checking
+        ? 'Checking for updates...'
+        : availableUpdate != null
+            ? 'Version ${availableUpdate.version.displayLabel} available'
+            : _statusSubtitle;
 
     return AmraustRow(
       leading: const AmraustIconTile(iconName: 'download'),
       title: 'Check for updates',
-      subtitle: availableUpdate != null
-          ? 'Version ${availableUpdate.version.displayLabel} available'
-          : null,
+      subtitle: subtitle,
       trailing: _checking
           ? SizedBox(
               width: 18,
