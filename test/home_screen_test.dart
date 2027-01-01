@@ -16,6 +16,7 @@ import 'package:aust_iums/features/home/presentation/home_screen.dart';
 import 'package:aust_iums/features/notifications/data/message_feed.dart';
 import 'package:aust_iums/features/notifications/domain/student_messages.dart';
 import 'package:aust_iums/features/notifications/presentation/notifications_providers.dart';
+import 'package:aust_iums/features/notifications/presentation/student_notice_card.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/iums_repository.dart';
 import 'package:aust_iums/features/shared/domain/models/attendance_models.dart';
@@ -586,7 +587,7 @@ void main() {
         repository: _StubHomeRepository(routine: _sampleSundayRoutine),
       );
       expect(find.text('No classes today'), findsOneWidget);
-      expect(find.byKey(const Key('home_today_advice')), findsOneWidget);
+      expect(find.byType(StudentNoticeCard), findsOneWidget);
       expect(find.textContaining('Next: Tomorrow at 8:30 AM'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -607,7 +608,7 @@ void main() {
       expect(find.text(_messages.afterClass(now)!.body), findsOneWidget);
     });
 
-    testWidgets('Home matches weekend notifications and keeps Thursday night private', (tester) async {
+    testWidgets('Home shows each student notice once from its scheduled time', (tester) async {
       final schedule = StudentSchedule(
         _messages, testHolidays, testCalendar,
       );
@@ -626,11 +627,41 @@ void main() {
           repository: _StubHomeRepository(),
         );
         final note = schedule.noticeOn(now)!;
-        expect(find.text(note.message.body), note.isWeekend ? findsOneWidget : findsNothing);
-        expect(find.text('Pobitro Brihoshpotibar'), findsNothing);
+        expect(
+          find.text(note.message.body),
+          now.isBefore(note.at) ? findsNothing : findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       }
     });
+
+    for (final width in [360.0, 1200.0]) {
+      testWidgets('Thursday notice above Today expires at midnight on $width', (tester) async {
+        var now = DateTime(2026, 12, 31, 19, 59);
+        await _pumpHome(
+          tester,
+          size: Size(width, 844),
+          now: now,
+          clock: () => now,
+          repository: _StubHomeRepository(),
+        );
+        final card = find.byType(StudentNoticeCard);
+        expect(card, findsNothing);
+        now = DateTime(2026, 12, 31, 20);
+        await tester.pump(const Duration(minutes: 1));
+        await tester.pump();
+        expect(find.text('Pobitro Brihoshpotibar'), findsOneWidget);
+        expect(tester.getBottomLeft(card).dy,
+            lessThan(tester.getTopLeft(find.text('Today').first).dy));
+        now = DateTime(2026, 12, 31, 23, 59);
+        await tester.pump(const Duration(hours: 3, minutes: 59));
+        expect(card, findsOneWidget);
+        now = DateTime(2027);
+        await tester.pump(const Duration(minutes: 1));
+        await tester.pump();
+        expect(card, findsNothing);
+      });
+    }
 
     testWidgets('Home honors customized evergreen rules for holiday cards and disabled after-class tips', (tester) async {
       final holidayDay = testHolidays.holidays.first.startDate;
@@ -657,7 +688,7 @@ void main() {
         },
       );
 
-      // Holiday with delivery=both shows custom holiday greeting on Home Hero.
+      // Holiday with delivery=both shows a greeting above the Today card.
       await _pumpHome(
         tester,
         size: const Size(390, 844),
@@ -665,7 +696,7 @@ void main() {
         messages: customRulesMessages,
         repository: _StubHomeRepository(),
       );
-      expect(find.byKey(const Key('home_today_holiday_advice')), findsOneWidget);
+      expect(find.byType(StudentNoticeCard), findsOneWidget);
       expect(find.text('Holiday'), findsOneWidget);
       expect(tester.takeException(), isNull);
 

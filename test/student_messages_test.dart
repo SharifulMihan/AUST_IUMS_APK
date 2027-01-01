@@ -200,7 +200,7 @@ void main() {
   );
 
   test(
-    'late campus announcements honor delivery and expire after 24 hours',
+    'late campus announcements honor delivery and expire at Dhaka midnight',
     () async {
       SharedPreferences.setMockInitialValues({});
       final plugin = _FakePendingPlugin();
@@ -241,18 +241,10 @@ void main() {
       await service.syncStudentMessages(plan, evergreenEnabled: false);
       expect(plugin.pending, isEmpty);
       expect(plugin.shown, {
-        alert.notificationId: const Duration(
-          hours: 20,
-          minutes: 15,
-        ).inMilliseconds,
+        alert.notificationId: const Duration(minutes: 15).inMilliseconds,
       });
 
       now = DateTime.utc(2027, 1, 15, 18); // Midnight in Dhaka.
-      await service.syncStudentMessages(plan, evergreenEnabled: false);
-      expect(plugin.showCount, 1);
-      expect(plan.activeScheduledNotificationsAt(now), hasLength(1));
-
-      now = DateTime.utc(2027, 1, 16, 14); // 24 hours from the trigger.
       await service.syncStudentMessages(plan, evergreenEnabled: false);
       expect(plugin.showCount, 1);
       expect(plan.activeScheduledNotificationsAt(now), isEmpty);
@@ -492,17 +484,8 @@ void main() {
         ['both_1', 'notif_1'],
       );
 
-      // 24h visibility check: 2027-01-16 03:59 UTC still shows notif_1?
-      // notif_1 fired at 2027-01-15 03:00 UTC -> expired after 24h at 2027-01-16 03:00 UTC.
-      final nextDay = DateTime.utc(2027, 1, 16, 3, 30);
-      expect(
-        plan.activeScheduledNotificationsAt(nextDay).map((c) => c.id),
-        isNot(contains('notif_1')),
-      );
-      expect(
-        plan.activeScheduledNotificationsAt(nextDay).map((c) => c.id),
-        contains('both_1'),
-      );
+      final midnight = DateTime.utc(2027, 1, 15, 18);
+      expect(plan.activeScheduledNotificationsAt(midnight), isEmpty);
 
       // Upcoming notifications skip homeCardOnly and generate collision-free IDs.
       final upcoming = plan.upcomingScheduledNotifications(
@@ -638,7 +621,7 @@ void main() {
   );
 
   testWidgets(
-    'Thursday note appears in Notifications at night and expires at midnight',
+    'Thursday note is omitted from the Notifications page',
     (tester) async {
       var now = DateTime(2027, 1, 7, 19, 59);
       final body = schedule.noticeOn(now)!.message.body;
@@ -660,17 +643,13 @@ void main() {
       now = DateTime(2027, 1, 7, 20);
       await tester.pump(const Duration(minutes: 1));
       await tester.pumpAndSettle();
-      expect(find.text(body), findsOneWidget);
-      now = DateTime(2027, 1, 8);
-      await tester.pump(const Duration(minutes: 1));
-      await tester.pumpAndSettle();
       expect(find.text(body), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
 
   testWidgets(
-    'scheduled announcement stays visible for 24h in Notifications and clears unread on Mark all read',
+    'scheduled announcement clears unread and expires at Dhaka midnight',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = AppPreferences(await SharedPreferences.getInstance());
@@ -701,7 +680,7 @@ void main() {
         calendar,
         AcademicCalendar.empty,
       );
-      final now = DateTime.utc(2027, 1, 15, 20, 0); // 02:00 next day Dhaka (<24h)
+      var now = DateTime.utc(2027, 1, 15, 17, 59);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -730,6 +709,10 @@ void main() {
         prefs.seenScheduledMessageKeys.contains('ann_hub_1:2027-01-15'),
         isTrue,
       );
+      now = DateTime.utc(2027, 1, 15, 18);
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Fee Extension'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -900,7 +883,7 @@ void main() {
   test('student: local payload preserves allowlisted action route', () {
     expect(
       PushDeepLink.resolveFromLocalPayload('student:1799352000000'),
-      '/notifications',
+      '/home?direct=1',
     );
     expect(
       PushDeepLink.resolveFromLocalPayload('student:1799352000000:/holidays'),
@@ -908,12 +891,12 @@ void main() {
     );
     expect(
       PushDeepLink.resolveFromLocalPayload('student:1799352000000:https://evil.example'),
-      '/notifications',
+      '/home?direct=1',
     );
   });
 
   testWidgets(
-    'pull-to-refresh on Notifications forces MessageFeed refresh and updates Thursday copy',
+    'pull-to-refresh on Notifications forces MessageFeed refresh and updates a scheduled announcement',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = AppPreferences(await SharedPreferences.getInstance());
@@ -922,10 +905,20 @@ void main() {
             'evergreen': {
               'rows': [
                 for (final key in messages.groups.keys)
-                  [key, 'Pobitro Brihoshpotibar', body],
+                  [key, 'Tip', 'Evergreen tip'],
               ],
             },
-            'scheduled': [],
+            'scheduled': [
+              {
+                'id': 'refresh_announcement',
+                'schedule': 'date',
+                'dates': ['2026-12-31'],
+                'time': '20:00',
+                'delivery': 'notification',
+                'title': 'Scheduled announcement',
+                'message': body,
+              },
+            ],
           });
       await prefs.saveMessageFeed(makePayload('Old Thursday copy'), etag: '"e1"');
       final forceFlags = <bool>[];
@@ -948,7 +941,7 @@ void main() {
               (_) async => AcademicCalendar.empty,
             ),
             routineClockProvider.overrideWithValue(
-              () => DateTime(2026, 12, 31, 21),
+              () => DateTime.utc(2026, 12, 31, 15),
             ),
             noticesProvider.overrideWith((_) async => []),
           ],

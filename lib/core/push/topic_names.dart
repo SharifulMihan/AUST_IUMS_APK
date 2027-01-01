@@ -181,7 +181,7 @@ abstract final class PushDeepLink {
       }
       return '/notifications';
     }
-    if (raw == 'student-test') return '/notifications';
+    if (raw == 'student-test') return '/home?direct=1';
     if (raw.startsWith('student:')) {
       final rest = raw.substring('student:'.length);
       final sep = rest.indexOf(':');
@@ -200,7 +200,7 @@ abstract final class PushDeepLink {
               .toString();
         }
       }
-      return '/notifications';
+      return '/home?direct=1';
     }
     if (raw.startsWith('notice:')) return '/notices';
     return null;
