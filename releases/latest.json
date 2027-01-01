@@ -1,29 +1,29 @@
 {
-  "tag_name": "v3.2.4",
-  "name": "Amraust v3.2.4",
+  "tag_name": "v3.2.5",
+  "name": "Amraust v3.2.5",
   "draft": false,
   "prerelease": false,
-  "published_at": "2027-01-01T09:51:44Z",
-  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v3.2.4",
-  "body": "- Fixed a timeout that prevented automatic and manual update checks.\n- Fixed an issue that could delay student app version reporting.\n\n**Using v3.2.3?** Download the APK below and install it over your current app once. Keep the existing app installed to preserve your data. Future updates can be checked from More → Check for updates.\n\nMost Android phones use [arm64-v8a](https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.4/app-arm64-v8a-release.apk). Use armeabi-v7a for 32-bit ARM phones or x86_64 for Intel devices and emulators.\n\n### SHA-256 Checksums\n\n```\nb3d532c38242967a493bc4d4155062b9d8471a399ba999c0341b1f314f64712a  app-arm64-v8a-release.apk\nee199e230374f5801ff22bf3f4b86077b818cd848cdfe20b5070c91c763519cb  app-armeabi-v7a-release.apk\n6689cc0476ee0bd2b78bd1ce61424af61a29bb228b4ef14966929e53ce47425c  app-x86_64-release.apk\n```",
+  "published_at": "2027-01-01T10:11:07.332514Z",
+  "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v3.2.5",
+  "body": "Make your 2027 fantastic\n\n- Moved Auto-sync to the bottom of Settings.\n\n### SHA-256 Checksums\n\n```\n580db750d12b96fdd72e98c72b81394317fdf0ade5819b693c704daa2b2c2b49  app-arm64-v8a-release.apk\n0d94a53cc0aa26fe4f2eef83cdc3f4d730661aa44d330555de01c609886d347b  app-armeabi-v7a-release.apk\nca24847cd1663c75a7a9a97226fc94ad94704f0cd85dd8a7cdcd6a622ffb66e1  app-x86_64-release.apk\n```",
   "assets": [
     {
       "name": "app-arm64-v8a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.4/app-arm64-v8a-release.apk",
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.5/app-arm64-v8a-release.apk",
       "size": 29304487,
-      "digest": "sha256:b3d532c38242967a493bc4d4155062b9d8471a399ba999c0341b1f314f64712a"
+      "digest": "sha256:580db750d12b96fdd72e98c72b81394317fdf0ade5819b693c704daa2b2c2b49"
     },
     {
       "name": "app-armeabi-v7a-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.4/app-armeabi-v7a-release.apk",
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.5/app-armeabi-v7a-release.apk",
       "size": 27923955,
-      "digest": "sha256:ee199e230374f5801ff22bf3f4b86077b818cd848cdfe20b5070c91c763519cb"
+      "digest": "sha256:0d94a53cc0aa26fe4f2eef83cdc3f4d730661aa44d330555de01c609886d347b"
     },
     {
       "name": "app-x86_64-release.apk",
-      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.4/app-x86_64-release.apk",
+      "browser_download_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v3.2.5/app-x86_64-release.apk",
       "size": 30802379,
-      "digest": "sha256:6689cc0476ee0bd2b78bd1ce61424af61a29bb228b4ef14966929e53ce47425c"
+      "digest": "sha256:ca24847cd1663c75a7a9a97226fc94ad94704f0cd85dd8a7cdcd6a622ffb66e1"
     }
   ]
 }
