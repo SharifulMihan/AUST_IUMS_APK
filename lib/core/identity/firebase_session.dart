@@ -9,5 +9,8 @@ Future<User?> ensureFirebaseUser(FirebaseAuth auth) {
   return _pending[auth] ??= auth
       .signInAnonymously()
       .then((credential) => credential.user)
-      .whenComplete(() => _pending.remove(auth));
+      .whenComplete(() {
+        // Returning remove's value would make this future await itself.
+        _pending.remove(auth);
+      });
 }
