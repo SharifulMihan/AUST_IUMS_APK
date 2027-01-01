@@ -123,13 +123,37 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
       ],
     );
 
+    final nonProfitCallout = AmraustCard(
+      key: const Key('about_non_profit_card'),
+      color: isDark ? semantic.card : semantic.tint,
+      radius: AmraustRadii.card,
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const AmraustHighlighterLabel(label: 'Non-profit software'),
+          const SizedBox(height: 8),
+          Text(
+            'amraust is free, non-profit student software built with no ads or commercial intent.',
+            style: AmraustText.style(
+              size: 15.5,
+              weight: FontWeight.w500,
+              height: 1.35,
+              color: semantic.ink,
+            ),
+          ),
+        ],
+      ),
+    );
+
     final facts = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const _AboutFactRow(
           iconName: 'users',
-          text: 'Made by AUST CSE 55. Not an official AUST app.',
+          text: 'Made by Terminal 55.',
         ),
         const _AboutFactRow(
           iconName: 'globe',
@@ -161,7 +185,9 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Center(child: hero),
-                      const SizedBox(height: 32),
+                      const SizedBox(height: 28),
+                      nonProfitCallout,
+                      const SizedBox(height: 16),
                       facts,
                     ],
                   ),

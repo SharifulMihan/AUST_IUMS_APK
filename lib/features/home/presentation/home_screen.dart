@@ -1688,24 +1688,11 @@ class _TodayClassesList extends StatelessWidget {
   }
 }
 
-class _UpcomingClassesRow extends StatefulWidget {
+class _UpcomingClassesRow extends StatelessWidget {
   const _UpcomingClassesRow({required this.slots, required this.onTap});
 
   final List<RoutineClass> slots;
   final VoidCallback onTap;
-
-  @override
-  State<_UpcomingClassesRow> createState() => _UpcomingClassesRowState();
-}
-
-class _UpcomingClassesRowState extends State<_UpcomingClassesRow> {
-  final _scrollController = ScrollController();
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1720,36 +1707,28 @@ class _UpcomingClassesRowState extends State<_UpcomingClassesRow> {
             .clamp(1, 4);
         final baseCardWidth = (available - gap * (columns - 1)) / columns;
         final cardWidth = (baseCardWidth + extraCardWidth).clamp(0.0, available);
-        final cardCount = widget.slots.length;
-        final needsScroll = cardCount * cardWidth + (cardCount - 1) * gap >
-            available;
 
-        final row = SingleChildScrollView(
-          key: const Key('home_upcoming_classes_row'),
-          controller: _scrollController,
-          scrollDirection: Axis.horizontal,
-          primary: false,
-          padding: needsScroll ? const EdgeInsets.only(bottom: 5) : null,
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (index, slot) in widget.slots.indexed) ...[
-                  if (index > 0) const SizedBox(width: gap),
-                  SizedBox(
-                    width: cardWidth,
-                    child: _UpcomingClassCard(slot: slot, onTap: widget.onTap),
-                  ),
+        return ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: SingleChildScrollView(
+            key: const Key('home_upcoming_classes_row'),
+            scrollDirection: Axis.horizontal,
+            primary: false,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (index, slot) in slots.indexed) ...[
+                    if (index > 0) const SizedBox(width: gap),
+                    SizedBox(
+                      width: cardWidth,
+                      child: _UpcomingClassCard(slot: slot, onTap: onTap),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
-        );
-        return Scrollbar(
-          controller: _scrollController,
-          thumbVisibility: needsScroll,
-          thickness: 2,
-          child: row,
         );
       },
     );
