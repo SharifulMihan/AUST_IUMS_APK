@@ -581,7 +581,10 @@ void main() {
             .singleWhere((chip) => chip.selected)
             .label;
 
-        await tester.tap(find.byKey(const ValueKey('club_poster_post_pic_1')));
+        final posterSlide = find.byKey(const ValueKey('club_poster_post_pic_1'));
+        await tester.ensureVisible(posterSlide);
+        await tester.pumpAndSettle();
+        await tester.tap(posterSlide);
         await tester.pumpAndSettle();
         expect(clubScreen, findsOneWidget);
         expect(find.byType(ClubPostDetailScreen), findsNothing);

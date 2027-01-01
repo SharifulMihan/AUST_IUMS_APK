@@ -15,6 +15,9 @@ final clubsRepositoryProvider = Provider<ClubsRepository>((ref) {
       (s) => (s.isAuthenticated, s.isDemo, s.sessionRevision),
     ),
   );
+  if (sessionKey.$1 && sessionKey.$2) {
+    return DemoClubsRepository(clock: ref.watch(routineClockProvider));
+  }
   return FirestoreClubsRepository(isDemo: sessionKey.$2 || !sessionKey.$1);
 });
 
@@ -90,6 +93,7 @@ class FollowedClubsNotifier extends Notifier<Set<String>> {
       next.add(clean);
     }
     state = next;
+    if (ref.read(appSessionProvider).isDemo) return;
     await ref.read(appPreferencesProvider)?.setFollowedClubIds(next);
     await ref.read(pushServiceProvider).syncTopics(
           prefs: ref.read(notificationPrefsProvider),
@@ -106,6 +110,7 @@ class FollowedClubsNotifier extends Notifier<Set<String>> {
     final changed = following ? next.add(clean) : next.remove(clean);
     if (!changed) return;
     state = next;
+    if (ref.read(appSessionProvider).isDemo) return;
     await ref.read(appPreferencesProvider)?.setFollowedClubIds(next);
     await ref.read(pushServiceProvider).syncTopics(
           prefs: ref.read(notificationPrefsProvider),
@@ -189,6 +194,7 @@ class SeenClubPostsNotifier extends Notifier<Set<String>> {
     final next = <String>{...state, ...clean};
     if (next.length == state.length) return;
     state = next;
+    if (ref.read(appSessionProvider).isDemo) return;
     await ref.read(appPreferencesProvider)?.markClubPostsSeen(clean);
   }
 }

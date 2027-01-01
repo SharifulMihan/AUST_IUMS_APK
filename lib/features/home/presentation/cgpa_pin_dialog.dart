@@ -28,6 +28,7 @@ Future<bool> showCgpaPinModal({
   required CgpaPinStore store,
   required BiometricAuthService biometrics,
   required String studentId,
+  String? demoPinHint,
   Future<void> Function()? onForgotPinReset,
 }) async {
   if (_activeCgpaPinHostContext != null && _activeCgpaPinHostContext!.mounted) {
@@ -59,6 +60,7 @@ Future<bool> showCgpaPinModal({
         onDarkSurface: isDark,
         onPinCreated: () => pinCreatedInSession = true,
         onUnlocked: (ctx) => Navigator.of(ctx).pop(true),
+        demoPinHint: demoPinHint,
         onForgotPinReset: onForgotPinReset,
       );
 
@@ -195,6 +197,7 @@ class AmraustPinFlowView extends StatefulWidget {
     super.key,
     this.embeddedInPage = false,
     this.onDarkSurface = false,
+    this.demoPinHint,
     this.onPinCreated,
     this.onForgotPinReset,
   });
@@ -208,6 +211,7 @@ class AmraustPinFlowView extends StatefulWidget {
   final void Function(BuildContext context) onUnlocked;
   final bool embeddedInPage;
   final bool onDarkSurface;
+  final String? demoPinHint;
   final VoidCallback? onPinCreated;
   final Future<void> Function()? onForgotPinReset;
 
@@ -448,7 +452,12 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
             'Too many attempts. Try again in ${newLockout.inSeconds + 1}s.',
           );
         } else {
-          await _triggerError('Incorrect 4-digit PIN. Try again.');
+          final hint = widget.demoPinHint;
+          await _triggerError(
+            hint != null && hint.isNotEmpty
+                ? 'Incorrect PIN. Try $hint in guest mode.'
+                : 'Incorrect 4-digit PIN. Try again.',
+          );
         }
       }
     } on CgpaPinPersistenceException catch (error) {
@@ -698,6 +707,29 @@ class _AmraustPinFlowViewState extends State<AmraustPinFlowView>
                 ),
           textAlign: TextAlign.center,
         ),
+        if (!isSetupMode &&
+            widget.demoPinHint != null &&
+            widget.demoPinHint!.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Container(
+            key: const Key('cgpa_demo_pin_hint'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: semantic.highlight,
+              borderRadius: BorderRadius.circular(AmraustRadii.pill),
+            ),
+            child: Text(
+              'Guest mode PIN: ${widget.demoPinHint}',
+              style: AmraustText.style(
+                size: 14,
+                weight: FontWeight.w700,
+                height: 1.2,
+                color: semantic.onHighlight,
+                tabular: true,
+              ),
+            ),
+          ),
+        ],
         if (subtitle.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(

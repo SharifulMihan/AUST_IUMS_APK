@@ -138,6 +138,48 @@ class MoreScreen extends ConsumerWidget {
       ),
     );
 
+    final guestSignInCard = session.isDemo
+        ? AmraustCard(
+            key: const Key('more_guest_sign_in_card'),
+            color: semantic.card,
+            radius: AmraustRadii.card,
+            margin: const EdgeInsets.fromLTRB(
+              AmraustSpacing.pageSide,
+              12,
+              AmraustSpacing.pageSide,
+              0,
+            ),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Exploring as Saber',
+                  style: AmraustText.style(
+                    size: 17.5,
+                    weight: FontWeight.w700,
+                    height: 1.25,
+                    color: semantic.ink,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Sign in with your IUMS ID to load your real routine, CGPA and dues.',
+                  style: AmraustText.rowSubtitle(color: semantic.inkMuted),
+                ),
+                const SizedBox(height: 12),
+                AmraustButton(
+                  key: const Key('more_guest_sign_in_button'),
+                  label: 'Sign in with your IUMS ID',
+                  variant: AmraustButtonVariant.primary,
+                  onPressed: () =>
+                      ref.read(appSessionProvider.notifier).signOut(),
+                ),
+              ],
+            ),
+          )
+        : null;
+
     final onCampusSection = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -360,6 +402,7 @@ class MoreScreen extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             profileCard,
+                            ?guestSignInCard,
                             onCampusSection,
                             toolsSection,
                           ],
@@ -385,6 +428,7 @@ class MoreScreen extends ConsumerWidget {
                   children: [
                     header,
                     profileCard,
+                    ?guestSignInCard,
                     onCampusSection,
                     toolsSection,
                     accountSection,

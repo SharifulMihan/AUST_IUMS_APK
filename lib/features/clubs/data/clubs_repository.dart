@@ -260,3 +260,78 @@ class FirestoreClubsRepository implements ClubsRepository {
     }
   }
 }
+
+/// Offline sample clubs feed used in Guest Mode so visitors can browse posts
+/// and open details without connecting to Firebase.
+class DemoClubsRepository implements ClubsRepository {
+  DemoClubsRepository({DateTime Function()? clock})
+      : _clock = clock ?? DateTime.now;
+
+  final DateTime Function() _clock;
+
+  List<ClubPost> _samplePosts() {
+    final base = _clock();
+    final day = DateTime(base.year, base.month, base.day);
+    return <ClubPost>[
+      ClubPost(
+        id: 'demo_post_austpic_1',
+        clubId: 'austpic',
+        kind: ClubPostKind.announcement,
+        title: 'Intra-AUST Programming Contest Warmup',
+        details:
+            'Practice contest covering graphs, dynamic programming, and greedy strategies. Open to all semesters and departments.',
+        eventAt: DateTime(day.year, day.month, day.day + 1, 15, 30),
+        hasTime: true,
+        place: 'AUST Auditorium',
+        createdAt: base.subtract(const Duration(hours: 3)),
+        updatedAt: base.subtract(const Duration(hours: 3)),
+      ),
+      ClubPost(
+        id: 'demo_post_austidc_1',
+        clubId: 'austidc',
+        kind: ClubPostKind.announcement,
+        title: 'UI/UX & Product Design Bootcamp',
+        details:
+            'Hands-on session on design systems, rapid prototyping, and building student portfolios that stand out.',
+        eventAt: DateTime(day.year, day.month, day.day + 3, 14, 0),
+        hasTime: true,
+        place: 'Room 7C01',
+        createdAt: base.subtract(const Duration(days: 1)),
+        updatedAt: base.subtract(const Duration(days: 1)),
+      ),
+      ClubPost(
+        id: 'demo_post_austrc_1',
+        clubId: 'austrc',
+        kind: ClubPostKind.announcement,
+        title: 'Line Follower Robotics Showcase',
+        details:
+            'Live track trials and hardware Q&A with senior club engineers ahead of the national robotics championship.',
+        eventAt: DateTime(day.year, day.month, day.day + 6, 11, 0),
+        hasTime: true,
+        place: 'AUST Courtyard',
+        createdAt: base.subtract(const Duration(days: 2)),
+        updatedAt: base.subtract(const Duration(days: 2)),
+      ),
+    ];
+  }
+
+  @override
+  Stream<List<ClubInfo>> watchClubs() =>
+      Stream<List<ClubInfo>>.value(ClubInfo.defaults);
+
+  @override
+  Stream<List<ClubPost>> watchRecentPosts({int limit = 30}) =>
+      Stream<List<ClubPost>>.value(_samplePosts().take(limit).toList());
+
+  @override
+  Future<ClubPostFetchResult> fetchPost(String clubId, String postId) async {
+    final cleanClub = clubId.trim().toLowerCase();
+    final cleanPost = postId.trim();
+    for (final post in _samplePosts()) {
+      if (post.clubId == cleanClub && post.id == cleanPost) {
+        return ClubPostFetchResult(post: post, wasRemoved: false);
+      }
+    }
+    return const ClubPostFetchResult(post: null, wasRemoved: true);
+  }
+}

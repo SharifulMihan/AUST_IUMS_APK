@@ -218,6 +218,19 @@ class ExamsScreen extends ConsumerWidget {
 
     if (result.privateQuiz != null) {
       final quiz = result.privateQuiz!;
+      if (ref.read(appSessionProvider).isDemo) {
+        await ref.read(scheduledQuizzesProvider.notifier).addQuiz(quiz);
+        if (context.mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                'Quiz countdown added for ${quiz.subjectName} (Guest preview).',
+              ),
+            ),
+          );
+        }
+        return;
+      }
       final granted = await notifService.requestPermission();
       await ref.read(scheduledQuizzesProvider.notifier).addQuiz(quiz);
       if (quizzesEnabled) {

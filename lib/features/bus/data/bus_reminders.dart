@@ -12,12 +12,20 @@ import '../../../app/providers.dart';
 import '../../../core/notifications/exam_notification_service.dart';
 import '../../../core/notifications/notification_channels.dart';
 import '../../../core/storage/app_preferences.dart';
+import '../../shared/data/demo_iums_repository.dart';
 import '../domain/bus_timetable.dart';
 import 'bus_reminder_api.dart';
 
 final busTimetableProvider = FutureProvider<BusTimetable>((ref) async {
   ref.watch(remoteDataRevisionProvider);
-  return ref.watch(dataManifestServiceProvider).loadBusTimetable();
+  try {
+    return await ref.watch(dataManifestServiceProvider).loadBusTimetable();
+  } on FormatException {
+    if (ref.watch(appSessionProvider.select((s) => s.isDemo))) {
+      return DemoIumsRepository.demoBusTimetable();
+    }
+    rethrow;
+  }
 });
 
 final _busReminderAccountProvider = Provider<String?>((ref) {
