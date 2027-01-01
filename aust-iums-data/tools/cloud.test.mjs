@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { seed } from './tables.mjs';
 import { release, tablesFromApi } from '../cloud/release.mjs';
 import reader from '../cloud/pages.mjs';
-import publisher from '../cloud/worker.mjs';
+import publisher, {
+  MESSAGE_ENCODER_VERSION,
+  shouldSkipMessagesPublish,
+} from '../cloud/worker.mjs';
 
 const base = {
   files: Object.fromEntries(
@@ -151,4 +154,73 @@ test('messages endpoints serve v1 and v2 with ETag and 304 Not Modified', async 
     {},
   );
   assert.equal(v2NotMod.status, 304);
+});
+
+test('messages publish re-encodes when encoder version is missing or stale', () => {
+  assert.equal(MESSAGE_ENCODER_VERSION, '2');
+  const prior = { checked_revision: 236 };
+
+  assert.equal(
+    shouldSkipMessagesPublish({
+      prior,
+      revNum: 236,
+      encoderVersion: null,
+      checkedStatus: null,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldSkipMessagesPublish({
+      prior,
+      revNum: 236,
+      encoderVersion: '1',
+      checkedStatus: null,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldSkipMessagesPublish({
+      prior,
+      revNum: 236,
+      encoderVersion: MESSAGE_ENCODER_VERSION,
+      checkedStatus: null,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSkipMessagesPublish({
+      prior,
+      revNum: 237,
+      encoderVersion: MESSAGE_ENCODER_VERSION,
+      checkedStatus: null,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldSkipMessagesPublish({
+      prior: null,
+      revNum: 236,
+      encoderVersion: '1',
+      checkedStatus: '236',
+    }),
+    false,
+  );
+  assert.equal(
+    shouldSkipMessagesPublish({
+      prior: null,
+      revNum: 236,
+      encoderVersion: MESSAGE_ENCODER_VERSION,
+      checkedStatus: '236',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldSkipMessagesPublish({
+      prior: null,
+      revNum: 236,
+      encoderVersion: MESSAGE_ENCODER_VERSION,
+      checkedStatus: '235',
+    }),
+    false,
+  );
 });

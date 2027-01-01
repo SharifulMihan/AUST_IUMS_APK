@@ -999,3 +999,73 @@ test('onOpen logs guidance and returns cleanly when called without a UI context'
   assert.equal(logs.length, 1);
   assert.match(logs[0], /open or refresh the Google Sheet/i);
 });
+
+test('saveScheduledMessage writes exact YYYY-MM-DD strings, rejects invalid dates, and round-trips cleanly', async () => {
+  const { context, sheets } = loadAppsScript();
+  context.setupScheduledTab();
+  const sheet = sheets.get('Scheduled');
+
+  const saved = context.saveScheduledMessage({
+    title: 'Happy New Year 2027!',
+    message: 'Make 2027 count.',
+    delivery: 'Both',
+    mode: 'date',
+    startDate: '2027-01-01',
+    endDate: '2027-01-03',
+    time: '11:00',
+    allDay: false,
+    style: 'Celebration',
+    openScreen: 'Home',
+    active: true,
+  });
+
+  assert.equal(sheet._getCell(saved.row, 5).value, '2027-01-01');
+  assert.equal(typeof sheet._getCell(saved.row, 5).value, 'string');
+  assert.equal(sheet._getCell(saved.row, 6).value, '2027-01-03');
+  assert.equal(typeof sheet._getCell(saved.row, 6).value, 'string');
+
+  assert.throws(() =>
+    context.saveScheduledMessage({
+      title: 'Bad Start',
+      message: 'Body',
+      delivery: 'Both',
+      mode: 'date',
+      startDate: '2027-02-30',
+      time: '11:00',
+      active: true,
+    }),
+  );
+  assert.throws(() =>
+    context.saveScheduledMessage({
+      title: 'Bad End',
+      message: 'Body',
+      delivery: 'Both',
+      mode: 'date',
+      startDate: '2027-01-01',
+      endDate: '2027-02-30',
+      time: '11:00',
+      active: true,
+    }),
+  );
+
+  const listed = context.listScheduledMessages();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].startDate, '2027-01-01');
+  assert.equal(listed[0].endDate, '2027-01-03');
+
+  const formulaRows = [
+    EASY_HEADERS,
+    sheet.getRange(saved.row, 1, 1, 10).getValues()[0],
+  ];
+  const formattedRows = [
+    EASY_HEADERS,
+    sheet.getRange(saved.row, 1, 1, 10).getDisplayValues()[0],
+  ];
+  const encoded = await encodeMessagesV2(EVERGREEN_ROWS, formulaRows, formattedRows);
+  const parsed = JSON.parse(encoded.v2Body);
+  assert.equal(parsed.scheduled.length, 1);
+  assert.equal(parsed.scheduled[0].schedule, 'date_range');
+  assert.equal(parsed.scheduled[0].startDate, '2027-01-01');
+  assert.equal(parsed.scheduled[0].endDate, '2027-01-03');
+  assert.equal(parsed.scheduled[0].time, '11:00');
+});

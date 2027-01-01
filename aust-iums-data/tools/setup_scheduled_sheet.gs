@@ -532,6 +532,20 @@ function openNewMessageDialog() {
   SpreadsheetApp.getUi().showModalDialog(html, 'New Scheduled Message');
 }
 
+function isValidIsoDate_(str) {
+  var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || '').trim());
+  if (!match) return false;
+  var y = Number(match[1]);
+  var m = Number(match[2]);
+  var d = Number(match[3]);
+  var dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
 function saveScheduledMessage(payload) {
   if (!payload || typeof payload !== 'object') {
     throw new Error('Invalid message submission.');
@@ -563,20 +577,18 @@ function saveScheduledMessage(payload) {
   } else {
     var startStr = String(payload.startDate || '').trim();
     var endStr = String(payload.endDate || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr)) {
+    if (!isValidIsoDate_(startStr)) {
       throw new Error('Choose a valid Start Date.');
     }
-    var sParts = startStr.split('-').map(Number);
-    startVal = new Date(sParts[0], sParts[1] - 1, sParts[2], 12, 0, 0);
+    startVal = startStr;
     if (endStr) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(endStr)) {
+      if (!isValidIsoDate_(endStr)) {
         throw new Error('Choose a valid End Date.');
       }
       if (endStr < startStr) {
         throw new Error('End Date must be on or after Start Date.');
       }
-      var eParts = endStr.split('-').map(Number);
-      endVal = new Date(eParts[0], eParts[1] - 1, eParts[2], 12, 0, 0);
+      endVal = endStr;
     }
   }
 
