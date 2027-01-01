@@ -103,54 +103,51 @@ class SettingsScreen extends ConsumerWidget {
           children: [
             header,
             Expanded(
-              child: isLargeTablet
-                  ? SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(
-                        AmraustSpacing.pageSide,
-                        4,
-                        AmraustSpacing.pageSide,
-                        32,
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  AmraustSpacing.pageSide,
+                  4,
+                  AmraustSpacing.pageSide,
+                  32,
+                ),
+                child: isLargeTablet
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                appearanceSection,
-                                syncSection,
-                                privacyLockSection,
-                                batteryTip,
-                              ],
-                            ),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    appearanceSection,
+                                    privacyLockSection,
+                                    batteryTip,
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 28),
+                              const Expanded(child: notificationsSection),
+                            ],
                           ),
-                          const SizedBox(width: 28),
-                          const Expanded(child: notificationsSection),
+                          syncSection,
                         ],
-                      ),
-                    )
-                  : SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(
-                        AmraustSpacing.pageSide,
-                        4,
-                        AmraustSpacing.pageSide,
-                        32,
-                      ),
-                      child: AdaptiveContent(
+                      )
+                    : AdaptiveContent(
                         maxWidth: 640,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             appearanceSection,
-                            syncSection,
                             notificationsSection,
                             privacyLockSection,
                             batteryTip,
+                            syncSection,
                           ],
                         ),
                       ),
-                    ),
+              ),
             ),
           ],
         ),
