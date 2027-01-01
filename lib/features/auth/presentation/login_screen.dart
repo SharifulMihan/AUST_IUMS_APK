@@ -281,24 +281,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           onPressed: _submit,
         ),
         const SizedBox(height: 10),
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          spacing: 12,
-          runSpacing: 4,
-          children: [
-            AmraustButton(
-              label: 'Use the IUMS website',
-              variant: AmraustButtonVariant.text,
-              expanded: false,
-              onPressed: _submitting ? null : () => context.push('/signin'),
-            ),
-            AmraustButton(
-              label: 'Forgot password?',
-              variant: AmraustButtonVariant.text,
-              expanded: false,
-              onPressed: _submitting ? null : () => context.push('/signin'),
-            ),
-          ],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AmraustButton(
+            label: 'Forgot password?',
+            variant: AmraustButtonVariant.text,
+            expanded: false,
+            onPressed: _submitting ? null : () => context.push('/signin'),
+          ),
         ),
       ],
     );
