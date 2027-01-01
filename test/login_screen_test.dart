@@ -168,7 +168,7 @@ void main() {
       expect(find.text('Student ID'), findsOneWidget);
       expect(find.text('IUMS password'), findsOneWidget);
       expect(find.text('Sign in'), findsOneWidget);
-      expect(find.text('Use the IUMS website'), findsOneWidget);
+      expect(find.text('Use the IUMS website'), findsNothing);
       expect(find.text('Forgot password?'), findsOneWidget);
       expect(find.text('Sign in via web portal'), findsNothing);
       expect(
