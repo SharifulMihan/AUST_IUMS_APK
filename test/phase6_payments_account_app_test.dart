@@ -375,7 +375,7 @@ void main() {
       expect(find.byType(Dialog), findsOneWidget);
       expect(find.text('Version 2.3.0 is ready'), findsOneWidget);
       expect(find.text('You have 2.2.0 · 23.8 MB'), findsOneWidget);
-      expect(find.text('AUST IUMS Apk is now amraust'), findsOneWidget);
+      expect(find.text('Make your 2027 fantastic with amraust'), findsOneWidget);
       expect(find.text('Black dark mode'), findsNothing);
 
       await tester.tap(find.text('Update now'));

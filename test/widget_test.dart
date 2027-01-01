@@ -1141,7 +1141,7 @@ void main() {
     expect(find.text('NEW VERSION'), findsNothing);
     expect(find.text('You have 1.0.0 · 21.7 MB'), findsOneWidget);
     expect(find.textContaining('arm64-v8a'), findsNothing);
-    expect(find.text('AUST IUMS Apk is now amraust'), findsOneWidget);
+    expect(find.text('Make your 2027 fantastic with amraust'), findsOneWidget);
     expect(find.text('Fixed CGPA lock persistence.'), findsNothing);
 
     await tester.tap(find.text('Update now'));
@@ -1359,7 +1359,7 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('You have 2.0.0 · 21.7 MB'), findsOneWidget);
-    expect(find.text('AUST IUMS Apk is now amraust'), findsOneWidget);
+    expect(find.text('Make your 2027 fantastic with amraust'), findsOneWidget);
     expect(find.text('Instant Routine Fallback'), findsNothing);
     expect(find.textContaining('Cleaner Settings'), findsNothing);
     expect(find.textContaining('SHA-256'), findsNothing);

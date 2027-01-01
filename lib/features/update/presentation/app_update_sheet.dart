@@ -308,7 +308,7 @@ class _AppUpdateSheetState extends State<_AppUpdateSheet>
                 borderRadius: AmraustRadii.highlighterLarge,
               ),
               child: Text(
-                'AUST IUMS Apk is now amraust',
+                'Make your 2027 fantastic with amraust',
                 textAlign: TextAlign.center,
                 style: AmraustText.style(
                   size: 24,
