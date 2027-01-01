@@ -1,3 +1,4 @@
+import '../../../core/identity/section_key.dart';
 import '../../exams/domain/exam_models.dart';
 import '../../holidays/domain/holiday_models.dart';
 
@@ -197,6 +198,14 @@ int _dayNumber(DateTime day) =>
     DateTime.utc(day.year, day.month, day.day).millisecondsSinceEpoch ~/
     Duration.millisecondsPerDay;
 
+String? _normalizeStudentDepartment(String? raw) {
+  final text = raw?.trim() ?? '';
+  if (text.isEmpty) return null;
+  final detected = SectionKey.tryDetectDepartmentCode(text);
+  if (detected != null) return detected;
+  return text.toLowerCase() == 'mpe' ? 'mpe' : null;
+}
+
 class ScheduledStudentMessage {
   const ScheduledStudentMessage({
     required this.id,
@@ -208,6 +217,7 @@ class ScheduledStudentMessage {
     this.startDate,
     this.endDate,
     this.days = const <int>{},
+    this.departments = const <String>{},
     this.timeMinutes,
     this.style = StudentMessageStyle.normal,
     this.action,
@@ -219,12 +229,19 @@ class ScheduledStudentMessage {
   final String? startDate;
   final String? endDate;
   final Set<int> days;
+  final Set<String> departments;
   final int? timeMinutes;
   final StudentMessageDelivery delivery;
   final String title;
   final String body;
   final StudentMessageStyle style;
   final String? action;
+
+  bool matchesDepartment(String? departmentCode) {
+    if (departments.isEmpty) return true;
+    final normalized = _normalizeStudentDepartment(departmentCode);
+    return normalized != null && departments.contains(normalized);
+  }
 
   bool matchesDhakaDate(DateTime day) {
     final key = formatDhakaDate(day);
@@ -366,7 +383,12 @@ class StudentMessages {
 }
 
 class StudentSchedule {
-  const StudentSchedule(this.messages, this.holidays, this.academic);
+  const StudentSchedule(
+    this.messages,
+    this.holidays,
+    this.academic, {
+    this.departmentCode,
+  });
 
   static const int evergreenLookaheadDays = 28;
   static const int scheduledDaysLookahead = 28;
@@ -376,6 +398,7 @@ class StudentSchedule {
   final StudentMessages messages;
   final HolidayCalendar holidays;
   final AcademicCalendar academic;
+  final String? departmentCode;
 
   StudentNotice _materializeNotice(
     StudentOccasion occasion,
@@ -547,7 +570,9 @@ class StudentSchedule {
 
     for (var i = 0; i < messages.scheduled.length; i++) {
       final item = messages.scheduled[i];
-      if (!item.delivery.showsHomeCard || !item.matchesDhakaDate(today)) {
+      if (!item.delivery.showsHomeCard ||
+          !item.matchesDepartment(departmentCode) ||
+          !item.matchesDhakaDate(today)) {
         continue;
       }
       final trigger = item.triggerAtUtcOn(today);
@@ -569,6 +594,10 @@ class StudentSchedule {
       final specCmp = a.$2.scheduleType.specificityOrder
           .compareTo(b.$2.scheduleType.specificityOrder);
       if (specCmp != 0) return specCmp;
+      final aTargeted = a.$2.source.departments.isNotEmpty ? 0 : 1;
+      final bTargeted = b.$2.source.departments.isNotEmpty ? 0 : 1;
+      final deptCmp = aTargeted.compareTo(bTargeted);
+      if (deptCmp != 0) return deptCmp;
       return a.$1.compareTo(b.$1);
     });
     return matches.map((entry) => entry.$2).toList(growable: false);
@@ -583,7 +612,9 @@ class StudentSchedule {
 
     for (var i = 0; i < messages.scheduled.length; i++) {
       final item = messages.scheduled[i];
-      if (!item.delivery.showsNotification || !item.matchesDhakaDate(today)) {
+      if (!item.delivery.showsNotification ||
+          !item.matchesDepartment(departmentCode) ||
+          !item.matchesDhakaDate(today)) {
         continue;
       }
       final trigger =
@@ -614,7 +645,10 @@ class StudentSchedule {
     final planned = <ResolvedScheduledMessage>[];
 
     for (final item in messages.scheduled) {
-      if (!item.delivery.showsNotification) continue;
+      if (!item.delivery.showsNotification ||
+          !item.matchesDepartment(departmentCode)) {
+        continue;
+      }
       final horizon = item.scheduleType == StudentScheduleType.days
           ? scheduledDaysLookahead
           : scheduledDateLookaheadDays;

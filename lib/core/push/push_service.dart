@@ -11,6 +11,7 @@ import '../../features/bus/data/bus_reminders.dart';
 import '../../features/notifications/data/message_feed.dart';
 import '../../features/notifications/domain/student_messages.dart';
 import '../background/background_tasks.dart';
+import '../identity/section_key.dart';
 import '../notifications/exam_notification_service.dart';
 import '../remote_config/data_manifest_service.dart';
 import '../storage/app_preferences.dart';
@@ -70,10 +71,18 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
             MessageFeed.parse(prefs.cachedMessageFeed) ??
             await loadBundledStudentMessages();
         final data = DataManifestService(prefs: prefs);
+        final identity = prefs.appIdentity;
+        final departmentCode = identity == null
+            ? null
+            : SectionKey.resolveDepartmentCode(
+                departmentCode: identity.departmentCode,
+                department: identity.department,
+              );
         final schedule = StudentSchedule(
           messages,
           await data.loadHolidayCalendar(),
           await data.loadAcademicCalendar(),
+          departmentCode: departmentCode,
         );
         await ExamNotificationService().syncStudentMessages(
           schedule,

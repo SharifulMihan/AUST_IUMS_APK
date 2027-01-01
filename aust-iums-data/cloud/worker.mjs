@@ -6,6 +6,18 @@ const drive = 'https://www.googleapis.com/drive/v3/files/';
 const sheets = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let messageV2Ready = false;
+export const MESSAGE_ENCODER_VERSION = '3';
+
+export function shouldSkipMessagesPublish({
+  prior,
+  revNum,
+  encoderVersion,
+  checkedStatus,
+}) {
+  if (String(encoderVersion ?? '') !== MESSAGE_ENCODER_VERSION) return false;
+  if (prior) return prior.checked_revision === revNum;
+  return String(checkedStatus) === String(revNum);
+}
 
 function note(env, name, value) {
   return env.DB.prepare(
@@ -118,25 +130,34 @@ async function readMessageRulesTab(env) {
   }
 }
 
+async function readScheduledRange(env, range) {
+  const [formulaRes, formattedRes] = await Promise.all([
+    google(
+      env,
+      sheets + env.SHEET + '/values/' + range + '?valueRenderOption=FORMULA',
+      'ScheduledFormula',
+    ),
+    google(
+      env,
+      sheets + env.SHEET + '/values/' + range + '?valueRenderOption=FORMATTED_VALUE',
+      'ScheduledFormatted',
+    ),
+  ]);
+  return {
+    formulaValues: formulaRes.values ?? null,
+    formattedValues: formattedRes.values ?? null,
+    missing: false,
+  };
+}
+
 async function readScheduledTab(env) {
   try {
-    const [formulaRes, formattedRes] = await Promise.all([
-      google(
-        env,
-        sheets + env.SHEET + '/values/Scheduled!A1:J?valueRenderOption=FORMULA',
-        'ScheduledFormula',
-      ),
-      google(
-        env,
-        sheets + env.SHEET + '/values/Scheduled!A1:J?valueRenderOption=FORMATTED_VALUE',
-        'ScheduledFormatted',
-      ),
-    ]);
-    return {
-      formulaValues: formulaRes.values ?? null,
-      formattedValues: formattedRes.values ?? null,
-      missing: false,
-    };
+    return await readScheduledRange(env, 'Scheduled!A1:K');
+  } catch (e) {
+    if (!/HTTP 400\b/.test(e.message)) throw e;
+  }
+  try {
+    return await readScheduledRange(env, 'Scheduled!A1:J');
   } catch (e) {
     if (/HTTP 400\b/.test(e.message)) {
       return { formulaValues: null, formattedValues: null, missing: true };
@@ -154,14 +175,25 @@ async function publishMessages(env, rev) {
   const prior = await env.DB.prepare(
     'SELECT revision, checked_revision, content_hash, pending_push FROM message_feed_v2 WHERE id=1',
   ).first();
-  if (prior?.checked_revision === revNum) return;
-  if (!prior) {
-    const checkedStatus = await env.DB.prepare(
-      'SELECT value FROM status WHERE name=?',
-    )
-      .bind('messages_checked_rev')
-      .first('value');
-    if (String(checkedStatus) === String(revNum)) return;
+  const encoderVersion = await env.DB.prepare(
+    'SELECT value FROM status WHERE name=?',
+  )
+    .bind('messages_encoder_version')
+    .first('value');
+  const checkedStatus = prior
+    ? null
+    : await env.DB.prepare('SELECT value FROM status WHERE name=?')
+        .bind('messages_checked_rev')
+        .first('value');
+  if (
+    shouldSkipMessagesPublish({
+      prior,
+      revNum,
+      encoderVersion,
+      checkedStatus,
+    })
+  ) {
+    return;
   }
 
   const [messagesTab, rulesTab, scheduled] = await Promise.all([
@@ -183,13 +215,16 @@ async function publishMessages(env, rev) {
   } catch (e) {
     if (prior) {
       await env.DB.prepare(
-        'UPDATE message_feed_v2 SET checked_revision=? WHERE id=1 AND checked_revision<?',
+        'UPDATE message_feed_v2 SET checked_revision=? WHERE id=1 AND checked_revision<=?',
       )
         .bind(revNum, revNum)
         .run();
     } else {
       await note(env, 'messages_checked_rev', String(revNum)).catch(() => {});
     }
+    await note(env, 'messages_encoder_version', MESSAGE_ENCODER_VERSION).catch(
+      () => {},
+    );
     await note(env, 'messages_error', e.message).catch(() => {});
     return;
   }
@@ -214,6 +249,13 @@ async function publishMessages(env, rev) {
         'pending_push=CASE WHEN excluded.content_hash != message_feed_v2.content_hash THEN 1 ELSE message_feed_v2.pending_push END ' +
         'WHERE excluded.revision >= message_feed_v2.revision',
     ).bind(revNum, revNum, encoded.contentHash, encoded.v2Body),
+    env.DB.prepare(
+      'INSERT OR REPLACE INTO status (name,value,at) VALUES(?,?,?)',
+    ).bind(
+      'messages_encoder_version',
+      MESSAGE_ENCODER_VERSION,
+      new Date().toISOString(),
+    ),
     env.DB.prepare("DELETE FROM status WHERE name='messages_error'"),
   ];
   await env.DB.batch(commands);

@@ -24,7 +24,12 @@ var EASY_HEADERS = [
   'Time',
   'Style',
   'Open',
+  'Department',
 ];
+
+var DEFAULT_DEPARTMENT_OPTIONS = ['All', 'CSE', 'EEE', 'CE', 'ME', 'IPE', 'TE', 'ARCH', 'BBA'];
+var DEPARTMENT_HELP_TEXT =
+  'Pick All, a department (e.g. CSE), or comma-separated departments (e.g. CSE, EEE).';
 
 var DELIVERY_OPTIONS = ['Notification', 'Home Card', 'Both'];
 var DAY_OPTIONS = ['Daily', 'Weekdays', 'Weekend', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -265,15 +270,74 @@ function isNonHolidayCategory_(category) {
   return false;
 }
 
+function listDepartmentOptions_(ss) {
+  var out = ['All'];
+  var seen = { all: true };
+  function addCode(raw) {
+    var code = String(raw || '').trim().toUpperCase();
+    var lower = code.toLowerCase();
+    if (!code || seen[lower]) return;
+    seen[lower] = true;
+    out.push(code);
+  }
+  for (var i = 1; i < DEFAULT_DEPARTMENT_OPTIONS.length; i++) {
+    addCode(DEFAULT_DEPARTMENT_OPTIONS[i]);
+  }
+  var book = ss || (typeof SpreadsheetApp !== 'undefined' ? SpreadsheetApp.getActiveSpreadsheet() : null);
+  var deptSheet = book && book.getSheetByName ? book.getSheetByName('Departments') : null;
+  if (deptSheet && deptSheet.getLastRow() >= 2) {
+    var vals = deptSheet.getRange(2, 1, deptSheet.getLastRow() - 1, 1).getDisplayValues();
+    for (var j = 0; j < vals.length; j++) {
+      addCode(vals[j][0]);
+    }
+  }
+  return out;
+}
+
+function ensureScheduledColumns_(sheet) {
+  if (!sheet || !sheet.getMaxColumns) return;
+  var maxCols = sheet.getMaxColumns();
+  if (maxCols < EASY_HEADERS.length && sheet.insertColumnsAfter) {
+    sheet.insertColumnsAfter(maxCols, EASY_HEADERS.length - maxCols);
+  }
+}
+
+function buildDepartmentValidation_(ss) {
+  return SpreadsheetApp.newDataValidation()
+    .requireValueInList(listDepartmentOptions_(ss), true)
+    .setAllowInvalid(true)
+    .setHelpText(DEPARTMENT_HELP_TEXT)
+    .build();
+}
+
+function applyDepartmentValidation_(sheet, lastRow, ss) {
+  var endRow = Math.max(200, lastRow || sheet.getLastRow(), 2);
+  var numRows = endRow - 1;
+  var deptRange = sheet.getRange(2, 11, numRows, 1);
+  deptRange.setNumberFormat('@');
+  deptRange.setDataValidation(buildDepartmentValidation_(ss));
+}
+
+function ensureRowDepartmentValidation_(sheet, row, ss) {
+  sheet.getRange(row, 11).setNumberFormat('@');
+  sheet.getRange(row, 11).setDataValidation(buildDepartmentValidation_(ss));
+}
+
 function isEasyHeaderRow_(headers) {
-  if (!Array.isArray(headers) || headers.length < EASY_HEADERS.length) return false;
-  return EASY_HEADERS.every(function (expected, i) {
+  if (!Array.isArray(headers) || headers.length < 10) return false;
+  var baseOk = EASY_HEADERS.slice(0, 10).every(function (expected, i) {
     var actual = String(headers[i] || '').trim().toLowerCase().replace(/\s+/g, ' ');
     var target = expected.toLowerCase();
     if (i === 4) return actual === target || actual === 'date';
     if (i === 9) return actual === target || actual === 'action';
     return actual === target;
   });
+  if (!baseOk) return false;
+  if (headers.length >= 11) {
+    var col10 = String(headers[10] || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return col10 === '' || col10 === 'department' || col10 === 'departments';
+  }
+  return true;
 }
 
 function buildTimeValidationFormula_(row, colLetter) {
@@ -396,19 +460,21 @@ function setupScheduledTab() {
     isNewSheet = true;
   }
 
-  var existingHeaders = sheet.getRange(1, 1, 1, 10).getDisplayValues()[0]
+  ensureScheduledColumns_(sheet);
+  var headerReadCols = Math.min(11, sheet.getMaxColumns ? sheet.getMaxColumns() : 11);
+  var existingHeaders = sheet.getRange(1, 1, 1, headerReadCols).getDisplayValues()[0]
     .map(function (v) { return String(v || '').trim().toLowerCase().replace(/\s+/g, ' '); });
   var isAlreadyEasy = isEasyHeaderRow_(existingHeaders);
   var isLegacyHeader = existingHeaders[0] === 'id' && existingHeaders[1] === 'active';
 
   // Protect real data if the user already entered rows in a non-easy layout.
   if (!isAlreadyEasy && !isNewSheet && sheet.getLastRow() >= 2) {
-    var existingRange = sheet.getRange(2, 1, sheet.getLastRow() - 1, 10);
+    var existingRange = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.min(10, headerReadCols));
     var rawRows = existingRange.getValues();
     var dispRows = existingRange.getDisplayValues();
     var hasExistingContent = rawRows.some(function (rawRow, r) {
       var dispRow = dispRows[r] || [];
-      for (var c = 1; c < 10; c++) {
+      for (var c = 1; c < dispRow.length; c++) {
         if (
           String(dispRow[c] || '').trim() !== '' ||
           (rawRow[c] !== '' && rawRow[c] !== null && rawRow[c] !== undefined)
@@ -439,12 +505,12 @@ function setupScheduledTab() {
 
   // Clear old empty dropdown validations when migrating from blank/legacy layout.
   if (!isAlreadyEasy && !isNewSheet) {
-    sheet.getRange(2, 1, numRows, 10).clearDataValidations();
-    sheet.getRange(2, 1, numRows, 10).clearContent();
+    sheet.getRange(2, 1, numRows, 11).clearDataValidations();
+    sheet.getRange(2, 1, numRows, 11).clearContent();
   }
 
   // Header row styling
-  var headerRange = sheet.getRange(1, 1, 1, 10);
+  var headerRange = sheet.getRange(1, 1, 1, 11);
   headerRange.setValues([EASY_HEADERS]);
   headerRange
     .setBackground('#0F7039')
@@ -457,7 +523,7 @@ function setupScheduledTab() {
   sheet.setFrozenRows(1);
 
   // Friendly column widths
-  var widths = [68, 200, 300, 120, 118, 118, 130, 100, 112, 120];
+  var widths = [68, 200, 300, 120, 118, 118, 130, 100, 112, 120, 125];
   for (var i = 0; i < widths.length; i++) {
     sheet.setColumnWidth(i + 1, widths[i]);
   }
@@ -466,7 +532,7 @@ function setupScheduledTab() {
   sheet.getRange(2, 2, numRows, 2).setWrap(true);
   sheet.getRange(2, 5, numRows, 2).setNumberFormat('yyyy-mm-dd');
   sheet.getRange(2, 7, numRows, 1).setNumberFormat('@');
-  sheet.getRange(2, 1, numRows, 10).setVerticalAlignment('middle');
+  sheet.getRange(2, 1, numRows, 11).setVerticalAlignment('middle');
 
   // Checkboxes for Active (A2:A<lastRow>)
   var activeRange = sheet.getRange(2, 1, numRows, 1);
@@ -522,14 +588,49 @@ function setupScheduledTab() {
       .build()
   );
 
+  // Department dropdown (K2:K<lastRow> — All, CSE, EEE, ..., or comma-separated codes)
+  applyDepartmentValidation_(sheet, lastRow, ss);
+
+  // When upgrading an existing 10-column sheet, default populated rows to "All".
+  if (isAlreadyEasy && !isNewSheet && sheet.getLastRow() >= 2) {
+    var existingRowCount = sheet.getLastRow() - 1;
+    var existingBody = sheet.getRange(2, 2, existingRowCount, 10).getDisplayValues();
+    for (var er = 0; er < existingBody.length; er++) {
+      var hasBody = false;
+      for (var ec = 0; ec < 9; ec++) {
+        if (String(existingBody[er][ec] || '').trim() !== '') {
+          hasBody = true;
+          break;
+        }
+      }
+      if (hasBody && String(existingBody[er][9] || '').trim() === '') {
+        sheet.getRange(er + 2, 11).setValue('All');
+      }
+    }
+  }
+
   ss.toast('Scheduled tab is ready! Use Amraust -> + New Scheduled Message.', 'Amraust', 5);
 }
 
 function openNewMessageDialog() {
   var html = HtmlService.createHtmlOutput(buildDialogHtml_())
     .setWidth(460)
-    .setHeight(640);
+    .setHeight(670);
   SpreadsheetApp.getUi().showModalDialog(html, 'New Scheduled Message');
+}
+
+function isValidIsoDate_(str) {
+  var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || '').trim());
+  if (!match) return false;
+  var y = Number(match[1]);
+  var m = Number(match[2]);
+  var d = Number(match[3]);
+  var dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
 }
 
 function saveScheduledMessage(payload) {
@@ -548,6 +649,10 @@ function saveScheduledMessage(payload) {
   var delivery = DELIVERY_OPTIONS.indexOf(payload.delivery) >= 0 ? payload.delivery : 'Both';
   var style = STYLE_OPTIONS.indexOf(payload.style) >= 0 ? payload.style : 'Normal';
   var openScreen = OPEN_OPTIONS.indexOf(payload.openScreen) >= 0 ? payload.openScreen : 'None';
+  var departmentVal = String(payload.department || '').trim() || 'All';
+  if (departmentVal.charAt(0) === '=') {
+    throw new Error('Formulas starting with "=" are not allowed.');
+  }
   var active = Boolean(payload.active);
 
   var mode = payload.mode === 'days' ? 'days' : 'date';
@@ -563,20 +668,18 @@ function saveScheduledMessage(payload) {
   } else {
     var startStr = String(payload.startDate || '').trim();
     var endStr = String(payload.endDate || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr)) {
+    if (!isValidIsoDate_(startStr)) {
       throw new Error('Choose a valid Start Date.');
     }
-    var sParts = startStr.split('-').map(Number);
-    startVal = new Date(sParts[0], sParts[1] - 1, sParts[2], 12, 0, 0);
+    startVal = startStr;
     if (endStr) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(endStr)) {
+      if (!isValidIsoDate_(endStr)) {
         throw new Error('Choose a valid End Date.');
       }
       if (endStr < startStr) {
         throw new Error('End Date must be on or after Start Date.');
       }
-      var eParts = endStr.split('-').map(Number);
-      endVal = new Date(eParts[0], eParts[1] - 1, eParts[2], 12, 0, 0);
+      endVal = endStr;
     }
   }
 
@@ -593,10 +696,11 @@ function saveScheduledMessage(payload) {
     setupScheduledTab();
     sheet = ss.getSheetByName('Scheduled');
   }
+  ensureScheduledColumns_(sheet);
 
-  // Find the first row from row 2 onward where Title..Open (cols B..J) are blank.
+  // Find the first row from row 2 onward where Title..Department (cols B..K) are blank.
   var checkRows = Math.max(sheet.getMaxRows() - 1, 1);
-  var existing = sheet.getRange(2, 2, checkRows, 9).getDisplayValues();
+  var existing = sheet.getRange(2, 2, checkRows, 10).getDisplayValues();
   var targetRow = -1;
   for (var i = 0; i < existing.length; i++) {
     var isBlank = existing[i].every(function (cell) { return String(cell || '').trim() === ''; });
@@ -614,8 +718,9 @@ function saveScheduledMessage(payload) {
   sheet.getRange(targetRow, 5, 1, 2).setNumberFormat('yyyy-mm-dd');
   sheet.getRange(targetRow, 7, 1, 2).setNumberFormat('@');
   ensureRowTimeValidation_(sheet, targetRow);
+  ensureRowDepartmentValidation_(sheet, targetRow, ss);
   sheet.getRange(targetRow, 1).insertCheckboxes().setValue(active);
-  sheet.getRange(targetRow, 2, 1, 9).setValues([[
+  sheet.getRange(targetRow, 2, 1, 10).setValues([[
     title,
     message,
     delivery,
@@ -625,6 +730,7 @@ function saveScheduledMessage(payload) {
     timeVal,
     style,
     openScreen,
+    departmentVal,
   ]]);
 
   ss.toast('Saved "' + title + '" to row ' + targetRow + '.', 'Amraust', 4);
@@ -632,6 +738,12 @@ function saveScheduledMessage(payload) {
 }
 
 function buildDialogHtml_() {
+  var deptOptionsHtml = listDepartmentOptions_(
+    typeof SpreadsheetApp !== 'undefined' ? SpreadsheetApp.getActiveSpreadsheet() : null
+  ).map(function (o) {
+    var label = o === 'All' ? 'All departments' : o;
+    return '<option value="' + o.replace(/"/g, '&quot;') + '">' + label.replace(/</g, '&lt;') + '</option>';
+  }).join('');
   return [
     '<!DOCTYPE html>',
     '<html><head><base target="_top"><style>',
@@ -716,6 +828,10 @@ function buildDialogHtml_() {
     '  <select id="openScreen">',
     '    ' + OPEN_OPTIONS.map(function (o) { return '<option>' + o + '</option>'; }).join(''),
     '  </select>',
+    '  <label>Department</label>',
+    '  <select id="department">',
+    '    ' + deptOptionsHtml,
+    '  </select>',
     '  <label class="check"><input id="active" type="checkbox" checked /> Active right now</label>',
     '  <div class="error" id="errBox"></div>',
     '  <div class="actions">',
@@ -792,6 +908,7 @@ function buildDialogHtml_() {
     '        allDay: document.getElementById("allDay").checked,',
     '        style: document.getElementById("style").value,',
     '        openScreen: document.getElementById("openScreen").value,',
+    '        department: document.getElementById("department").value,',
     '        active: document.getElementById("active").checked',
     '      });',
     '  }',
@@ -829,8 +946,9 @@ function listScheduledMessages() {
   if (!sheet || sheet.getLastRow() < 2) return [];
 
   var rowCount = sheet.getLastRow() - 1;
-  var rawValues = sheet.getRange(2, 1, rowCount, 10).getValues();
-  var displayValues = sheet.getRange(2, 1, rowCount, 10).getDisplayValues();
+  var readCols = Math.min(11, Math.max(10, sheet.getMaxColumns ? sheet.getMaxColumns() : 11));
+  var rawValues = sheet.getRange(2, 1, rowCount, readCols).getValues();
+  var displayValues = sheet.getRange(2, 1, rowCount, readCols).getDisplayValues();
   var tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || 'Asia/Dhaka';
   var todayIso = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
   var items = [];
@@ -839,7 +957,7 @@ function listScheduledMessages() {
     var raw = rawValues[i];
     var disp = displayValues[i];
     var restBlank = true;
-    for (var col = 1; col < 10; col++) {
+    for (var col = 1; col < readCols; col++) {
       if (String(disp[col] || '').trim() !== '') {
         restBlank = false;
         break;
@@ -857,6 +975,7 @@ function listScheduledMessages() {
     var time = String(disp[7] || '').trim();
     var style = String(disp[8] || 'Normal').trim() || 'Normal';
     var openScreen = String(disp[9] || 'None').trim() || 'None';
+    var department = readCols >= 11 ? (String(disp[10] || '').trim() || 'All') : 'All';
 
     var refDate = endDate || startDate;
     var isPast = days === '' && /^\d{4}-\d{2}-\d{2}$/.test(refDate) && refDate < todayIso;
@@ -873,6 +992,7 @@ function listScheduledMessages() {
       time: time,
       style: style,
       openScreen: openScreen,
+      department: department,
       isPast: isPast,
     });
   }
@@ -898,8 +1018,9 @@ function deleteScheduledMessage(rowNumber) {
   if (!sheet) throw new Error('Scheduled sheet not found.');
   var row = validateScheduledRow_(sheet, rowNumber);
   var title = String(sheet.getRange(row, 2).getDisplayValue() || 'message').trim();
+  var clearCols = Math.min(10, Math.max(9, (sheet.getMaxColumns ? sheet.getMaxColumns() : 11) - 1));
   sheet.getRange(row, 1).setValue(false);
-  sheet.getRange(row, 2, 1, 9).clearContent();
+  sheet.getRange(row, 2, 1, clearCols).clearContent();
   ss.toast('Deleted "' + title + '" (row ' + row + ').', 'Amraust', 4);
   return listScheduledMessages();
 }
@@ -912,10 +1033,11 @@ function clearScheduledMessages(mode) {
   var targets = mode === 'all'
     ? items
     : items.filter(function (item) { return item.isPast; });
+  var clearCols = Math.min(10, Math.max(9, (sheet.getMaxColumns ? sheet.getMaxColumns() : 11) - 1));
   for (var i = 0; i < targets.length; i++) {
     var row = targets[i].row;
     sheet.getRange(row, 1).setValue(false);
-    sheet.getRange(row, 2, 1, 9).clearContent();
+    sheet.getRange(row, 2, 1, clearCols).clearContent();
   }
   ss.toast(
     targets.length === 0
@@ -1058,6 +1180,7 @@ function buildManageDialogHtml_() {
     '      meta.appendChild(makePill(scheduleLabel(item)));',
     '      if (item.time) meta.appendChild(makePill(item.time));',
     '      meta.appendChild(makePill(item.delivery));',
+    '      meta.appendChild(makePill(item.department && item.department !== "All" ? item.department : "All depts"));',
     '      if (item.style && item.style !== "Normal") meta.appendChild(makePill(item.style));',
     '      if (item.openScreen && item.openScreen !== "None") meta.appendChild(makePill("Opens " + item.openScreen));',
     '      meta.appendChild(makePill("Row " + item.row));',

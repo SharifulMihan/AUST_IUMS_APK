@@ -153,7 +153,51 @@ const EASY_SCHEDULED_HEADERS = [
   'time',
   'style',
   'open',
+  'department',
 ];
+
+const ALL_DEPARTMENT_TOKENS = new Set([
+  '',
+  'all',
+  'all departments',
+  'all department',
+  'all depts',
+  'all dept',
+  'everyone',
+]);
+
+const DEPARTMENT_TOKENS = {
+  cse: 'cse',
+  'computer science': 'cse',
+  'computer science & engineering': 'cse',
+  'computer science and engineering': 'cse',
+  eee: 'eee',
+  electrical: 'eee',
+  'electrical & electronic engineering': 'eee',
+  'electrical and electronic engineering': 'eee',
+  ce: 'ce',
+  civil: 'ce',
+  'civil engineering': 'ce',
+  me: 'me',
+  mechanical: 'me',
+  'mechanical engineering': 'me',
+  ipe: 'ipe',
+  industrial: 'ipe',
+  'industrial & production engineering': 'ipe',
+  'industrial and production engineering': 'ipe',
+  te: 'te',
+  txe: 'te',
+  textile: 'te',
+  'textile engineering': 'te',
+  arch: 'arch',
+  architecture: 'arch',
+  'b.arch': 'arch',
+  bba: 'bba',
+  business: 'bba',
+  'business administration': 'bba',
+  sob: 'bba',
+  mpe: 'mpe',
+};
 
 const ALLOWED_ACTIONS = new Set([
   '/home',
@@ -497,16 +541,56 @@ function parseAction(rawFormula, rawFormatted, rowLabel) {
   throw Error(`${rowLabel}: invalid Open/Action "${actionText}"`);
 }
 
-function detectScheduledLayout(headerRow) {
-  if (headerRow.length !== 10) return null;
-  const isEasy = EASY_SCHEDULED_HEADERS.every((expected, i) => {
-    const actual = headerRow[i];
-    if (i === 4) return actual === expected || actual === 'date';
-    if (i === 9) return actual === expected || actual === 'action';
-    return actual === expected;
-  });
-  if (isEasy) return 'easy';
+function parseDepartments(rawFormula, rawFormatted, rowLabel) {
+  const text = asCellText(rawFormula, rawFormatted);
+  if (text === '') return [];
+  const parts = text
+    .split(',')
+    .map((s) => s.trim().toLowerCase().replace(/\s+/g, ' '))
+    .filter(Boolean);
+  if (!parts.length) return [];
+  const hasAll = parts.some((p) => ALL_DEPARTMENT_TOKENS.has(p));
+  const specific = parts.filter((p) => !ALL_DEPARTMENT_TOKENS.has(p));
+  if (hasAll) {
+    if (specific.length > 0) {
+      throw Error(
+        `${rowLabel}: choose either All or specific department(s), not both`,
+      );
+    }
+    return [];
+  }
+  const set = new Set();
+  for (const part of specific) {
+    const mapped = DEPARTMENT_TOKENS[part];
+    if (!mapped) {
+      throw Error(
+        `${rowLabel}: invalid Department "${part}" (use All, CSE, EEE, CE, ME, IPE, TE, ARCH, or BBA)`,
+      );
+    }
+    set.add(mapped);
+  }
+  return [...set].sort();
+}
 
+function detectScheduledLayout(headerRow) {
+  const matchesEasyBase =
+    headerRow.length >= 10 &&
+    EASY_SCHEDULED_HEADERS.slice(0, 10).every((expected, i) => {
+      const actual = headerRow[i];
+      if (i === 4) return actual === expected || actual === 'date';
+      if (i === 9) return actual === expected || actual === 'action';
+      return actual === expected;
+    });
+  if (matchesEasyBase && headerRow.length === 10) return 'easy';
+  if (
+    matchesEasyBase &&
+    headerRow.length === 11 &&
+    (headerRow[10] === 'department' || headerRow[10] === 'departments')
+  ) {
+    return 'easy';
+  }
+
+  if (headerRow.length !== 10) return null;
   const isLegacy = LEGACY_SCHEDULED_HEADERS.every(
     (expected, i) => headerRow[i] === expected,
   );
@@ -605,7 +689,7 @@ export async function encodeScheduledRows(formulaValues, formattedValues) {
 
     if (layout === 'easy') {
       // Treat a row containing only an unchecked checkbox (FALSE) as blank.
-      const restBlank = [1, 2, 3, 4, 5, 6, 7, 8, 9].every(
+      const restBlank = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].every(
         (col) => !hasCellValue(fRow[col], vRow[col]),
       );
       if (restBlank && !hasCellValue(fRow[0], vRow[0])) continue;
@@ -672,12 +756,14 @@ export async function encodeScheduledRows(formulaValues, formattedValues) {
         );
       }
       const action = parseAction(fRow[9], vRow[9], rowLabel);
+      const departments = parseDepartments(fRow[10], vRow[10], rowLabel);
 
       // Stable auto-ID omits title/message so fixing typos updates the same alarm.
-      const id = await assignAutoId(
-        `${schedule}|${buildWhenKey(schedule, when)}|${time ?? ''}|${delivery}`,
-        usedIds,
-      );
+      const seedKey =
+        departments.length > 0
+          ? `${schedule}|${buildWhenKey(schedule, when)}|${time ?? ''}|${delivery}|${departments.join(',')}`
+          : `${schedule}|${buildWhenKey(schedule, when)}|${time ?? ''}|${delivery}`;
+      const id = await assignAutoId(seedKey, usedIds);
 
       scheduled.push({
         id,
@@ -692,6 +778,7 @@ export async function encodeScheduledRows(formulaValues, formattedValues) {
         message,
         style: styleText,
         action,
+        ...(departments.length > 0 ? { departments } : {}),
       });
       continue;
     }
@@ -1143,9 +1230,13 @@ export async function encodeMessagesV2(
   if (v1Body.length > MAX_PAYLOAD_BYTES) {
     throw Error('Messages too large');
   }
-  const scheduled = await encodeScheduledRows(
+  const allScheduled = await encodeScheduledRows(
     scheduledFormulaValues,
     scheduledFormattedValues,
+  );
+  const scheduled = allScheduled.filter((item) => !item.departments?.length);
+  const targetedScheduled = allScheduled.filter(
+    (item) => item.departments?.length > 0,
   );
 
   let rules = encodeEvergreenRules(rulesFormulaValues, rulesFormattedValues);
@@ -1175,6 +1266,7 @@ export async function encodeMessagesV2(
       ...(hasOverrides ? { overrides: evergreen.overrides } : {}),
     },
     scheduled,
+    ...(targetedScheduled.length > 0 ? { targetedScheduled } : {}),
   });
   if (v2Body.length > MAX_PAYLOAD_BYTES) {
     throw Error('Messages v2 too large');

@@ -59,6 +59,7 @@ class MessageFeed {
   };
 
   static final RegExp _idRe = RegExp(r'^[a-z0-9_-]{2,64}$');
+  static final RegExp _deptRe = RegExp(r'^[a-z0-9]{2,12}$');
   static final RegExp _isoDateRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
   static final RegExp _timeRe = RegExp(r'^(\d{2}):(\d{2})$');
 
@@ -266,7 +267,10 @@ class MessageFeed {
     return parsed;
   }
 
-  static ScheduledStudentMessage? _parseScheduledItem(Object? raw) {
+  static ScheduledStudentMessage? _parseScheduledItem(
+    Object? raw, {
+    bool requireDepartments = false,
+  }) {
     if (raw is! Map) return null;
     final id = raw['id'];
     if (id is! String || !_idRe.hasMatch(id.trim())) return null;
@@ -345,6 +349,21 @@ class MessageFeed {
         }
     }
 
+    final departments = <String>{};
+    final rawDepartments = raw['departments'];
+    if (rawDepartments == null) {
+      if (requireDepartments) return null;
+    } else {
+      if (rawDepartments is! List) return null;
+      for (final entry in rawDepartments) {
+        if (entry is! String) return null;
+        final code = entry.trim().toLowerCase();
+        if (!_deptRe.hasMatch(code)) return null;
+        departments.add(code);
+      }
+      if (requireDepartments && departments.isEmpty) return null;
+    }
+
     return ScheduledStudentMessage(
       id: id.trim(),
       scheduleType: scheduleType,
@@ -352,6 +371,7 @@ class MessageFeed {
       startDate: startDate,
       endDate: endDate,
       days: days,
+      departments: departments,
       timeMinutes: timeMinutes,
       delivery: delivery,
       title: title.trim(),
@@ -385,10 +405,17 @@ class MessageFeed {
         if (overrides == null) return null;
         final rawScheduled = data['scheduled'] ?? const <Object?>[];
         if (rawScheduled is! List) return null;
+        final rawTargeted = data['targetedScheduled'] ?? const <Object?>[];
+        if (rawTargeted is! List) return null;
         final scheduled = <ScheduledStudentMessage>[];
         final seenIds = <String>{};
         for (final item in rawScheduled) {
           final parsed = _parseScheduledItem(item);
+          if (parsed == null || !seenIds.add(parsed.id)) return null;
+          scheduled.add(parsed);
+        }
+        for (final item in rawTargeted) {
+          final parsed = _parseScheduledItem(item, requireDepartments: true);
           if (parsed == null || !seenIds.add(parsed.id)) return null;
           scheduled.add(parsed);
         }
