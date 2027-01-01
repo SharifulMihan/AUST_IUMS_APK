@@ -828,3 +828,53 @@ class CgpaPinStore {
     }
   }
 }
+
+/// In-memory CGPA PIN store for Guest/Demo mode with a visible preset PIN.
+class DemoCgpaPinStore extends CgpaPinStore {
+  DemoCgpaPinStore({String initialPin = '1234'})
+      : _pin = initialPin,
+        super(useMemoryFallbackForTest: true);
+
+  String _pin;
+
+  String get currentDemoPin => _pin;
+
+  @override
+  bool get usesOnlinePin => false;
+
+  @override
+  Future<bool> hasPin(String studentId) async => true;
+
+  @override
+  Future<bool> verifyPin(String studentId, String pin, {DateTime? now}) async =>
+      CgpaPinStore.isValidPin(pin) && pin == _pin;
+
+  @override
+  Future<void> savePin(
+    String studentId,
+    String pin, {
+    String? currentPin,
+  }) async {
+    if (!CgpaPinStore.isValidPin(pin)) {
+      throw ArgumentError('CGPA PIN must be exactly 4 digits.');
+    }
+    if (currentPin != null && currentPin != _pin) {
+      throw const CgpaPinPersistenceException('Current PIN is incorrect.');
+    }
+    _pin = pin;
+  }
+
+  @override
+  Future<void> clearPin(String studentId) async {
+    _pin = '1234';
+  }
+
+  @override
+  Future<bool> isBiometricEnabled(String studentId) async => false;
+
+  @override
+  Future<void> setBiometricEnabled(String studentId, bool enabled) async {}
+
+  @override
+  Duration remainingLockout(String studentId, {DateTime? now}) => Duration.zero;
+}

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/errors/app_failure.dart';
+import '../../../core/storage/cgpa_pin_store.dart';
 import '../../../design/components/amraust_components.dart';
 import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
@@ -21,10 +22,12 @@ import '../../notifications/domain/student_messages.dart';
 import '../../notifications/presentation/notifications_providers.dart';
 import '../../notifications/presentation/student_notice_card.dart';
 import '../../portal/presentation/iums_portal_screen.dart';
+import '../../profile/presentation/profile_cgpa_card.dart';
 import '../../shared/data/cached_iums_repository.dart';
 import '../../shared/domain/models/routine_models.dart';
 import '../../shared/domain/models/student_profile.dart';
 import '../../update/presentation/app_update_sheet.dart';
+import 'cgpa_pin_dialog.dart';
 import 'home_banner_carousel.dart';
 
 
@@ -125,6 +128,30 @@ class HomeScreen extends ConsumerWidget {
     await _refreshAll(ref);
   }
 
+  Future<void> _unlockGuestCgpa(
+    BuildContext context,
+    WidgetRef ref,
+    String studentId,
+  ) async {
+    if (ref.read(cgpaUnlockedProvider)) {
+      context.push('/results');
+      return;
+    }
+    final store = ref.read(cgpaPinStoreProvider);
+    final demoPinHint =
+        store is DemoCgpaPinStore ? store.currentDemoPin : null;
+    final unlocked = await showCgpaPinModal(
+      context: context,
+      store: store,
+      biometrics: ref.read(biometricAuthServiceProvider),
+      studentId: studentId,
+      demoPinHint: demoPinHint,
+    );
+    if (unlocked && context.mounted) {
+      ref.read(cgpaUnlockedProvider.notifier).state = true;
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final visitedSections = ref.watch(visitedMoreSectionsProvider);
@@ -141,11 +168,16 @@ class HomeScreen extends ConsumerWidget {
         AcademicCalendar.empty;
     final availableUpdate = ref.watch(availableAppUpdateProvider);
     final session = ref.watch(appSessionProvider);
+    final cgpaUnlocked = ref.watch(cgpaUnlockedProvider);
+    final pinStore = ref.watch(cgpaPinStoreProvider);
+    final demoPinHint =
+        pinStore is DemoCgpaPinStore ? pinStore.currentDemoPin : null;
     final syncState = ref.watch(iumsSessionStateProvider);
     final lastSyncedAt = ref.watch(lastSyncedAtProvider);
     final now = ref.watch(todayClockProvider);
     final schedule = ref.watch(studentScheduleProvider);
-    final homeNotice = ref.watch(activeHomeStudentNoticeProvider);
+    final homeNotice =
+        session.isDemo ? null : ref.watch(activeHomeStudentNoticeProvider);
     final studentCards = <Widget>[
       if (homeNotice != null) ...[
         StudentNoticeCard(homeNotice),
@@ -175,7 +207,7 @@ class HomeScreen extends ConsumerWidget {
               final ongoingExam = calendar.majorExams
                   .where((e) => e.statusAt(now) == ExamStatus.ongoing)
                   .firstOrNull;
-              final isExamWeek = ongoingExam != null;
+              final isExamWeek = !session.isDemo && ongoingExam != null;
 
               final ongoingHoliday = holidayCalendar.holidays
                   .where((h) => h.isOngoingOn(now))
@@ -287,6 +319,18 @@ class HomeScreen extends ConsumerWidget {
                       margin: EdgeInsets.zero,
                     );
 
+              final guestCgpaCard = (session.isDemo && profile != null)
+                  ? ProfileCgpaCard(
+                      cardKey: const Key('home_guest_cgpa_card'),
+                      profile: profile,
+                      unlocked: cgpaUnlocked,
+                      demoPinHint: demoPinHint,
+                      onTap: () => _unlockGuestCgpa(context, ref, profile.id),
+                      onHide: () =>
+                          ref.read(cgpaUnlockedProvider.notifier).state = false,
+                    )
+                  : null;
+
               final greetingWidget = _HomeGreetingHeader(
                 profile: profile,
                 savedName: session.identity?.name,
@@ -357,6 +401,10 @@ class HomeScreen extends ConsumerWidget {
                       const SizedBox(height: AmraustSpacing.betweenCards),
                       afterExamCard,
                     ],
+                    if (guestCgpaCard != null) ...[
+                      const SizedBox(height: AmraustSpacing.betweenCards),
+                      guestCgpaCard,
+                    ],
                     if (!hasUrgentPayment && bannerWidget != null) ...[
                       const SizedBox(height: AmraustSpacing.betweenCards),
                       bannerWidget,
@@ -389,6 +437,10 @@ class HomeScreen extends ConsumerWidget {
                     ],
                   ],
                   tabletRightChildren: [
+                    if (guestCgpaCard != null) ...[
+                      guestCgpaCard,
+                      const SizedBox(height: AmraustSpacing.betweenCards),
+                    ],
                     if (bannerWidget != null) ...[
                       bannerWidget,
                       const SizedBox(height: AmraustSpacing.betweenCards),
@@ -419,6 +471,54 @@ class HomeScreen extends ConsumerWidget {
                   .where((c) => c.endMinutes <= nowMinutes)
                   .toList(growable: false);
 
+              final isGuestRoutineShowcase =
+                  session.isDemo && allClasses.isNotEmpty;
+              List<RoutineClass> effectiveTodayClasses = todayClasses;
+              int effectiveNowMinutes = nowMinutes;
+              RoutineClass? effectiveCurrentClass = currentClass;
+              List<RoutineClass> effectiveUpcomingToday = upcomingToday;
+              List<RoutineClass> effectiveDoneToday = doneToday;
+              if (isGuestRoutineShowcase) {
+                if (effectiveTodayClasses.isEmpty) {
+                  final saturdayClasses = allClasses
+                      .where((c) => c.dayIndex == 0)
+                      .toList()
+                    ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+                  if (saturdayClasses.isNotEmpty) {
+                    effectiveTodayClasses = saturdayClasses;
+                  } else {
+                    final fallbackDay = allClasses
+                        .map((c) => c.dayIndex)
+                        .reduce((a, b) => a < b ? a : b);
+                    effectiveTodayClasses = allClasses
+                        .where((c) => c.dayIndex == fallbackDay)
+                        .toList()
+                      ..sort(
+                        (a, b) => a.startMinutes.compareTo(b.startMinutes),
+                      );
+                  }
+                }
+                if (todayClasses.isEmpty ||
+                    (currentClass == null && upcomingToday.isEmpty)) {
+                  final first = effectiveTodayClasses.first;
+                  effectiveNowMinutes = (first.startMinutes + 15)
+                      .clamp(first.startMinutes, first.endMinutes - 1);
+                }
+                effectiveCurrentClass = effectiveTodayClasses
+                    .where(
+                      (c) =>
+                          effectiveNowMinutes >= c.startMinutes &&
+                          effectiveNowMinutes < c.endMinutes,
+                    )
+                    .firstOrNull;
+                effectiveUpcomingToday = effectiveTodayClasses
+                    .where((c) => c.startMinutes > effectiveNowMinutes)
+                    .toList(growable: false);
+                effectiveDoneToday = effectiveTodayClasses
+                    .where((c) => c.endMinutes <= effectiveNowMinutes)
+                    .toList(growable: false);
+              }
+
               final nextClassHint = _findNextClassHint(allClasses, now, holidayCalendar);
 
               final afterClassNotice =
@@ -433,30 +533,34 @@ class HomeScreen extends ConsumerWidget {
                   : null;
 
               final heroCard = _TodayHeroCard(
-                adviceNotice: heroNotice,
-                scheduledCards: scheduledHomeCards,
-                ongoingHoliday: ongoingHoliday,
-                currentClass: currentClass,
-                nextClassToday: upcomingToday.firstOrNull,
-                hasClassesToday: todayClasses.isNotEmpty,
+                adviceNotice: session.isDemo ? null : heroNotice,
+                scheduledCards: session.isDemo
+                    ? const <ResolvedScheduledMessage>[]
+                    : scheduledHomeCards,
+                ongoingHoliday: session.isDemo ? null : ongoingHoliday,
+                currentClass: effectiveCurrentClass,
+                nextClassToday: effectiveUpcomingToday.firstOrNull,
+                hasClassesToday: effectiveTodayClasses.isNotEmpty,
                 routineUnavailable: routineAsync.hasError && !routineAsync.hasValue,
                 isRoutineLoading:
                     routineAsync.isLoading && !routineAsync.hasValue,
-                nowMinutes: nowMinutes,
+                nowMinutes: effectiveNowMinutes,
                 nextClassHint: nextClassHint,
                 onRoutineTap: () => context.go('/routine'),
                 onHolidayTap: () => context.push('/holidays'),
                 onActionTap: (route) => openStudentMessageRoute(context, route),
               );
 
-              final listUpcoming = currentClass != null
-                  ? upcomingToday
-                  : (upcomingToday.length > 1
-                      ? upcomingToday.sublist(1)
+              final listUpcoming = effectiveCurrentClass != null
+                  ? effectiveUpcomingToday
+                  : (effectiveUpcomingToday.length > 1
+                      ? effectiveUpcomingToday.sublist(1)
                       : const <RoutineClass>[]);
-              final listDone = isLargeTablet ? doneToday : const <RoutineClass>[];
+              final listDone =
+                  isLargeTablet ? effectiveDoneToday : const <RoutineClass>[];
 
-              final todayListSection = (ongoingHoliday == null &&
+              final todayListSection = ((session.isDemo ||
+                          ongoingHoliday == null) &&
                       (listDone.isNotEmpty || listUpcoming.isNotEmpty))
                   ? _TodayClassesList(
                       title: isLargeTablet ? 'Today' : 'Later today',
@@ -498,6 +602,10 @@ class HomeScreen extends ConsumerWidget {
                   ?todayListSection,
                   const SizedBox(height: 20),
                   countdownRow,
+                  if (guestCgpaCard != null) ...[
+                    const SizedBox(height: AmraustSpacing.betweenCards),
+                    guestCgpaCard,
+                  ],
                   if (!hasUrgentPayment && bannerWidget != null) ...[
                     const SizedBox(height: AmraustSpacing.betweenCards),
                     bannerWidget,
@@ -514,6 +622,10 @@ class HomeScreen extends ConsumerWidget {
                 ],
                 tabletRightChildren: [
                   countdownRow,
+                  if (guestCgpaCard != null) ...[
+                    const SizedBox(height: AmraustSpacing.betweenCards),
+                    guestCgpaCard,
+                  ],
                   if (bannerWidget != null) ...[
                     const SizedBox(height: AmraustSpacing.betweenCards),
                     bannerWidget,

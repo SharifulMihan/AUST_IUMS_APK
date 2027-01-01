@@ -175,8 +175,11 @@ void main() {
         find.text(
           'amraust is not an official AUST app. Your password is sent only to iums.aust.edu.',
         ),
-        findsOneWidget,
+        findsNothing,
       );
+      expect(find.text('Try a demo view before signing in'), findsOneWidget);
+      expect(find.byKey(const Key('login_guest_mode_button')), findsOneWidget);
+      expect(find.text('Guest mode'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
 

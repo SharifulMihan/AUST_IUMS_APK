@@ -145,6 +145,9 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
     });
 
     final isUnlocked = ref.watch(cgpaUnlockedProvider);
+    final pinStore = ref.watch(cgpaPinStoreProvider);
+    final demoPinHint =
+        pinStore is DemoCgpaPinStore ? pinStore.currentDemoPin : null;
     final resultsAsync = ref.watch(resultsProvider);
     final profile = ref.watch(profileProvider).valueOrNull;
     final semantic = context.semantic;
@@ -246,7 +249,7 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                               maxWidth: isLargeTablet ? 860 : 420,
                             ),
                             child: AmraustPinFlowView(
-                              store: ref.read(cgpaPinStoreProvider),
+                              store: pinStore,
                               biometrics: ref.read(
                                 biometricAuthServiceProvider,
                               ),
@@ -256,21 +259,24 @@ class _ResultsScreenState extends ConsumerState<ResultsScreen> {
                               biometricEnabled: state.biometricEnabled,
                               embeddedInPage: true,
                               onDarkSurface: false,
+                              demoPinHint: demoPinHint,
                               onUnlocked: (_) {
                                 ref.read(cgpaUnlockedProvider.notifier).state =
                                     true;
                               },
-                              onForgotPinReset: () async {
-                                await ref
-                                    .read(cgpaPinStoreProvider)
-                                    .clearPin(state.studentId);
-                                await ref
-                                    .read(appSessionProvider.notifier)
-                                    .signOut();
-                                if (context.mounted) {
-                                  context.go('/login');
-                                }
-                              },
+                              onForgotPinReset: demoPinHint != null
+                                  ? null
+                                  : () async {
+                                      await ref
+                                          .read(cgpaPinStoreProvider)
+                                          .clearPin(state.studentId);
+                                      await ref
+                                          .read(appSessionProvider.notifier)
+                                          .signOut();
+                                      if (context.mounted) {
+                                        context.go('/login');
+                                      }
+                                    },
                             ),
                           ),
                         ),

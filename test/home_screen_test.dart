@@ -178,7 +178,7 @@ Future<void> _pumpHome(
   List<ScheduledQuiz> quizzes = const <ScheduledQuiz>[],
   ThemeData? theme,
   double textScale = 1.0,
-  bool isDemoSession = true,
+  bool isDemoSession = false,
   IumsSessionState sessionState = IumsSessionState.active,
   DateTime? lastSyncedAt,
 }) async {
@@ -300,7 +300,7 @@ void main() {
         ],
       );
 
-      expect(find.text('Hi, Tanvir'), findsOneWidget);
+      expect(find.text('Hi, Saber'), findsOneWidget);
       expect(find.text('Now'), findsOneWidget);
       expect(find.text('30 min left'), findsOneWidget);
       expect(find.text('Electronic Devices and Circuits'), findsOneWidget);

@@ -253,11 +253,13 @@ final onlineCgpaPinStoreProvider = Provider<CgpaPinStore>((ref) {
 });
 
 final cgpaPinStoreProvider = Provider<CgpaPinStore>((ref) {
-  final demo = ref.watch(
-    appSessionProvider.select((session) => session.isDemo),
+  final key = ref.watch(
+    appSessionProvider.select(
+      (session) => (session.isDemo, session.sessionRevision),
+    ),
   );
-  return demo
-      ? CgpaPinStore(prefs: ref.watch(appPreferencesProvider)?.rawPreferences)
+  return key.$1
+      ? DemoCgpaPinStore(initialPin: DemoIumsRepository.demoCgpaPin)
       : ref.watch(onlineCgpaPinStoreProvider);
 });
 
@@ -420,7 +422,9 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
       authMode: initialMode,
       studentId: hasLiveToken || hasSavedIdentity
           ? (savedIdentity?.studentId ?? prefs?.lastStudentId)
-          : null,
+          : (initialMode == AuthMode.demoMode
+              ? DemoIumsRepository.demoStudentId
+              : null),
       identity: hasLiveToken || hasSavedIdentity ? savedIdentity : null,
     );
   }
@@ -565,6 +569,31 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
     );
   }
 
+  Future<void> enterDemoMode() async {
+    final localSignOut = _localSignOut;
+    if (localSignOut != null) await localSignOut;
+    final clubSignOut = _clubSignOut;
+    if (clubSignOut != null) await clubSignOut;
+    final presenceSignOut = _presenceSignOut;
+    if (presenceSignOut != null) await presenceSignOut;
+    _signedOutInProcess = false;
+
+    final prefs = ref.read(appPreferencesProvider);
+    await prefs?.setIsDemoMode(true);
+    await prefs?.setIsSignedIn(true);
+
+    ref.read(iumsSessionStateProvider.notifier).state = IumsSessionState.active;
+    ref.read(cgpaUnlockedProvider.notifier).state = false;
+    ref.read(needsCgpaPinSetupProvider.notifier).state = false;
+    ref.read(pendingNotificationPromptProvider.notifier).state = false;
+
+    state = AppSessionState(
+      authMode: AuthMode.demoMode,
+      studentId: DemoIumsRepository.demoStudentId,
+      sessionRevision: state.sessionRevision + 1,
+    );
+  }
+
   Future<void> saveIdentity(AppIdentity identity) async {
     if (!identity.isValid || _signedOutInProcess) return;
     final sessionRevision = state.sessionRevision;
@@ -621,6 +650,24 @@ class AppSessionNotifier extends Notifier<AppSessionState> {
 
   Future<void> signOut() {
     if (!state.isAuthenticated) return _localSignOut ?? Future<void>.value();
+    if (state.isDemo) {
+      _signedOutInProcess = true;
+      final prefs = ref.read(appPreferencesProvider);
+      final cleanup = Future.wait<void>([
+        _bestEffort(() async => prefs?.setIsSignedIn(false)),
+        _bestEffort(() async => prefs?.setIsDemoMode(false)),
+      ]);
+      ref.read(cgpaUnlockedProvider.notifier).state = false;
+      ref.read(lastSyncedAtProvider.notifier).state = null;
+      ref.read(pendingDeepLinkRouteProvider.notifier).state = null;
+      ref.read(pendingNotificationPromptProvider.notifier).state = false;
+      ref.read(needsCgpaPinSetupProvider.notifier).state = false;
+      state = AppSessionState(
+        authMode: AuthMode.unauthenticated,
+        sessionRevision: state.sessionRevision + 1,
+      );
+      return cleanup;
+    }
     _signedOutInProcess = true;
     final prefs = ref.read(appPreferencesProvider);
     final currentOwner = normalizeStudentAccountId(state.studentId) ??
@@ -799,9 +846,11 @@ final FutureProvider<StudentProfile> profileProvider =
   final cleanId = normalizeStudentAccountId(profile.id);
   if (cleanId != null) {
     if (repo.isDemo) {
-      try {
-        await ref.read(appPreferencesProvider)?.setLastStudentId(cleanId);
-      } catch (_) {}
+      if (!ref.read(appSessionProvider).isDemo) {
+        try {
+          await ref.read(appPreferencesProvider)?.setLastStudentId(cleanId);
+        } catch (_) {}
+      }
     } else {
       final identity = AppIdentity.fromProfile(
         profile,
@@ -1048,6 +1097,7 @@ class SeenNoticeIdsNotifier extends Notifier<Set<String>> {
     final next = <String>{...state, ...cleanIds};
     state = next;
 
+    if (ref.read(appSessionProvider).isDemo) return;
     final prefs = ref.read(appPreferencesProvider);
     if (prefs != null) {
       await prefs.markNoticesSeenFor(_accountId, cleanIds);
@@ -1133,18 +1183,40 @@ final routineCatalogServiceProvider = Provider<RoutineCatalogService>((ref) {
   );
 });
 
-final routineCatalogProvider = FutureProvider<RoutineCatalog>((ref) {
-  return ref.watch(routineCatalogServiceProvider).loadCatalog();
+final routineCatalogProvider = FutureProvider<RoutineCatalog>((ref) async {
+  ref.watch(remoteDataRevisionProvider);
+  final catalog = await ref.watch(routineCatalogServiceProvider).loadCatalog();
+  if (catalog.departments.isEmpty &&
+      ref.watch(appSessionProvider.select((s) => s.isDemo))) {
+    return DemoIumsRepository.demoRoutineCatalog();
+  }
+  return catalog;
 });
 
-final academicCalendarProvider = FutureProvider<AcademicCalendar>((ref) {
+final academicCalendarProvider = FutureProvider<AcademicCalendar>((ref) async {
   ref.watch(remoteDataRevisionProvider);
-  return ref.watch(dataManifestServiceProvider).loadAcademicCalendar();
+  final calendar =
+      await ref.watch(dataManifestServiceProvider).loadAcademicCalendar();
+  if (calendar.events.isEmpty &&
+      ref.watch(appSessionProvider.select((s) => s.isDemo))) {
+    return DemoIumsRepository.demoAcademicCalendar(
+      now: ref.read(routineClockProvider)(),
+    );
+  }
+  return calendar;
 });
 
-final holidaysProvider = FutureProvider<HolidayCalendar>((ref) {
+final holidaysProvider = FutureProvider<HolidayCalendar>((ref) async {
   ref.watch(remoteDataRevisionProvider);
-  return ref.watch(dataManifestServiceProvider).loadHolidayCalendar();
+  final holidays =
+      await ref.watch(dataManifestServiceProvider).loadHolidayCalendar();
+  if (holidays.holidays.isEmpty &&
+      ref.watch(appSessionProvider.select((s) => s.isDemo))) {
+    return DemoIumsRepository.demoHolidayCalendar(
+      now: ref.read(routineClockProvider)(),
+    );
+  }
+  return holidays;
 });
 
 /// Keep the OS schedule current even if the Routine tab has never been opened.
@@ -1195,6 +1267,11 @@ class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
   List<ScheduledQuiz> build() {
     final prefs = ref.watch(appPreferencesProvider);
     final session = ref.watch(appSessionProvider);
+    if (session.isDemo) {
+      return DemoIumsRepository.demoPrivateQuizzes(
+        now: ref.read(routineClockProvider)(),
+      );
+    }
     final profile = ref.watch(profileProvider).valueOrNull;
 
     final profileId =
@@ -1220,6 +1297,8 @@ class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
     final sorted = List<ScheduledQuiz>.from(next)
       ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
     state = sorted;
+    final session = ref.read(appSessionProvider);
+    if (session.isDemo) return;
     final prefs = ref.read(appPreferencesProvider);
     if (prefs != null) {
       await prefs.saveScheduledQuizzesJson(
@@ -1227,20 +1306,12 @@ class ScheduledQuizzesNotifier extends Notifier<List<ScheduledQuiz>> {
         ScheduledQuiz.encodeList(sorted),
       );
     }
-    final session = ref.read(appSessionProvider);
-    if (session.isDemo) {
-      final majorExams = ref
-          .read(academicCalendarProvider)
-          .valueOrNull
-          ?.majorExams;
-      await ref
-          .read(examNotificationServiceProvider)
-          .syncReminders(quizzes: sorted, majorExams: majorExams);
-    }
   }
 
   Future<void> addQuiz(ScheduledQuiz quiz) async {
-    await ref.read(examNotificationServiceProvider).requestPermission();
+    if (!ref.read(appSessionProvider).isDemo) {
+      await ref.read(examNotificationServiceProvider).requestPermission();
+    }
     await _persist(<ScheduledQuiz>[...state, quiz]);
   }
 
@@ -1314,6 +1385,7 @@ class LocalQuizPersonalNotifier extends Notifier<LocalQuizPersonalState> {
   LocalQuizPersonalState build() {
     final prefs = ref.watch(appPreferencesProvider);
     final session = ref.watch(appSessionProvider);
+    if (session.isDemo) return const LocalQuizPersonalState();
     final profile = ref.watch(profileProvider).valueOrNull;
 
     final profileId =
@@ -1350,6 +1422,7 @@ class LocalQuizPersonalNotifier extends Notifier<LocalQuizPersonalState> {
       pinnedSnapshots: nextPinned,
       hiddenRemoteIds: nextHidden,
     );
+    if (ref.read(appSessionProvider).isDemo) return;
     final prefs = ref.read(appPreferencesProvider);
     await prefs?.savePinnedQuizzesJson(
       _accountKey,
@@ -1363,6 +1436,7 @@ class LocalQuizPersonalNotifier extends Notifier<LocalQuizPersonalState> {
         .where((p) => p.remoteId != remoteId)
         .toList(growable: false);
     state = state.copyWith(pinnedSnapshots: nextPinned);
+    if (ref.read(appSessionProvider).isDemo) return;
     await ref.read(appPreferencesProvider)?.savePinnedQuizzesJson(
           _accountKey,
           ScheduledQuiz.encodeList(nextPinned),
@@ -1379,6 +1453,7 @@ class LocalQuizPersonalNotifier extends Notifier<LocalQuizPersonalState> {
       hiddenRemoteIds: nextHidden,
       pinnedSnapshots: nextPinned,
     );
+    if (ref.read(appSessionProvider).isDemo) return;
     final prefs = ref.read(appPreferencesProvider);
     await prefs?.saveHiddenQuizIdsFor(_accountKey, nextHidden);
     await prefs?.savePinnedQuizzesJson(
@@ -1391,6 +1466,7 @@ class LocalQuizPersonalNotifier extends Notifier<LocalQuizPersonalState> {
     final nextHidden = Set<String>.from(state.hiddenRemoteIds)
       ..remove(remoteId);
     state = state.copyWith(hiddenRemoteIds: nextHidden);
+    if (ref.read(appSessionProvider).isDemo) return;
     await ref
         .read(appPreferencesProvider)
         ?.saveHiddenQuizIdsFor(_accountKey, nextHidden);
@@ -1451,6 +1527,14 @@ final sharedQuizRepositoryProvider = Provider<SharedQuizRepository?>((ref) {
 final sectionSharedQuizzesProvider = StreamProvider<List<SharedQuizDoc>>((
   ref,
 ) async* {
+  if (ref.watch(
+    appSessionProvider.select((s) => s.isAuthenticated && s.isDemo),
+  )) {
+    yield DemoIumsRepository.demoSharedQuizzes(
+      now: ref.read(routineClockProvider)(),
+    );
+    return;
+  }
   final repo = ref.watch(sharedQuizRepositoryProvider);
   final sectionKey = ref.watch(sectionKeyProvider);
   final canReadSaved = ref.watch(appSessionProvider.select(

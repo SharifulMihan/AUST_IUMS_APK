@@ -89,6 +89,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     final profileName = (profile?.name ?? '').trim();
 
     if (!_initializedName &&
+        !ref.read(appSessionProvider).isDemo &&
         profileName.isNotEmpty &&
         profileName != 'AUST Student') {
       _initializedName = true;

@@ -2,7 +2,7 @@ name: aust_iums
 description: "Amraust — unofficial AUST student companion app built with Flutter."
 publish_to: 'none'
 
-version: 3.2.5+20
+version: 3.2.6+21
 
 environment:
   sdk: ^3.14.0
@@ -57,6 +57,7 @@ flutter:
     - assets/bus/mint.svg
     - assets/bus/more.svg
     - assets/data/student_messages_fallback.json
+    - assets/demo/saber_profile.jpg
   fonts:
     - family: Anek Bangla
       fonts:

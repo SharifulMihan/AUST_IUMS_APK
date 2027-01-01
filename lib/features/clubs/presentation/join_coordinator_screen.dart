@@ -67,6 +67,16 @@ class _JoinCoordinatorScreenState extends ConsumerState<JoinCoordinatorScreen> {
 
   Future<void> _onContinue() async {
     if (_checking || _code.length != 6) return;
+    if (ref.read(appSessionProvider).isDemo) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Sign in with your IUMS account to join as a club coordinator.',
+          ),
+        ),
+      );
+      return;
+    }
     setState(() {
       _checking = true;
       _error = null;

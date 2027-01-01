@@ -170,6 +170,16 @@ class _SyncSectionState extends ConsumerState<_SyncSection> {
   Future<void> _onToggle(bool nextValue) async {
     if (_busy || _confirmingDisable) return;
     final messenger = ScaffoldMessenger.of(context);
+    if (ref.read(appSessionProvider).isDemo) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Sign in with your IUMS account to turn on Auto-sync.',
+          ),
+        ),
+      );
+      return;
+    }
 
     if (!nextValue) {
       _confirmingDisable = true;
@@ -692,6 +702,7 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
     } on CgpaPinPersistenceException {
       // Retry on demand when the student opens the PIN settings.
     }
+    final isDemo = ref.read(appSessionProvider).isDemo;
     if (!mounted) return;
     setState(() {
       _studentId = directId;
@@ -699,6 +710,7 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
       _bioEnabled = bioEnabled;
     });
 
+    if (isDemo) return;
     // Non-blocking biometric hardware check so tests without overrides never stall.
     final bioAvailable = await biometrics.hasEnrolledBiometrics();
     if (!mounted) return;
@@ -846,6 +858,8 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
   @override
   Widget build(BuildContext context) {
     final semantic = context.semantic;
+    final store = ref.watch(cgpaPinStoreProvider);
+    final demoPin = store is DemoCgpaPinStore ? store.currentDemoPin : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -854,6 +868,7 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
           padding: const EdgeInsets.symmetric(vertical: 6),
           leading: const AmraustIconTile(iconName: 'lock'),
           title: _hasPin ? 'Change PIN' : 'Set PIN',
+          subtitle: demoPin != null ? 'Guest preview PIN: $demoPin' : null,
           trailing: AmraustIcon(
             'chevron-right',
             size: 18,
@@ -861,7 +876,7 @@ class _PrivacyLockSectionState extends ConsumerState<_PrivacyLockSection> {
           ),
           onTap: _openChangePinSheet,
         ),
-        if (_bioAvailable || _bioEnabled)
+        if (demoPin == null && (_bioAvailable || _bioEnabled))
           AmraustRow(
             padding: const EdgeInsets.symmetric(vertical: 6),
             leading: const AmraustIconTile(iconName: 'fingerprint'),
