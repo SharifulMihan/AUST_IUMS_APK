@@ -2472,6 +2472,88 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
         const <String>['Bug fixes and performance improvements.'],
       );
     });
+
+    test('checkForUpdate times out promptly, skips retrying timed-out host, and preserves upToDate if manifest already confirmed latest', () async {
+      SharedPreferences.setMockInitialValues(const <String, Object>{});
+      final sp = await SharedPreferences.getInstance();
+      final prefs = AppPreferences(sp);
+      final requestedHosts = <String>[];
+      var manifestUpToDate = false;
+
+      final dio = Dio()
+        ..httpClientAdapter = _StubDioAdapter((options) async {
+          requestedHosts.add(options.uri.host);
+          if (manifestUpToDate && options.uri.host == 'raw.githubusercontent.com') {
+            final body = jsonEncode(<String, dynamic>{
+              'tag_name': 'v1.0.0',
+              'name': 'AUST IUMS v1.0.0',
+              'body': 'Already on latest.',
+              'assets': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'name': 'app-arm64-v8a-release.apk',
+                  'browser_download_url':
+                      'https://github.com/SharifulMihan/AUST_IUMS_APK/releases/download/v1.0.0/app-arm64-v8a-release.apk',
+                  'size': 22000000,
+                },
+              ],
+            });
+            return ResponseBody.fromString(body, 200, headers: {
+              Headers.contentTypeHeader: ['text/plain; charset=utf-8'],
+            });
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          return ResponseBody.fromString('{}', 200, headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          });
+        });
+
+      final service = AppUpdateService(
+        platform: _FakeUpdatePlatform(updatesDir: '/tmp'),
+        prefs: prefs,
+        dio: dio,
+        checkRequestTimeout: const Duration(milliseconds: 80),
+        checkTotalTimeout: const Duration(milliseconds: 250),
+      );
+
+      final sw = Stopwatch()..start();
+      final timedOut = await service.checkForUpdate(
+        force: true,
+        now: DateTime(2026, 12, 31, 12, 0),
+      );
+      sw.stop();
+
+      expect(timedOut.status, AppUpdateCheckStatus.error);
+      expect(timedOut.errorMessage?.toLowerCase(), contains('timed out'));
+      expect(sw.elapsedMilliseconds, lessThan(450));
+      // Each unreachable host is only attempted once instead of retrying legacy URL.
+      expect(
+        requestedHosts.where((h) => h == 'raw.githubusercontent.com').length,
+        1,
+      );
+      expect(
+        requestedHosts.where((h) => h == 'api.github.com').length,
+        1,
+      );
+
+      // When CDN manifest confirmed up-to-date and Tier 2 API hangs/times out,
+      // force check promptly returns upToDate with currentVersion.
+      requestedHosts.clear();
+      manifestUpToDate = true;
+      final sw2 = Stopwatch()..start();
+      final upToDate = await service.checkForUpdate(
+        force: true,
+        now: DateTime(2026, 12, 31, 12, 1),
+      );
+      sw2.stop();
+
+      expect(upToDate.status, AppUpdateCheckStatus.upToDate);
+      expect(upToDate.currentVersion, isNotNull);
+      expect(sw2.elapsedMilliseconds, lessThan(400));
+      expect(
+        requestedHosts.where((h) => h == 'api.github.com').length,
+        1,
+      );
+    });
   });
 
   group('BiometricAuthService fingerprint capability checks', () {

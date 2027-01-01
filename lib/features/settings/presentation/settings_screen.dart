@@ -489,45 +489,6 @@ class _NotificationsSection extends ConsumerWidget {
     apply();
   }
 
-  Future<void> _previewRoutine(BuildContext context, WidgetRef ref) async {
-    final granted = await ref
-        .read(examNotificationServiceProvider)
-        .requestPermission();
-    if (!context.mounted) return;
-
-    final posted = granted ? await RoutineNotification.showPreview() : false;
-    if (!context.mounted) return;
-
-    final message = switch (posted) {
-      true => 'Test scheduled. You can close the app and check the shade in about 30 seconds.',
-      false => 'Allow Live class routine notifications in Android settings to preview.',
-      null => 'Could not show the test notification. Try again.',
-    };
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _previewStudentMessage(BuildContext context, WidgetRef ref) async {
-    final service = ref.read(examNotificationServiceProvider);
-    final granted = await service.requestPermission();
-    String message;
-    if (!granted) {
-      message = 'Allow Amraust notifications in Android settings to run the test.';
-    } else if (!await service.canScheduleExactly() &&
-        !(context.mounted && await service.canScheduleExactly(request: true))) {
-      message = 'Allow Alarms & reminders, then tap the test again.';
-    } else {
-      if (!context.mounted) return;
-      final scheduled = await service.scheduleStudentTestNotification();
-      message = scheduled
-          ? 'Test scheduled for 10 seconds from now. You can lock your phone.'
-          : 'Could not schedule the test notification. Try again.';
-    }
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final prefs = ref.watch(notificationPrefsProvider);
@@ -566,33 +527,6 @@ class _NotificationsSection extends ConsumerWidget {
               },
             ),
           ),
-          AmraustRow(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            leading: const AmraustIconTile(iconName: 'bell'),
-            title: 'Send test notification',
-            subtitle: 'Show a sample class routine after 30 seconds',
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _previewRoutine(context, ref),
-          ),
-          if (prefs.routineEnabled &&
-              ref.watch(routineExactAlarmProvider).valueOrNull == false)
-            AmraustRow(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              leading: const AmraustIconTile(iconName: 'timer'),
-              title: 'Allow precise routine timing',
-              subtitle: 'Enable Alarms & reminders for a live countdown '
-                  'and a reminder 10 minutes before class.',
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () async {
-                await ref
-                    .read(examNotificationServiceProvider)
-                    .canScheduleExactly(request: true);
-                if (context.mounted) {
-                  ref.invalidate(routineExactAlarmProvider);
-                  ref.invalidate(routineNotificationProvider);
-                }
-              },
-            ),
         ],
         AmraustRow(
           padding: const EdgeInsets.symmetric(vertical: 6),
@@ -684,16 +618,6 @@ class _NotificationsSection extends ConsumerWidget {
             ),
           ),
         ),
-        if (RoutineNotification.supported)
-          AmraustRow(
-            key: const Key('settings_student_message_test'),
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            leading: const AmraustIconTile(iconName: 'bell'),
-            title: 'Test student notification',
-            subtitle: 'Send a test alert after 10 seconds',
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _previewStudentMessage(context, ref),
-          ),
         AmraustRow(
           padding: const EdgeInsets.symmetric(vertical: 6),
           leading: const AmraustIconTile(iconName: 'announcement'),

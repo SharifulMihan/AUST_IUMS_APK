@@ -24,6 +24,8 @@ class AppUpdateService {
     Dio? dio,
     this._minApkBytes = defaultMinApkBytes,
     this._allowLoopbackForTest = false,
+    this._checkRequestTimeout = defaultCheckRequestTimeout,
+    this._checkTotalTimeout = defaultCheckTotalTimeout,
   })  : _platform = platform ?? const MethodChannelAppUpdatePlatform(),
         _dio = dio ??
             Dio(
@@ -62,6 +64,8 @@ class AppUpdateService {
 
   static const Duration autoCheckInterval = Duration(minutes: 5);
   static const Duration snoozeDuration = Duration(hours: 24);
+  static const Duration defaultCheckRequestTimeout = Duration(seconds: 5);
+  static const Duration defaultCheckTotalTimeout = Duration(seconds: 12);
   static const int defaultMinApkBytes = 512 * 1024;
   static const int maxApkBytes = 250 * 1024 * 1024;
   static const int _maxRedirects = 5;
@@ -87,6 +91,8 @@ class AppUpdateService {
   final Dio _dio;
   final int _minApkBytes;
   final bool _allowLoopbackForTest;
+  final Duration _checkRequestTimeout;
+  final Duration _checkTotalTimeout;
 
   bool get isSupportedPlatform => _platform.isSupported;
 
@@ -342,6 +348,53 @@ class AppUpdateService {
     return _readCachedUpdate(env, now ?? DateTime.now());
   }
 
+  Future<void> _safePref(Future<void>? future) async {
+    if (future == null) return;
+    try {
+      await future;
+    } catch (_) {}
+  }
+
+  Future<Response<dynamic>> _getMetadataWithTimeout(
+    String url, {
+    required Map<String, String> headers,
+    required Duration timeout,
+  }) {
+    final cancelToken = CancelToken();
+    return _dio
+        .get<dynamic>(
+          url,
+          cancelToken: cancelToken,
+          options: Options(
+            headers: headers,
+            receiveTimeout: timeout,
+            sendTimeout: timeout,
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        )
+        .timeout(
+          timeout,
+          onTimeout: () {
+            cancelToken.cancel('Update check timed out');
+            throw TimeoutException('Update check timed out', timeout);
+          },
+        );
+  }
+
+  bool _isTimeoutError(Object error) {
+    if (error is TimeoutException) return true;
+    return error is DioException &&
+        (error.type == DioExceptionType.connectionTimeout ||
+            error.type == DioExceptionType.sendTimeout ||
+            error.type == DioExceptionType.receiveTimeout);
+  }
+
+  bool _isConnectionOrTimeoutError(Object error) {
+    if (_isTimeoutError(error)) return true;
+    return error is DioException &&
+        error.type == DioExceptionType.connectionError;
+  }
+
   Future<AppUpdateCheckResult> checkForUpdate({
     bool force = false,
     bool bypassCooldown = false,
@@ -380,11 +433,11 @@ class AppUpdateService {
         allowLoopbackForTest: _allowLoopbackForTest,
       );
       if (update == null) {
-        await _prefs?.clearCachedUpdateJson();
+        await _safePref(_prefs?.clearCachedUpdateJson());
         return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
       }
 
-      await _prefs?.setCachedUpdateJson(jsonEncode(jsonMap));
+      await _safePref(_prefs?.setCachedUpdateJson(jsonEncode(jsonMap)));
       final isSnoozed = !force && _isTagSnoozed(update.tagName, currentTime);
 
       return AppUpdateCheckResult.updateAvailable(
@@ -397,24 +450,37 @@ class AppUpdateService {
     final bustCache = force || bypassCooldown;
     final cacheBuster = currentTime.millisecondsSinceEpoch ~/ 1000;
     var manifestSaidUpToDate = false;
+    final stopwatch = Stopwatch()..start();
+    final unreachableHosts = <String>{};
+    var timedOut = false;
+    var sawTimeout = false;
 
     // Tier 1 (Primary): Fastly CDN-backed static manifests (no API rate limits).
     // Checks the renamed `amraust` repo first, then falls back to the legacy
     // `AUST_IUMS_APK` repo during the Option A transition window.
     for (final baseManifestUrl in releaseManifestUrls) {
+      final host = Uri.parse(baseManifestUrl).host;
+      if (unreachableHosts.contains(host)) continue;
+
+      final remaining = _checkTotalTimeout - stopwatch.elapsed;
+      if (remaining <= Duration.zero) {
+        timedOut = true;
+        break;
+      }
+      final requestTimeout =
+          remaining < _checkRequestTimeout ? remaining : _checkRequestTimeout;
+
       try {
         final manifestUrl =
             bustCache ? '$baseManifestUrl?t=$cacheBuster' : baseManifestUrl;
-        final manifestResponse = await _dio.get<dynamic>(
+        final manifestResponse = await _getMetadataWithTimeout(
           manifestUrl,
-          options: Options(
-            headers: <String, String>{
-              'Accept': 'application/json, text/plain, */*',
-              'User-Agent': 'amraust-Android/${env.versionName}',
-              if (bustCache) 'Cache-Control': 'no-cache',
-            },
-            validateStatus: (status) => status != null && status < 500,
-          ),
+          headers: <String, String>{
+            'Accept': 'application/json, text/plain, */*',
+            'User-Agent': 'amraust-Android/${env.versionName}',
+            if (bustCache) 'Cache-Control': 'no-cache',
+          },
+          timeout: requestTimeout,
         );
         if ((manifestResponse.statusCode ?? 0) == 200) {
           final jsonMap = _decodeJsonMap(manifestResponse.data);
@@ -426,7 +492,7 @@ class AppUpdateService {
               allowLoopbackForTest: _allowLoopbackForTest,
             );
             if (update != null || !force) {
-              await _prefs?.setLastUpdateCheckAt(currentTime);
+              await _safePref(_prefs?.setLastUpdateCheckAt(currentTime));
               return await persistAndBuildResult(jsonMap);
             }
             // When force-checking and CDN manifest reports up-to-date, continue
@@ -435,9 +501,24 @@ class AppUpdateService {
             manifestSaidUpToDate = true;
           }
         }
-      } on DioException {
+      } on TimeoutException {
+        unreachableHosts.add(host);
+        sawTimeout = true;
+      } on DioException catch (error) {
+        if (_isConnectionOrTimeoutError(error)) {
+          unreachableHosts.add(host);
+        }
+        if (_isTimeoutError(error)) {
+          sawTimeout = true;
+        }
         // Try next manifest candidate or fall through to Tier 2 GitHub API.
-      } catch (_) {
+      } catch (error) {
+        if (_isConnectionOrTimeoutError(error)) {
+          unreachableHosts.add(host);
+        }
+        if (_isTimeoutError(error)) {
+          sawTimeout = true;
+        }
         // Try next manifest candidate or fall through to Tier 2 GitHub API.
       }
     }
@@ -446,17 +527,26 @@ class AppUpdateService {
     var sawNotFound = false;
     AppUpdateCheckResult? lastErrorResult;
     for (final apiUrl in releaseApiUrls) {
+      final host = Uri.parse(apiUrl).host;
+      if (unreachableHosts.contains(host)) continue;
+
+      final remaining = _checkTotalTimeout - stopwatch.elapsed;
+      if (remaining <= Duration.zero) {
+        timedOut = true;
+        break;
+      }
+      final requestTimeout =
+          remaining < _checkRequestTimeout ? remaining : _checkRequestTimeout;
+
       try {
-        final response = await _dio.get<dynamic>(
+        final response = await _getMetadataWithTimeout(
           apiUrl,
-          options: Options(
-            headers: <String, String>{
-              'Accept': 'application/vnd.github+json',
-              'X-GitHub-Api-Version': '2022-11-28',
-              'User-Agent': 'amraust-Android/${env.versionName}',
-            },
-            validateStatus: (status) => status != null && status < 500,
-          ),
+          headers: <String, String>{
+            'Accept': 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'amraust-Android/${env.versionName}',
+          },
+          timeout: requestTimeout,
         );
 
         final status = response.statusCode ?? 0;
@@ -487,31 +577,56 @@ class AppUpdateService {
           );
           continue;
         }
-        await _prefs?.setLastUpdateCheckAt(currentTime);
+        await _safePref(_prefs?.setLastUpdateCheckAt(currentTime));
         return await persistAndBuildResult(jsonMap);
-      } on DioException {
-        lastErrorResult ??= AppUpdateCheckResult.error(
-          'Could not reach GitHub. Check your internet connection and try again.',
-          currentVersion: env.appVersion,
-        );
-      } catch (_) {
-        lastErrorResult ??= AppUpdateCheckResult.error(
-          'Could not check for updates. Please try again.',
-          currentVersion: env.appVersion,
-        );
+      } on TimeoutException {
+        unreachableHosts.add(host);
+        sawTimeout = true;
+      } on DioException catch (error) {
+        if (_isConnectionOrTimeoutError(error)) {
+          unreachableHosts.add(host);
+        }
+        if (_isTimeoutError(error)) {
+          sawTimeout = true;
+        } else {
+          lastErrorResult ??= AppUpdateCheckResult.error(
+            'Could not reach GitHub. Check your internet connection and try again.',
+            currentVersion: env.appVersion,
+          );
+        }
+      } catch (error) {
+        if (_isConnectionOrTimeoutError(error)) {
+          unreachableHosts.add(host);
+        }
+        if (_isTimeoutError(error)) {
+          sawTimeout = true;
+        } else {
+          lastErrorResult ??= AppUpdateCheckResult.error(
+            'Could not check for updates. Please try again.',
+            currentVersion: env.appVersion,
+          );
+        }
       }
     }
 
     if (manifestSaidUpToDate || (sawNotFound && lastErrorResult == null)) {
-      await _prefs?.clearCachedUpdateJson();
-      await _prefs?.setLastUpdateCheckAt(currentTime);
+      await _safePref(_prefs?.clearCachedUpdateJson());
+      await _safePref(_prefs?.setLastUpdateCheckAt(currentTime));
       return AppUpdateCheckResult.upToDate(currentVersion: env.appVersion);
     }
-    return lastErrorResult ??
-        AppUpdateCheckResult.error(
-          'Could not check for updates. Please try again.',
-          currentVersion: env.appVersion,
-        );
+    if (lastErrorResult != null) {
+      return lastErrorResult;
+    }
+    if (timedOut || sawTimeout) {
+      return AppUpdateCheckResult.error(
+        'Update check timed out. Check your internet connection and try again.',
+        currentVersion: env.appVersion,
+      );
+    }
+    return AppUpdateCheckResult.error(
+      'Could not check for updates. Please try again.',
+      currentVersion: env.appVersion,
+    );
   }
 
   /// Decodes either a pre-parsed Map or a raw JSON String (raw.githubusercontent.com

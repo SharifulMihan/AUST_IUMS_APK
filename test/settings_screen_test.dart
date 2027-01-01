@@ -226,4 +226,17 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'Removed debug test notification and precise timing options are hidden',
+      (tester) async {
+    final harness = await _buildSettingsHarness();
+    await tester.pumpWidget(harness.widget);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Send test notification'), findsNothing);
+    expect(find.text('Allow precise routine timing'), findsNothing);
+    expect(find.text('Test student notification'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

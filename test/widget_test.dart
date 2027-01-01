@@ -1265,6 +1265,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text("You're on the latest version (v1.0.0)."), findsOneWidget);
+    expect(find.text('Up to date (v1.0.0)'), findsOneWidget);
     expect(find.byKey(const Key('more_tab_update_dot')), findsNothing);
 
     // Update available case: red dot appears on More tab icon
@@ -1280,6 +1281,63 @@ void main() {
       find.byKey(const Key('more_tab_update_dot')),
     );
     expect(moreBadge.backgroundColor, AmraustPalette.highlightLight);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'More -> Check for Updates stops loading and shows error feedback when check throws',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final updateService = _FakeAppUpdateService(
+      checkResult: const AppUpdateCheckResult.upToDate(
+        currentVersion: AppVersion(major: 1, minor: 0, patch: 0, buildNumber: 1),
+      ),
+    );
+    final app = await _buildAppWithUpdateService(updateService);
+    await tester.pumpWidget(app);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('More'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final moreScrollable = find
+        .descendant(
+          of: find.byType(MoreScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Check for updates'),
+      200,
+      scrollable: moreScrollable,
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    updateService.checkError = StateError('boom');
+    await tester.tap(find.text('Check for updates'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Could not check for updates'), findsOneWidget);
+    expect(
+      find.text('Could not check for updates. Please try again.'),
+      findsOneWidget,
+    );
+
+    // Tile remains tappable and recovers cleanly on the next check.
+    updateService.checkError = null;
+    await tester.tap(find.text('Check for updates'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Up to date (v1.0.0)'), findsOneWidget);
+    expect(find.text("You're on the latest version (v1.0.0)."), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1726,6 +1784,7 @@ Future<ProviderScope> _buildAppWithUpdateService(
         ),
       ),
       webViewSessionCleanerProvider.overrideWithValue(() async {}),
+      appUpdatePlatformProvider.overrideWithValue(const _NoOpUpdatePlatform()),
       appUpdateServiceProvider.overrideWithValue(updateService),
       initialAccessTokenProvider.overrideWithValue('test_live_access_token'),
       iumsRepositoryProvider.overrideWithValue(const DemoIumsRepository()),
@@ -1742,6 +1801,7 @@ class _FakeAppUpdateService extends AppUpdateService {
   }) : super(platform: const _NoOpUpdatePlatform());
 
   AppUpdateCheckResult checkResult;
+  Object? checkError;
   bool canInstall;
   ApkInstallResult installResult;
   int checkCalls = 0;
@@ -1768,6 +1828,9 @@ class _FakeAppUpdateService extends AppUpdateService {
   }) async {
     checkCalls++;
     bypassFlags.add(bypassCooldown);
+    if (checkError != null) {
+      throw checkError!;
+    }
     return checkResult;
   }
 
