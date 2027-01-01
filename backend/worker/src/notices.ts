@@ -11,6 +11,7 @@ const MAX_STORED_NOTICE_IDS = 250;
 const MAX_CACHED_NOTICES = 60;
 const NOTICES_CACHE_TTL_SEC = 900; // 15 minutes
 const NOTICES_STALE_TTL_SEC = 604800; // 7 days
+const FETCH_TIMEOUT_MS = 8000; // 8 seconds
 
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
@@ -42,7 +43,7 @@ function parseCachedNoticesPayload(raw: string | null): CachedNoticesPayload | n
  */
 export async function getOfficialNotices(
   env: Env,
-  { force = false } = {},
+  { force = false, timeoutMs = FETCH_TIMEOUT_MS } = {},
 ): Promise<CachedNoticesPayload> {
   if (!force) {
     const cached = parseCachedNoticesPayload(await env.STATE.get(KV_CACHED_NOTICES));
@@ -51,7 +52,7 @@ export async function getOfficialNotices(
 
   let fetchError: unknown = null;
   try {
-    const notices = await fetchNoticeList();
+    const notices = await fetchNoticeList(timeoutMs);
     if (notices.length > 0) return await cacheNoticeList(env, notices);
     fetchError = new Error('No notices parsed from aust.edu/notice');
   } catch (err) {
@@ -68,8 +69,9 @@ export async function getOfficialNotices(
     : new Error('Unable to fetch AUST notices');
 }
 
-async function fetchNoticeList(): Promise<ScrapedNotice[]> {
+async function fetchNoticeList(timeoutMs = FETCH_TIMEOUT_MS): Promise<ScrapedNotice[]> {
   const res = await fetch(NOTICE_URL, {
+    signal: AbortSignal.timeout(timeoutMs),
     headers: {
       Accept: 'text/html,application/xhtml+xml,*/*',
       'Accept-Language': 'en-US,en;q=0.9',
