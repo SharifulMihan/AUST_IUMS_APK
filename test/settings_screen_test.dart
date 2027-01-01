@@ -98,6 +98,28 @@ Future<
 }
 
 void main() {
+  testWidgets('Auto-sync appears after both Settings columns on tablets',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1024, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final harness = await _buildSettingsHarness();
+    await tester.pumpWidget(harness.widget);
+    await tester.pumpAndSettle();
+
+    final syncTop = tester.getTopLeft(find.text('Sync')).dy;
+    expect(
+      syncTop,
+      greaterThan(tester.getBottomLeft(find.text('Results and data')).dy),
+    );
+    expect(
+      syncTop,
+      greaterThan(
+        tester.getBottomLeft(find.textContaining('Reminders late?')).dy,
+      ),
+    );
+  });
+
   testWidgets(
       'Disabling Auto-Sync shows confirmation dialog and Cancel keeps Auto-Sync enabled',
       (tester) async {
@@ -110,7 +132,9 @@ void main() {
       isTrue,
     );
 
-    await tester.tap(find.byKey(const Key('settings_auto_sync_switch')));
+    final syncSwitch = find.byKey(const Key('settings_auto_sync_switch'));
+    await tester.ensureVisible(syncSwitch);
+    await tester.tap(syncSwitch);
     await tester.pumpAndSettle();
 
     expect(find.text('Disable Auto-Sync?'), findsOneWidget);
@@ -146,7 +170,9 @@ void main() {
     await tester.pumpWidget(harness.widget);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('settings_auto_sync_switch')));
+    final syncSwitch = find.byKey(const Key('settings_auto_sync_switch'));
+    await tester.ensureVisible(syncSwitch);
+    await tester.tap(syncSwitch);
     await tester.pumpAndSettle();
 
     expect(find.text('Disable Auto-Sync?'), findsOneWidget);
@@ -175,7 +201,9 @@ void main() {
     await tester.pumpWidget(harness.widget);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('settings_auto_sync_switch')));
+    final syncSwitch = find.byKey(const Key('settings_auto_sync_switch'));
+    await tester.ensureVisible(syncSwitch);
+    await tester.tap(syncSwitch);
     await tester.pumpAndSettle();
 
     expect(

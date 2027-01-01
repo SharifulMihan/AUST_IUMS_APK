@@ -1496,8 +1496,10 @@ a9df0c3b5860ff8793051e98b9e991267f1bbadaead3eded95ebb80f89c3c9c6  app-arm64-v8a-
     await tester.pumpAndSettle();
 
     expect(
-      tester.getTopLeft(find.text('Appearance')).dy,
-      lessThan(tester.getTopLeft(find.text('Sync')).dy),
+      tester.getTopLeft(find.text('Sync')).dy,
+      greaterThan(
+        tester.getBottomLeft(find.textContaining('Reminders late?')).dy,
+      ),
     );
     expect(find.text('Auto-sync'), findsOneWidget);
     expect(find.text('Keeps CGPA and dues up to date'), findsOneWidget);
