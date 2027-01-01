@@ -973,6 +973,245 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test(
+    'MessageFeed parses targetedScheduled and rejects malformed entries',
+    () {
+      final baseRows = [
+        for (final key in MessageFeed.mandatoryGroups) [key, 'Title', 'Body'],
+      ];
+      final valid = MessageFeed.parse(
+        jsonEncode({
+          'schema': 2,
+          'evergreen': {'rows': baseRows},
+          'scheduled': [
+            {
+              'id': 'all-msg',
+              'schedule': 'date',
+              'dates': ['2027-01-15'],
+              'time': '11:00',
+              'delivery': 'both',
+              'title': 'Campus wide',
+              'message': 'Everyone gets this.',
+              'style': 'normal',
+              'action': '/home',
+            },
+          ],
+          'targetedScheduled': [
+            {
+              'id': 'cse-eee-msg',
+              'schedule': 'date',
+              'dates': ['2027-01-15'],
+              'departments': ['cse', 'eee'],
+              'time': '11:00',
+              'delivery': 'both',
+              'title': 'CSE & EEE',
+              'message': 'Lab update.',
+              'style': 'normal',
+              'action': '/routine',
+            },
+          ],
+        }),
+      );
+      expect(valid, isNotNull);
+      expect(valid!.scheduled, hasLength(2));
+      expect(valid.scheduled[0].departments, isEmpty);
+      expect(valid.scheduled[1].departments, {'cse', 'eee'});
+
+      for (final bad in [
+        jsonEncode({
+          'schema': 2,
+          'evergreen': {'rows': baseRows},
+          'scheduled': [],
+          'targetedScheduled': [
+            {
+              'id': 'missing-dept',
+              'schedule': 'date',
+              'dates': ['2027-01-15'],
+              'time': '11:00',
+              'delivery': 'both',
+              'title': 'Oops',
+              'message': 'No departments field.',
+            },
+          ],
+        }),
+        jsonEncode({
+          'schema': 2,
+          'evergreen': {'rows': baseRows},
+          'scheduled': [],
+          'targetedScheduled': [
+            {
+              'id': 'empty-dept',
+              'schedule': 'date',
+              'dates': ['2027-01-15'],
+              'departments': [],
+              'time': '11:00',
+              'delivery': 'both',
+              'title': 'Oops',
+              'message': 'Empty departments list.',
+            },
+          ],
+        }),
+        jsonEncode({
+          'schema': 2,
+          'evergreen': {'rows': baseRows},
+          'scheduled': [],
+          'targetedScheduled': [
+            {
+              'id': 'bad-dept',
+              'schedule': 'date',
+              'dates': ['2027-01-15'],
+              'departments': ['cse-invalid!'],
+              'time': '11:00',
+              'delivery': 'both',
+              'title': 'Oops',
+              'message': 'Invalid department token.',
+            },
+          ],
+        }),
+        jsonEncode({
+          'schema': 2,
+          'evergreen': {'rows': baseRows},
+          'scheduled': [
+            {
+              'id': 'dup-id',
+              'schedule': 'date',
+              'dates': ['2027-01-15'],
+              'time': '11:00',
+              'delivery': 'both',
+              'title': 'Global',
+              'message': 'Global body.',
+            },
+          ],
+          'targetedScheduled': [
+            {
+              'id': 'dup-id',
+              'schedule': 'date',
+              'dates': ['2027-01-15'],
+              'departments': ['cse'],
+              'time': '11:00',
+              'delivery': 'both',
+              'title': 'CSE',
+              'message': 'Duplicate ID across arrays.',
+            },
+          ],
+        }),
+      ]) {
+        expect(MessageFeed.parse(bad), isNull);
+      }
+    },
+  );
+
+  test(
+    'StudentSchedule filters targeted messages by department and prioritizes them on Home',
+    () {
+      const allMsg = ScheduledStudentMessage(
+        id: 'all-1',
+        scheduleType: StudentScheduleType.date,
+        dates: {'2027-01-15'},
+        timeMinutes: 11 * 60,
+        delivery: StudentMessageDelivery.both,
+        title: 'All Students',
+        body: 'General update.',
+        style: StudentMessageStyle.normal,
+      );
+      const cseMsg = ScheduledStudentMessage(
+        id: 'cse-1',
+        scheduleType: StudentScheduleType.date,
+        dates: {'2027-01-15'},
+        departments: {'cse'},
+        timeMinutes: 11 * 60,
+        delivery: StudentMessageDelivery.both,
+        title: 'CSE Only',
+        body: 'CSE seminar.',
+        style: StudentMessageStyle.normal,
+      );
+      const eeeMsg = ScheduledStudentMessage(
+        id: 'eee-1',
+        scheduleType: StudentScheduleType.date,
+        dates: {'2027-01-15'},
+        departments: {'eee'},
+        timeMinutes: 11 * 60,
+        delivery: StudentMessageDelivery.both,
+        title: 'EEE Only',
+        body: 'EEE lab.',
+        style: StudentMessageStyle.normal,
+      );
+
+      final catalog = StudentMessages(
+        messages.groups,
+        scheduled: const [allMsg, cseMsg, eeeMsg],
+      );
+      final before = DateTime.utc(2027, 1, 15, 4, 0); // 10:00 AM Dhaka
+      final after = DateTime.utc(2027, 1, 15, 6, 0); // 12:00 PM Dhaka
+
+      final csePlan = StudentSchedule(
+        catalog,
+        calendar,
+        AcademicCalendar.empty,
+        departmentCode: 'CSE',
+      );
+      expect(
+        csePlan.scheduledHomeCardsAt(after).map((m) => m.id).toList(),
+        ['cse-1', 'all-1'],
+      );
+      expect(
+        csePlan.activeScheduledNotificationsAt(after).map((m) => m.id).toSet(),
+        {'cse-1', 'all-1'},
+      );
+      expect(
+        csePlan.upcomingScheduledNotifications(before).map((m) => m.id).toSet(),
+        {'cse-1', 'all-1'},
+      );
+
+      final fullNameCsePlan = StudentSchedule(
+        catalog,
+        calendar,
+        AcademicCalendar.empty,
+        departmentCode: 'Computer Science & Engineering',
+      );
+      expect(
+        fullNameCsePlan.scheduledHomeCardsAt(after).map((m) => m.id).toList(),
+        ['cse-1', 'all-1'],
+      );
+
+      final eeePlan = StudentSchedule(
+        catalog,
+        calendar,
+        AcademicCalendar.empty,
+        departmentCode: 'EEE',
+      );
+      expect(
+        eeePlan.scheduledHomeCardsAt(after).map((m) => m.id).toList(),
+        ['eee-1', 'all-1'],
+      );
+      expect(
+        eeePlan.upcomingScheduledNotifications(before).map((m) => m.id).toSet(),
+        {'eee-1', 'all-1'},
+      );
+
+      for (final unknown in <String?>[null, 'aust']) {
+        final plan = StudentSchedule(
+          catalog,
+          calendar,
+          AcademicCalendar.empty,
+          departmentCode: unknown,
+        );
+        expect(
+          plan.scheduledHomeCardsAt(after).map((m) => m.id).toList(),
+          ['all-1'],
+        );
+        expect(
+          plan.activeScheduledNotificationsAt(after).map((m) => m.id).toList(),
+          ['all-1'],
+        );
+        expect(
+          plan.upcomingScheduledNotifications(before).map((m) => m.id).toList(),
+          ['all-1'],
+        );
+      }
+    },
+  );
 }
 
 class _FakeMessageFeed extends MessageFeed {

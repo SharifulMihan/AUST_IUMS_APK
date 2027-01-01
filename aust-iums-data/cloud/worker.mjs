@@ -6,7 +6,7 @@ const drive = 'https://www.googleapis.com/drive/v3/files/';
 const sheets = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let messageV2Ready = false;
-export const MESSAGE_ENCODER_VERSION = '2';
+export const MESSAGE_ENCODER_VERSION = '3';
 
 export function shouldSkipMessagesPublish({
   prior,
@@ -130,25 +130,34 @@ async function readMessageRulesTab(env) {
   }
 }
 
+async function readScheduledRange(env, range) {
+  const [formulaRes, formattedRes] = await Promise.all([
+    google(
+      env,
+      sheets + env.SHEET + '/values/' + range + '?valueRenderOption=FORMULA',
+      'ScheduledFormula',
+    ),
+    google(
+      env,
+      sheets + env.SHEET + '/values/' + range + '?valueRenderOption=FORMATTED_VALUE',
+      'ScheduledFormatted',
+    ),
+  ]);
+  return {
+    formulaValues: formulaRes.values ?? null,
+    formattedValues: formattedRes.values ?? null,
+    missing: false,
+  };
+}
+
 async function readScheduledTab(env) {
   try {
-    const [formulaRes, formattedRes] = await Promise.all([
-      google(
-        env,
-        sheets + env.SHEET + '/values/Scheduled!A1:J?valueRenderOption=FORMULA',
-        'ScheduledFormula',
-      ),
-      google(
-        env,
-        sheets + env.SHEET + '/values/Scheduled!A1:J?valueRenderOption=FORMATTED_VALUE',
-        'ScheduledFormatted',
-      ),
-    ]);
-    return {
-      formulaValues: formulaRes.values ?? null,
-      formattedValues: formattedRes.values ?? null,
-      missing: false,
-    };
+    return await readScheduledRange(env, 'Scheduled!A1:K');
+  } catch (e) {
+    if (!/HTTP 400\b/.test(e.message)) throw e;
+  }
+  try {
+    return await readScheduledRange(env, 'Scheduled!A1:J');
   } catch (e) {
     if (/HTTP 400\b/.test(e.message)) {
       return { formulaValues: null, formattedValues: null, missing: true };

@@ -5,6 +5,7 @@ import 'package:workmanager/workmanager.dart';
 import '../../features/notifications/data/message_feed.dart';
 import '../../features/notifications/domain/student_messages.dart';
 import '../../features/shared/domain/models/notice_models.dart';
+import '../identity/section_key.dart';
 import '../network/aust_notice_service.dart';
 import '../notifications/exam_notification_service.dart';
 import '../notifications/notification_channels.dart';
@@ -35,10 +36,18 @@ Future<void> _refreshStudentFeed(
       MessageFeed.parse(prefs.cachedMessageFeed) ??
       await loadBundledStudentMessages();
   final data = DataManifestService(prefs: prefs);
+  final identity = prefs.appIdentity;
+  final departmentCode = identity == null
+      ? null
+      : SectionKey.resolveDepartmentCode(
+          departmentCode: identity.departmentCode,
+          department: identity.department,
+        );
   final schedule = StudentSchedule(
     messages,
     await data.loadHolidayCalendar(),
     await data.loadAcademicCalendar(),
+    departmentCode: departmentCode,
   );
   await store.reload();
   if (!anyEnabled()) return;

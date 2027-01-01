@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
+import '../../../core/identity/section_key.dart';
 import '../../clubs/presentation/clubs_providers.dart';
 import '../data/message_feed.dart';
 import '../domain/student_messages.dart';
@@ -53,7 +54,19 @@ final studentScheduleProvider = Provider<StudentSchedule?>((ref) {
   final holidays = ref.watch(holidaysProvider).valueOrNull;
   final calendar = ref.watch(academicCalendarProvider).valueOrNull;
   if (messages == null || holidays == null || calendar == null) return null;
-  return StudentSchedule(messages, holidays, calendar);
+  final identity = ref.watch(appIdentityProvider);
+  final departmentCode = identity == null
+      ? null
+      : SectionKey.resolveDepartmentCode(
+          departmentCode: identity.departmentCode,
+          department: identity.department,
+        );
+  return StudentSchedule(
+    messages,
+    holidays,
+    calendar,
+    departmentCode: departmentCode,
+  );
 });
 
 final studentAlarmsProvider = Provider.autoDispose<void>((ref) {

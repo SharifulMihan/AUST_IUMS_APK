@@ -364,3 +364,61 @@ test('date picker keeps the displayed day when a hidden time is noon or later', 
   assert.equal(period.startDate, '2026-12-31');
   assert.equal(period.endDate, '2027-01-01');
 });
+
+test('11-column Scheduled layout partitions All vs department-targeted messages safely', async () => {
+  const header10 = [
+    'Active', 'Title', 'Message', 'Delivery', 'Start Date', 'End Date', 'Days', 'Time', 'Style', 'Open',
+  ];
+  const header11 = [...header10, 'Department'];
+
+  // Baseline 10-column All-department auto-ID.
+  const all10 = JSON.parse(
+    (
+      await encodeMessagesV2(
+        rows,
+        [header10, [true, 'All Msg', 'Body', 'Both', '2027-01-15', '', '', '11:00 AM', 'Normal', 'Home']],
+        [header10, ['TRUE', 'All Msg', 'Body', 'Both', '2027-01-15', '', '', '11:00 AM', 'Normal', 'Home']],
+      )
+    ).v2Body,
+  );
+  assert.equal(all10.scheduled.length, 1);
+  assert.equal('targetedScheduled' in all10, false);
+  const baselineId = all10.scheduled[0].id;
+
+  const formulaRows = [
+    header11,
+    [false, '', '', '', '', '', '', '', '', '', ''],
+    [true, 'All Msg', 'Body', 'Both', '2027-01-15', '', '', '11:00 AM', 'Normal', 'Home', 'All'],
+    [true, 'Blank Dept', 'Everyone sees this', 'Home Card', '2027-01-16', '', '', 'All day', 'Normal', 'None', ''],
+    [true, 'CSE Lab', 'CSE only notice', 'Both', '2027-01-15', '', '', '11:00 AM', 'Important', 'Routine', 'CSE'],
+    [true, 'EEE Lab', 'EEE only notice', 'Both', '2027-01-15', '', '', '11:00 AM', 'Important', 'Routine', 'EEE'],
+    [true, 'Multi Dept', 'CSE and EEE', 'Notification', '2027-01-17', '', '', '9:00 AM', 'Normal', 'Notices', 'Computer Science & Engineering, EEE, cse'],
+    [true, 'TXE Alias', 'Textile message', 'Home Card', '2027-01-18', '', '', 'All day', 'Celebration', 'Clubs', 'TXE'],
+  ];
+  const formattedRows = formulaRows.map((r, i) =>
+    i === 0 ? r : [r[0] ? 'TRUE' : 'FALSE', ...r.slice(1)],
+  );
+
+  const parsed = JSON.parse((await encodeMessagesV2(rows, formulaRows, formattedRows)).v2Body);
+  assert.equal(parsed.scheduled.length, 2);
+  assert.equal(parsed.scheduled[0].id, baselineId);
+  assert.equal('departments' in parsed.scheduled[0], false);
+  assert.equal(parsed.scheduled[1].title, 'Blank Dept');
+
+  assert.equal(parsed.targetedScheduled.length, 4);
+  assert.deepEqual(parsed.targetedScheduled[0].departments, ['cse']);
+  assert.deepEqual(parsed.targetedScheduled[1].departments, ['eee']);
+  assert.notEqual(parsed.targetedScheduled[0].id, parsed.targetedScheduled[1].id);
+  assert.notEqual(parsed.targetedScheduled[0].id, baselineId);
+  assert.deepEqual(parsed.targetedScheduled[2].departments, ['cse', 'eee']);
+  assert.deepEqual(parsed.targetedScheduled[3].departments, ['te']);
+
+  // Reject invalid department tokens and mixing All with specific departments.
+  for (const badDept of ['UnknownDept', 'All, CSE', 'CSE, ALL']) {
+    const badSheet = [
+      header11,
+      [true, 'Bad', 'Body', 'Both', '2027-01-15', '', '', '11:00 AM', 'Normal', 'Home', badDept],
+    ];
+    await assert.rejects(() => encodeMessagesV2(rows, badSheet, badSheet));
+  }
+});

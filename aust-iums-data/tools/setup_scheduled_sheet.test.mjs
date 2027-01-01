@@ -319,6 +319,9 @@ function createMockSheet(name, { maxRows = 250, maxCols = 10 } = {}) {
     insertRowsAfter(afterRow, howMany) {
       maxRows += howMany;
     },
+    insertColumnsAfter(afterCol, howMany) {
+      maxCols += howMany;
+    },
     insertRowBefore(beforeRow) {
       const next = new Map();
       for (const [k, cell] of cells.entries()) {
@@ -1068,4 +1071,75 @@ test('saveScheduledMessage writes exact YYYY-MM-DD strings, rejects invalid date
   assert.equal(parsed.scheduled[0].startDate, '2027-01-01');
   assert.equal(parsed.scheduled[0].endDate, '2027-01-03');
   assert.equal(parsed.scheduled[0].time, '11:00');
+});
+
+test('setupScheduledTab upgrades 10-column sheet to 11 columns with Department dropdown and preserves active rows', () => {
+  const sheet = createMockSheet('Scheduled', { maxRows: 205, maxCols: 10 });
+  sheet.getRange(1, 1, 1, 10).setValues([EASY_HEADERS]);
+  sheet.getRange(2, 1, 1, 10).setValues([
+    [true, 'Happy New Year 2027!', 'Keep me', 'Both', '2027-01-01', '', '', '11:00 AM', 'Celebration', 'Home'],
+  ]);
+
+  const { context } = loadAppsScript(sheet);
+  context.setupScheduledTab();
+
+  assert.equal(sheet.getMaxColumns(), 11);
+  assert.equal(sheet.getRange('K1').getDisplayValue(), 'Department');
+  assert.equal(sheet._getCell(2, 1).value, true);
+  assert.equal(sheet._getCell(2, 2).value, 'Happy New Year 2027!');
+  assert.equal(sheet.getRange('K2').getDisplayValue(), 'All');
+
+  const deptRule = sheet.getRange('K2').getDataValidation();
+  assert.ok(deptRule);
+  assert.equal(deptRule.getCriteriaType(), DataValidationCriteria.VALUE_IN_LIST);
+  assert.equal(deptRule.getAllowInvalid(), true);
+  const options = deptRule.getCriteriaValues()[0];
+  assert.equal(options[0], 'All');
+  assert.ok(options.includes('CSE'));
+  assert.ok(options.includes('EEE'));
+  assert.ok(options.includes('BBA'));
+  assert.equal(sheet._getCell(2, 11).format, '@');
+  assert.equal(sheet._clearContentCalls.length, 0);
+});
+
+test('saveScheduledMessage writes Department to column K and round-trips into targetedScheduled', async () => {
+  const { context, sheets } = loadAppsScript();
+  context.setupScheduledTab();
+  const sheet = sheets.get('Scheduled');
+
+  const saved = context.saveScheduledMessage({
+    title: 'CSE Townhall',
+    message: 'Meet at room 7A01.',
+    delivery: 'Both',
+    mode: 'date',
+    startDate: '2027-01-15',
+    time: '14:00',
+    style: 'Important',
+    openScreen: 'Notices',
+    department: 'CSE',
+    active: true,
+  });
+
+  assert.equal(sheet._getCell(saved.row, 11).value, 'CSE');
+  assert.equal(sheet._getCell(saved.row, 11).format, '@');
+
+  const listed = context.listScheduledMessages();
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].department, 'CSE');
+
+  const header11 = [...EASY_HEADERS, 'Department'];
+  const formulaRows = [
+    header11,
+    sheet.getRange(saved.row, 1, 1, 11).getValues()[0],
+  ];
+  const formattedRows = [
+    header11,
+    sheet.getRange(saved.row, 1, 1, 11).getDisplayValues()[0],
+  ];
+  const encoded = await encodeMessagesV2(EVERGREEN_ROWS, formulaRows, formattedRows);
+  const parsed = JSON.parse(encoded.v2Body);
+  assert.equal(parsed.scheduled.length, 0);
+  assert.equal(parsed.targetedScheduled.length, 1);
+  assert.deepEqual(parsed.targetedScheduled[0].departments, ['cse']);
+  assert.equal(parsed.targetedScheduled[0].title, 'CSE Townhall');
 });

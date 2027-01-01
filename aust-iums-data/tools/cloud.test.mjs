@@ -157,7 +157,7 @@ test('messages endpoints serve v1 and v2 with ETag and 304 Not Modified', async 
 });
 
 test('messages publish re-encodes when encoder version is missing or stale', () => {
-  assert.equal(MESSAGE_ENCODER_VERSION, '2');
+  assert.equal(MESSAGE_ENCODER_VERSION, '3');
   const prior = { checked_revision: 236 };
 
   assert.equal(
