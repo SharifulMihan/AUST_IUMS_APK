@@ -218,7 +218,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('About page shows version, AUST CSE 55 and unofficial notice', (tester) async {
+    testWidgets('About page shows version, Terminal 55 and non-profit highlight without unofficial notice', (tester) async {
       final prefs = await _makePrefs();
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -237,10 +237,10 @@ void main() {
 
       expect(find.text('About'), findsOneWidget);
       expect(find.text('Version 2.2.0'), findsOneWidget);
-      expect(
-        find.text('Made by AUST CSE 55. Not an official AUST app.'),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('about_non_profit_card')), findsOneWidget);
+      expect(find.text('Non-profit software'), findsOneWidget);
+      expect(find.text('Made by Terminal 55.'), findsOneWidget);
+      expect(find.textContaining('Not an official AUST app'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

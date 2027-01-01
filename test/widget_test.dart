@@ -379,8 +379,9 @@ void main() {
     await tester.tap(find.text('About amraust'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('AUST CSE 55'), findsOneWidget);
-    expect(find.textContaining('Not an official AUST app'), findsOneWidget);
+    expect(find.text('Made by Terminal 55.'), findsOneWidget);
+    expect(find.text('Non-profit software'), findsOneWidget);
+    expect(find.textContaining('Not an official AUST app'), findsNothing);
     await tester.tap(find.byTooltip('Back'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

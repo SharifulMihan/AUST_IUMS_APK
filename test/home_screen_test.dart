@@ -507,6 +507,10 @@ void main() {
       expect(titles.last.hitTestable(), findsOneWidget);
       expect(tester.getTopLeft(row).dy, greaterThan(tester.getBottomLeft(find.text('Up next')).dy));
       expect(tester.getBottomLeft(row).dy, lessThan(tester.getTopLeft(find.text('Add a quiz')).dy));
+      expect(
+        find.ancestor(of: row, matching: find.byType(Scrollbar)),
+        findsNothing,
+      );
       expect(find.text('Data Structures Lab'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
