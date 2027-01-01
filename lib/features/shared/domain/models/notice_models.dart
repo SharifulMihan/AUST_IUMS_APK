@@ -88,6 +88,31 @@ class NoticeItem {
     final iso = DateTime.tryParse(trimmed);
     if (iso != null) return iso.toLocal();
 
+    final dmyMatch =
+        RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:\b|$)').firstMatch(trimmed);
+    if (dmyMatch != null) {
+      final day = int.tryParse(dmyMatch.group(1)!);
+      final month = int.tryParse(dmyMatch.group(2)!);
+      final year = int.tryParse(dmyMatch.group(3)!);
+      if (day != null &&
+          month != null &&
+          year != null &&
+          year >= 2000 &&
+          year <= 2100 &&
+          month >= 1 &&
+          month <= 12 &&
+          day >= 1 &&
+          day <= 31) {
+        final candidate = DateTime(year, month, day);
+        if (candidate.year == year &&
+            candidate.month == month &&
+            candidate.day == day) {
+          return candidate;
+        }
+      }
+      return null;
+    }
+
     final normalized = trimmed.split(' ').map((token) {
       var clean = token.replaceAll(RegExp(r'\.+$'), '');
       if (clean.toLowerCase() == 'sept') {

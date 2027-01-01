@@ -2,10 +2,19 @@ import 'package:aust_iums/app/providers.dart';
 import 'package:aust_iums/core/network/aust_notice_service.dart';
 import 'package:aust_iums/core/network/iums_endpoints.dart';
 import 'package:aust_iums/core/storage/app_preferences.dart';
+import 'package:aust_iums/core/cache/snapshot_cache.dart';
 import 'package:aust_iums/design/theme/app_theme.dart';
 import 'package:aust_iums/features/notices/presentation/notices_screen.dart';
+import 'package:aust_iums/features/shared/data/cached_iums_repository.dart';
 import 'package:aust_iums/features/shared/data/demo_iums_repository.dart';
+import 'package:aust_iums/features/shared/data/iums_repository.dart';
+import 'package:aust_iums/features/shared/domain/models/attendance_models.dart';
 import 'package:aust_iums/features/shared/domain/models/notice_models.dart';
+import 'package:aust_iums/features/shared/domain/models/payment_models.dart';
+import 'package:aust_iums/features/shared/domain/models/result_models.dart';
+import 'package:aust_iums/features/shared/domain/models/routine_models.dart';
+import 'package:aust_iums/features/shared/domain/models/student_profile.dart';
+import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -54,7 +63,31 @@ void main() {
       expect(AustNoticeService.parseNoticeDate(''), isNull);
       expect(AustNoticeService.parseNoticeDate('Recent'), isNull);
       expect(AustNoticeService.parseNoticeDate('32 Dec 2026'), isNull);
+      expect(AustNoticeService.parseNoticeDate('31-02-2026'), isNull);
       expect(AustNoticeService.parseNoticeDate('Not a date'), isNull);
+    });
+
+    test('parses day-first numeric date formats with optional time suffix', () {
+      expect(
+        AustNoticeService.parseNoticeDate('05-11-2026 10:'),
+        DateTime(2026, 11, 5),
+      );
+      expect(
+        AustNoticeService.parseNoticeDate('05-11-2026 10:30 AM'),
+        DateTime(2026, 11, 5),
+      );
+      expect(
+        AustNoticeService.parseNoticeDate('5/11/2026'),
+        DateTime(2026, 11, 5),
+      );
+      expect(
+        NoticeItem.fromJson(<String, dynamic>{
+          'id': '9',
+          'title': 'Grade Sheet Status',
+          'publishedAtLabel': '05-11-2026 10:',
+        }).publishedAt,
+        DateTime(2026, 11, 5),
+      );
     });
   });
 
@@ -285,5 +318,97 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'pull-to-refresh forces live fetch through CachedIumsRepository during cooldown',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(const <String, Object>{});
+        final prefs = AppPreferences(await SharedPreferences.getInstance());
+        final now = DateTime.now();
+        final cachedNotice = _notice('cached-1', publishedAt: now);
+        final freshNotice = _notice('fresh-2', publishedAt: now);
+        var remoteCalls = 0;
+
+        final remote = _StubNoticeRepo(() async {
+          remoteCalls++;
+          return <NoticeItem>[freshNotice];
+        });
+        await prefs.saveCachedNotices(
+          <NoticeItem>[cachedNotice],
+          syncedAt: now.toUtc(),
+        );
+        final cachedRepo = CachedIumsRepository(
+          remote: remote,
+          cache: SnapshotCache(),
+          hasLiveToken: () => true,
+          clock: () => now,
+          readCachedNotices: prefs.getCachedNotices,
+          readNoticesSyncedAt: () => prefs.noticesSyncedAt,
+          writeCachedNotices: (items, syncedAt) =>
+              prefs.saveCachedNotices(items, syncedAt: syncedAt),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appPreferencesProvider.overrideWithValue(prefs),
+              iumsRepositoryProvider.overrideWithValue(cachedRepo),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.light,
+              home: const NoticesScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Notice cached-1'), findsOneWidget);
+        expect(remoteCalls, 0);
+
+        await tester.fling(
+          find.text('Notice cached-1'),
+          const Offset(0, 350),
+          1000,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+
+        expect(remoteCalls, 1);
+        expect(find.text('Notice fresh-2'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
+}
+
+class _StubNoticeRepo implements IumsRepository {
+  _StubNoticeRepo(this._fetchNotices);
+  final Future<List<NoticeItem>> Function() _fetchNotices;
+  final DemoIumsRepository _fallback = const DemoIumsRepository();
+
+  @override
+  bool get isDemo => false;
+
+  @override
+  Future<StudentProfile> fetchProfile() => _fallback.fetchProfile();
+
+  @override
+  Future<Uint8List?> fetchProfilePhoto(String studentId) async => null;
+
+  @override
+  Future<AcademicResults> fetchResults() => _fallback.fetchResults();
+
+  @override
+  Future<List<RoutineClass>> fetchRoutine() => _fallback.fetchRoutine();
+
+  @override
+  Future<PaymentSummary> fetchPayments() => _fallback.fetchPayments();
+
+  @override
+  Future<List<CourseAttendance>> fetchAttendance() =>
+      _fallback.fetchAttendance();
+
+  @override
+  Future<List<NoticeItem>> fetchNotices() => _fetchNotices();
 }

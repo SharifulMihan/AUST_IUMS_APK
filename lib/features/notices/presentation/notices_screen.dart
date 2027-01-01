@@ -10,6 +10,7 @@ import '../../../design/layout/responsive_layout.dart';
 import '../../../design/theme/app_semantic_colors.dart';
 import '../../../design/theme/app_typography.dart';
 import '../../../design/tokens/app_tokens.dart';
+import '../../shared/data/cached_iums_repository.dart';
 import '../../shared/domain/models/notice_models.dart';
 import 'notice_detail_screen.dart';
 
@@ -35,6 +36,10 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
       if (!mounted) return;
       final state = ref.read(noticesProvider);
       if (state.hasError || (state.hasValue && state.requireValue.isEmpty)) {
+        requestForceRefreshScopes(
+          ref,
+          const <String>[CachedIumsRepository.scopeNotices],
+        );
         ref.invalidate(noticesProvider);
       }
     });
@@ -47,6 +52,10 @@ class _NoticesScreenState extends ConsumerState<NoticesScreen> {
   }
 
   Future<void> _refresh() async {
+    requestForceRefreshScopes(
+      ref,
+      const <String>[CachedIumsRepository.scopeNotices],
+    );
     ref.invalidate(noticesProvider);
     try {
       final items = await ref.read(noticesProvider.future);

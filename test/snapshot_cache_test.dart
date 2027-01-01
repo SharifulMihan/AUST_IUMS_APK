@@ -145,6 +145,52 @@ class _FakeRemoteRepository implements IumsRepository {
 
 void main() {
   test(
+    'stale cached notices older than 14 days are evicted and trigger immediate remote fetch',
+    () async {
+      final now = DateTime(2027, 1, 1, 12);
+      final staleNotice = NoticeItem(
+        id: 'stale-1',
+        title: 'Grade Sheet Application Status: WAITING FOR PAYMENT',
+        summary: 'Old alert',
+        body: 'Old alert',
+        publishedAtLabel: '05-11-2026 10:',
+        publishedAt: DateTime(2026, 11, 5),
+        category: NoticeCategory.exam,
+      );
+      final freshNotice = NoticeItem(
+        id: '3555',
+        title: 'Recent AUST Notice',
+        summary: 'Published yesterday',
+        body: 'Published yesterday',
+        publishedAtLabel: '31 Dec 2026',
+        publishedAt: DateTime(2026, 12, 31),
+        category: NoticeCategory.academic,
+      );
+      final remote = _FakeRemoteRepository(notices: <NoticeItem>[freshNotice]);
+      List<NoticeItem> stored = <NoticeItem>[staleNotice];
+      DateTime? lastSync = now.toUtc();
+
+      final repo = CachedIumsRepository(
+        remote: remote,
+        cache: SnapshotCache(),
+        hasLiveToken: () => true,
+        clock: () => now,
+        readCachedNotices: () => stored,
+        readNoticesSyncedAt: () => lastSync,
+        writeCachedNotices: (items, syncedAt) async {
+          stored = items;
+          lastSync = syncedAt;
+        },
+      );
+
+      final result = await repo.fetchNotices();
+      expect(remote.noticeCalls, 1);
+      expect(result.map((n) => n.id).toList(), <String>['3555']);
+      expect(stored.map((n) => n.id).toList(), <String>['3555']);
+    },
+  );
+
+  test(
     'notice reads triggered by a refresh do not fetch again during cooldown',
     () async {
       final notices = await const DemoIumsRepository().fetchNotices();

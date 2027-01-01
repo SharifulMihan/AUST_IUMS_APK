@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../../../core/cache/snapshot_cache.dart';
 import '../../../core/errors/app_failure.dart';
 import '../../../core/identity/app_identity.dart';
+import '../../../core/network/aust_notice_service.dart';
 import '../domain/models/attendance_models.dart';
 import '../domain/models/notice_models.dart';
 import '../domain/models/payment_models.dart';
@@ -474,7 +475,8 @@ class CachedIumsRepository implements IumsRepository {
   @override
   Future<List<NoticeItem>> fetchNotices() async {
     final force = _consumeForceRefresh(scopeNotices);
-    final cached = _readCachedNotices?.call() ?? const <NoticeItem>[];
+    final rawCached = _readCachedNotices?.call() ?? const <NoticeItem>[];
+    final cached = AustNoticeService.filterRecent(rawCached, _clock());
     if (cached.isNotEmpty && !force) {
       final now = _clock().toUtc();
       final lastAttempt = _lastBackgroundRefreshAt[scopeNotices];

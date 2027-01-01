@@ -58,22 +58,30 @@ class AustNoticeService {
   final Dio _dio;
   final String _workerBaseUrl;
 
-  Future<List<NoticeItem>> fetchOfficialNotices() async {
-    Object? directError;
-    try {
-      final response = await _dio.get<String>(
-        IumsEndpoints.officialNoticeUrl,
-        options: Options(responseType: ResponseType.plain),
-      );
-      final html = response.data;
-      if (response.statusCode == 200 && html != null && html.isNotEmpty) {
-        final parsed = parseNoticeListHtml(html);
-        if (parsed.isNotEmpty) {
-          return parsed;
-        }
+  Future<List<NoticeItem>?> _fetchDirect({Duration? receiveTimeout}) async {
+    final response = await _dio.get<String>(
+      IumsEndpoints.officialNoticeUrl,
+      options: Options(
+        responseType: ResponseType.plain,
+        receiveTimeout: receiveTimeout,
+      ),
+    );
+    final html = response.data;
+    if (response.statusCode == 200 && html != null && html.isNotEmpty) {
+      final parsed = parseNoticeListHtml(html);
+      if (parsed.isNotEmpty) {
+        return parsed;
       }
-    } catch (err) {
-      directError = err;
+    }
+    return null;
+  }
+
+  Future<List<NoticeItem>> fetchOfficialNotices() async {
+    try {
+      final parsed = await _fetchDirect();
+      if (parsed != null) return parsed;
+    } catch (_) {
+      // Fall through to Worker fallback and warm retry below.
     }
 
     if (_workerBaseUrl.startsWith('https://')) {
@@ -84,6 +92,7 @@ class AustNoticeService {
           endpoint,
           options: Options(
             responseType: ResponseType.json,
+            receiveTimeout: const Duration(seconds: 12),
             headers: const <String, String>{
               'Accept': 'application/json',
             },
@@ -96,15 +105,19 @@ class AustNoticeService {
           }
         }
       } catch (_) {
-        // Fall through to throw a clean NetworkFailure below.
+        // Fall through to one warm direct retry below.
       }
     }
 
-    if (directError != null) {
-      throw const NetworkFailure(
-        'Could not load AUST notices. Please check your connection and try again.',
+    try {
+      final retried = await _fetchDirect(
+        receiveTimeout: const Duration(seconds: 20),
       );
+      if (retried != null) return retried;
+    } catch (_) {
+      // Fall through to throw a clean NetworkFailure below.
     }
+
     throw const NetworkFailure(
       'Could not load AUST notices. Please check your connection and try again.',
     );

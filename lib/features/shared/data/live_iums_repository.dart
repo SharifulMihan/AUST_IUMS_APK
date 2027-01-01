@@ -699,7 +699,6 @@ class LiveIumsRepository implements IumsRepository {
 
   @override
   Future<List<NoticeItem>> fetchNotices() async {
-    // Primary: live official notices from https://aust.edu/notice (with Worker fallback)
     Object? officialError;
     try {
       final official = await _noticeService.fetchOfficialNotices();
@@ -708,22 +707,6 @@ class LiveIumsRepository implements IumsRepository {
       }
     } catch (err) {
       officialError = err;
-    }
-
-    // Secondary fallback: IUMS personal notifications if aust.edu & Worker are unreachable
-    if (_client.hasToken) {
-      try {
-        final response = await _client.getJson(IumsEndpoints.notifications);
-        final entries = response.data is List
-            ? JsonParse.asMapList(response.data)
-            : JsonParse.asMapList(JsonParse.asMap(response.data)['entries']);
-        final parsed = entries.map(NoticeItem.fromJson).toList(growable: false);
-        if (parsed.isNotEmpty) {
-          return AustNoticeService.filterRecent(parsed, _clock());
-        }
-      } on SessionExpiredFailure {
-        rethrow;
-      } catch (_) {}
     }
 
     if (officialError != null) {

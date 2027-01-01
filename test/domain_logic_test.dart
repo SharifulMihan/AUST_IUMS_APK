@@ -442,10 +442,82 @@ void main() {
       );
     });
 
-    test('LiveIumsRepository.fetchNotices throws NetworkFailure when all sources fail',
+    test('retries direct aust.edu once when direct #1 and Worker both fail',
         () async {
       final dio = Dio();
+      final requestedUrls = <String>[];
+      var directAttempts = 0;
       dio.httpClientAdapter = _StubDioAdapter((options) async {
+        requestedUrls.add(options.uri.toString());
+        if (options.uri.host == 'aust.edu') {
+          directAttempts++;
+          if (directAttempts == 1) {
+            throw DioException(
+              requestOptions: options,
+              type: DioExceptionType.receiveTimeout,
+              message: 'First attempt timed out',
+            );
+          }
+          return ResponseBody.fromString(
+            '''
+            <div class="single_notice_wrapper">
+              <a href="/notice/3555">
+                <div class="notice_date">
+                  <span class="month">Dec</span>
+                  <span class="day">31</span>
+                  <span class="year">2026</span>
+                </div>
+                <h4 class="news_title_homepage">Retry Success Notice</h4>
+              </a>
+            </div>
+            ''',
+            200,
+          );
+        }
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.receiveTimeout,
+          message: 'Worker timed out',
+        );
+      });
+
+      final service = AustNoticeService(
+        dio: dio,
+        workerBaseUrl: 'https://aust-iums-worker.example.workers.dev',
+      );
+      final notices = await service.fetchOfficialNotices();
+
+      expect(requestedUrls, <String>[
+        'https://aust.edu/notice',
+        'https://aust-iums-worker.example.workers.dev/notices',
+        'https://aust.edu/notice',
+      ]);
+      expect(notices.single.id, '3555');
+      expect(notices.single.title, 'Retry Success Notice');
+    });
+
+    test(
+        'LiveIumsRepository.fetchNotices does not fall back to personal IUMS notifications when official sources fail',
+        () async {
+      final dio = Dio();
+      final requestedPaths = <String>[];
+      dio.httpClientAdapter = _StubDioAdapter((options) async {
+        requestedPaths.add(options.uri.toString());
+        if (options.uri.path.contains('notifications')) {
+          return ResponseBody.fromString(
+            jsonEncode(<Map<String, dynamic>>[
+              <String, dynamic>{
+                'id': 'personal-1',
+                'payload': 'Grade Sheet Application Status: WAITING FOR PAYMENT',
+                'producedOnJs': '05-11-2026 10:',
+              },
+            ]),
+            200,
+            headers: const <String, List<String>>{
+              Headers.contentTypeHeader: <String>['application/json'],
+            },
+          );
+        }
         throw DioException(
           requestOptions: options,
           type: DioExceptionType.connectionError,
@@ -453,7 +525,10 @@ void main() {
         );
       });
 
-      final client = IumsApiClient(dioOverride: dio);
+      final client = IumsApiClient(
+        initialAccessToken: 'live_test_token',
+        dioOverride: dio,
+      );
       final noticeService = AustNoticeService(
         dio: dio,
         workerBaseUrl: 'https://aust-iums-worker.example.workers.dev',
@@ -463,6 +538,10 @@ void main() {
       await expectLater(
         repo.fetchNotices(),
         throwsA(isA<NetworkFailure>()),
+      );
+      expect(
+        requestedPaths.any((u) => u.contains('notifications')),
+        isFalse,
       );
     });
   });
