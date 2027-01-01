@@ -3,7 +3,7 @@
   "name": "Amraust v3.2.3",
   "draft": false,
   "prerelease": false,
-  "published_at": "2027-01-01T07:32:32.055882Z",
+  "published_at": "2027-01-01T07:34:08Z",
   "html_url": "https://github.com/SharifulMihan/AUST_IUMS_APK/releases/tag/v3.2.3",
   "body": "Make your 2027 fantastic with amraust\n\n### SHA-256 Checksums\n\n```\n9fc22a478a2de52d6eeea6f1b11516098796d70beab54f2f689e8ff2c1943b1c  app-arm64-v8a-release.apk\nc429439b44703a2e12ffdef30b1c6bf8fb37ad88d0421e1f5d97ef9877f8d7b2  app-armeabi-v7a-release.apk\nc59459ff3feeb6d109577e7dd17aba558392a68bb44182d0465b1fcf80e08085  app-x86_64-release.apk\n```",
   "assets": [
