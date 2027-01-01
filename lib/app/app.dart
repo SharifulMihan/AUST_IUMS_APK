@@ -54,6 +54,7 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
   bool _whatsNewChecked = false;
   String? _lastOwnershipRecoveryKey;
   String? _appVersion;
+  Future<String?>? _appVersionFuture;
   GoRouterDelegate? _routerDelegate;
   final _firstScreen = Completer<void>();
   bool _pushConfigured = false;
@@ -247,15 +248,36 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _resolveAppVersionAndRecordPresence() async {
-    try {
-      final platform = ref.read(appUpdatePlatformProvider);
-      if (platform.isSupported) {
+  Future<String?> _ensureAppVersion() {
+    final cached = _appVersion;
+    if (cached != null) return Future<String?>.value(cached);
+    final inFlight = _appVersionFuture;
+    if (inFlight != null) return inFlight;
+
+    final future = () async {
+      try {
+        final platform = ref.read(appUpdatePlatformProvider);
+        if (!platform.isSupported) return null;
         final env = await platform.getEnvironment();
-        _appVersion =
+        final resolved =
             '${env.appVersion.major}.${env.appVersion.minor}.${env.appVersion.patch}';
+        _appVersion = resolved;
+        return resolved;
+      } catch (_) {
+        return null;
       }
-    } catch (_) {}
+    }();
+    _appVersionFuture = future;
+    future.whenComplete(() {
+      if (identical(_appVersionFuture, future)) {
+        _appVersionFuture = null;
+      }
+    });
+    return future;
+  }
+
+  Future<void> _resolveAppVersionAndRecordPresence() async {
+    await _ensureAppVersion();
     if (!mounted) return;
     _maybeOpenWhatsNewOnce();
     _startPresence();
@@ -299,11 +321,11 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     if (sectionKey == null || sectionKey.isEmpty) return;
     ref.read(userSectionCoordinatorProvider).setDesiredSectionKey(sectionKey);
     unawaited(
-      ref.read(studentPresenceServiceProvider).recordActive(
-            sectionKey: sectionKey,
-            appVersion: _appVersion,
-            force: force,
-          ),
+      _writeStudentPresence(
+        sectionKey: sectionKey,
+        sessionRevision: session.sessionRevision,
+        force: force,
+      ),
     );
     unawaited(
       ref
@@ -314,6 +336,27 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
     unawaited(ref.read(myCoordinatedClubsProvider.notifier).recoverIfNeeded());
     // The active listeners already share the club and quiz streams.
     ref.read(noticesProvider);
+  }
+
+  Future<void> _writeStudentPresence({
+    required String sectionKey,
+    required int sessionRevision,
+    required bool force,
+  }) async {
+    final version = _appVersion ?? await _ensureAppVersion();
+    if (!mounted || !ref.read(firebaseReadyProvider)) return;
+    final session = ref.read(appSessionProvider);
+    if (!session.isAuthenticated ||
+        session.isDemo ||
+        session.sessionRevision != sessionRevision) {
+      return;
+    }
+    if (ref.read(sectionKeyProvider) != sectionKey) return;
+    await ref.read(studentPresenceServiceProvider).recordActive(
+          sectionKey: sectionKey,
+          appVersion: version,
+          force: force,
+        );
   }
 
   Future<void> _recoverOwnedQuizzesIfNeeded(String sectionKey) async {
@@ -653,7 +696,8 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
       _,
       _,
     ) {
-      if (!ref.read(appSessionProvider).isAuthenticated) {
+      final session = ref.read(appSessionProvider);
+      if (!session.isAuthenticated) {
         _notificationTapPending = false;
       }
       unawaited(
@@ -665,6 +709,9 @@ class _IumsAppState extends ConsumerState<IumsApp> with WidgetsBindingObserver {
               followedClubIds: ref.read(followedClubIdsProvider),
             ),
       );
+      if (session.isAuthenticated && !session.isDemo) {
+        _recordStudentPresence(force: true);
+      }
     });
 
     ref.listen<String?>(sectionKeyProvider, (prev, next) {

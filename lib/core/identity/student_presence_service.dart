@@ -23,6 +23,7 @@ class StudentPresenceService {
     this._prefs,
     this.throttle = const Duration(minutes: 15),
     DateTime Function()? nowProvider,
+    this._appVersionResolver,
     this._onWriteActive,
     this._onWriteSignedOut,
   }) : _nowProvider = nowProvider ?? DateTime.now;
@@ -33,6 +34,7 @@ class StudentPresenceService {
   final AppPreferences? _prefs;
   final Duration throttle;
   final DateTime Function() _nowProvider;
+  final Future<String?> Function()? _appVersionResolver;
   final Future<void> Function({
     required String sectionKey,
     String? appVersion,
@@ -42,8 +44,20 @@ class StudentPresenceService {
 
   DateTime? _lastHeartbeatAt;
   String? _lastSectionKey;
+  String? _lastAppVersion;
   int _generation = 0;
   String? _confirmedSignedOutUid;
+
+  static String? _normalizeVersion(String? raw) {
+    final cleaned = raw
+        ?.trim()
+        .replaceFirst(RegExp(r'^v+', caseSensitive: false), '')
+        .trim();
+    if (cleaned == null || cleaned.isEmpty || cleaned.length > 32) {
+      return null;
+    }
+    return cleaned;
+  }
 
   static String _resolvePlatform() {
     if (kIsWeb) return 'web';
@@ -132,23 +146,28 @@ class StudentPresenceService {
     if (!SectionKey.isValid(cleanKey)) return;
     if (_coordinator?.isStaleSectionKey(cleanKey) == true) return;
 
+    final generation = _generation;
+    var normalizedVersion = _normalizeVersion(appVersion);
+    if (normalizedVersion == null && _appVersionResolver != null) {
+      try {
+        normalizedVersion = _normalizeVersion(await _appVersionResolver());
+      } catch (_) {}
+      if (_generation != generation) return;
+      if (_coordinator?.isStaleSectionKey(cleanKey) == true) return;
+    }
+
     final now = _nowProvider();
+    final versionNeedsSync =
+        normalizedVersion != null && _lastAppVersion != normalizedVersion;
     if (!force &&
+        !versionNeedsSync &&
         _lastSectionKey == cleanKey &&
         _lastHeartbeatAt != null &&
         now.difference(_lastHeartbeatAt!) < throttle) {
       return;
     }
 
-    final generation = _generation;
     _confirmedSignedOutUid = null;
-
-    final cleanVersion = appVersion?.trim();
-    final normalizedVersion = (cleanVersion != null &&
-            cleanVersion.isNotEmpty &&
-            cleanVersion.length <= 32)
-        ? cleanVersion
-        : null;
     final platform = _resolvePlatform();
 
     if (_onWriteActive != null) {
@@ -160,6 +179,9 @@ class StudentPresenceService {
       if (_generation != generation) return;
       _lastHeartbeatAt = now;
       _lastSectionKey = cleanKey;
+      if (normalizedVersion != null) {
+        _lastAppVersion = normalizedVersion;
+      }
       return;
     }
 
@@ -238,6 +260,9 @@ class StudentPresenceService {
       _coordinator?.markServerConfirmed(uid: user.uid, sectionKey: cleanKey);
       _lastHeartbeatAt = now;
       _lastSectionKey = cleanKey;
+      if (normalizedVersion != null) {
+        _lastAppVersion = normalizedVersion;
+      }
     }
 
     try {
@@ -253,10 +278,15 @@ class StudentPresenceService {
   }
 
   /// Marks the current device as signed out (best-effort with 4s timeout).
-  Future<void> recordSignedOut({String? sectionKey}) async {
+  Future<void> recordSignedOut({
+    String? sectionKey,
+    String? appVersion,
+  }) async {
+    final previousVersion = _lastAppVersion;
     _generation++;
     _lastHeartbeatAt = null;
     _lastSectionKey = null;
+    _lastAppVersion = null;
     _coordinator?.reset();
 
     if (_onWriteSignedOut != null) {
@@ -279,6 +309,14 @@ class StudentPresenceService {
     Future<void> writeSignOut() async {
       if (auth.currentUser?.uid != uid) return;
 
+      var resolvedVersion = _normalizeVersion(appVersion) ?? previousVersion;
+      if (resolvedVersion == null && _appVersionResolver != null) {
+        try {
+          resolvedVersion = _normalizeVersion(await _appVersionResolver());
+        } catch (_) {}
+        if (auth.currentUser?.uid != uid) return;
+      }
+
       final firestore = _firestore ?? FirebaseFirestore.instance;
       final userRef = firestore.collection('users').doc(uid);
       final payload = <String, dynamic>{
@@ -286,6 +324,7 @@ class StudentPresenceService {
         'lastSeenAt': FieldValue.serverTimestamp(),
         'signedOutAt': FieldValue.serverTimestamp(),
         'installId': ?installId,
+        'appVersion': ?resolvedVersion,
       };
       try {
         await userRef.update(payload).timeout(const Duration(seconds: 4));

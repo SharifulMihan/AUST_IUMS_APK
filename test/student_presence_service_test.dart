@@ -174,6 +174,99 @@ void main() {
       await service.recordActive(sectionKey: 'spring2026_cse_3-2_a');
       expect(activeCalls, 2);
     });
+
+    test('bypasses throttle when appVersion arrives after a null-version write', () async {
+      final now = DateTime.utc(2026, 12, 24, 10, 0);
+      final calls = <String>[];
+
+      final service = StudentPresenceService(
+        throttle: const Duration(minutes: 15),
+        nowProvider: () => now,
+        onWriteActive: ({
+          required sectionKey,
+          appVersion,
+          required platform,
+        }) async {
+          calls.add('$sectionKey|$appVersion');
+        },
+      );
+
+      await service.recordActive(sectionKey: 'spring2026_cse_3-2_a');
+      expect(calls, <String>['spring2026_cse_3-2_a|null']);
+
+      // Same section within throttle, but version arrived -> must write.
+      await service.recordActive(
+        sectionKey: 'spring2026_cse_3-2_a',
+        appVersion: '3.2.1',
+      );
+      expect(
+        calls,
+        <String>[
+          'spring2026_cse_3-2_a|null',
+          'spring2026_cse_3-2_a|3.2.1',
+        ],
+      );
+
+      // Repeating the same version within throttle -> throttled.
+      await service.recordActive(
+        sectionKey: 'spring2026_cse_3-2_a',
+        appVersion: '3.2.1',
+      );
+      expect(calls, hasLength(2));
+    });
+
+    test('normalizes leading v prefix and uses appVersionResolver when null', () async {
+      final calls = <String?>[];
+      final service = StudentPresenceService(
+        appVersionResolver: () async => '3.2.1',
+        onWriteActive: ({
+          required sectionKey,
+          appVersion,
+          required platform,
+        }) async {
+          calls.add(appVersion);
+        },
+      );
+
+      await service.recordActive(
+        sectionKey: 'spring2026_cse_3-2_a',
+        appVersion: 'v3.2.1',
+      );
+      await service.recordActive(
+        sectionKey: 'spring2026_cse_3-2_b',
+      );
+      expect(calls, <String?>['3.2.1', '3.2.1']);
+    });
+
+    test('aborts recordActive if recordSignedOut runs while appVersionResolver is pending', () async {
+      final resolverGate = Completer<String?>();
+      var activeCalls = 0;
+      var signOutCalls = 0;
+
+      final service = StudentPresenceService(
+        appVersionResolver: () => resolverGate.future,
+        onWriteActive: ({
+          required sectionKey,
+          appVersion,
+          required platform,
+        }) async {
+          activeCalls++;
+        },
+        onWriteSignedOut: () async {
+          signOutCalls++;
+        },
+      );
+
+      final pendingActive = service.recordActive(
+        sectionKey: 'spring2026_cse_3-2_a',
+      );
+      await service.recordSignedOut();
+      resolverGate.complete('3.2.1');
+      await pendingActive;
+
+      expect(signOutCalls, 1);
+      expect(activeCalls, 0);
+    });
   });
 
   group('AppSessionNotifier presence lifecycle', () {
