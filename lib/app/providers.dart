@@ -203,12 +203,18 @@ final userSectionCoordinatorProvider = Provider<UserSectionCoordinator>(
   (ref) => UserSectionCoordinator(),
 );
 
-final studentPresenceServiceProvider = Provider<StudentPresenceService>(
-  (ref) => StudentPresenceService(
+final studentPresenceServiceProvider = Provider<StudentPresenceService>((ref) {
+  final updatePlatform = ref.watch(appUpdatePlatformProvider);
+  return StudentPresenceService(
     coordinator: ref.watch(userSectionCoordinatorProvider),
     prefs: ref.watch(appPreferencesProvider),
-  ),
-);
+    appVersionResolver: () async {
+      if (!updatePlatform.isSupported) return null;
+      final env = await updatePlatform.getEnvironment();
+      return '${env.appVersion.major}.${env.appVersion.minor}.${env.appVersion.patch}';
+    },
+  );
+});
 
 final dataManifestServiceProvider = Provider<DataManifestService>(
   (ref) => DataManifestService(prefs: ref.watch(appPreferencesProvider)),
